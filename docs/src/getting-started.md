@@ -2,7 +2,7 @@
 
 ## 準備
 
-本書の対象版は0.5.0です。入手できる版はcrates.ioで確認できます。 [bevyistrのパッケージ](https://crates.io/crates/bevyistr)
+本書の対象版は0.6.0です。入手できる版はcrates.ioで確認できます。 [bevyistrのパッケージ](https://crates.io/crates/bevyistr)
 Cargoからのインストールもソースのコンパイルを行うため、Rust、ネイティブのビルド環境、
 Bevy/wgpuに対応するグラフィックス環境が必要です。Windows MSVCではWindows SDK、
 LinuxではBevyが必要とするウィンドウ・音声関連の開発ライブラリも用意してください。
@@ -10,10 +10,10 @@ LinuxではBevyが必要とするウィンドウ・音声関連の開発ライ�
 
 ## 公開版をインストールする
 
-0.5.0の公開後は、次のコマンドでインストールできます。
+0.6.0の公開後は、次のコマンドでインストールできます。
 
 ```text
-cargo install bevyistr --version 0.5.0 --locked
+cargo install bevyistr --version 0.6.0 --locked
 bevyistr
 ```
 
@@ -32,7 +32,7 @@ v0.5.0のZIP版から移行する場合、編集済みの `materials.toml` が�
 
 ## ソースから実行する
 
-0.5.0と同じソースを使う場合は、公開時のタグ`v0.5.0`を選びます。
+0.6.0と同じソースを使う場合は、公開時のタグ`v0.6.0`を選びます。
 mainや開発ブランチには、その後の変更が含まれる場合があります。
 
 リポジトリのルートで実行します。

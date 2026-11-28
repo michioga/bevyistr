@@ -6,9 +6,9 @@ A viewport-first pre/post processor for [FrontISTR](https://gitlab.com/FrontISTR
 
 `bevyistr` is read **Bevy Aistar** (ベビーアイスター).
 
-This source tree targets **0.5.0**. See the [release notes](docs/src/release-notes.md),
+This source tree targets **0.6.0**. See the [release notes](docs/src/release-notes.md),
 [crates.io packages](https://crates.io/crates/bevyistr), and
-[release checklist](docs/release-0.5.0.md).
+[release checklist](docs/release-0.6.0.md).
 See the [release record and maintainer procedures](docs/releasing.md) for verification
 results and the exact source commit.
 
@@ -20,10 +20,10 @@ bevyistr is under active development. It can currently assemble meshes, author a
 
 ## Install from crates.io
 
-Once 0.5.0 is available on crates.io, install it with:
+Once 0.6.0 is available on crates.io, use this command.
 
 ```sh
-cargo install bevyistr --version 0.5.0 --locked
+cargo install bevyistr --version 0.6.0 --locked
 bevyistr
 ```
 
@@ -33,6 +33,8 @@ FrontISTR, MPI, and Gmsh are separate installations for the features that use th
 Existing result files can be viewed without installing the solver. The application
 icon and default material library are embedded.
 
+On Windows x86_64, you can also install the release MSI from [GitHub Releases](https://github.com/michioga/bevyistr/releases). The installer creates desktop and Start menu shortcuts. [Installation and ZIP migration (日本語)](docs/src/getting-started.md#windowsでmsiを使う)
+
 ## Manual (日本語)
 
 The [Japanese user manual](docs/src/introduction.md) is organized as an mdBook; see its [table of contents](docs/src/SUMMARY.md). It covers viewport operation, setup, execution, and result viewing, with current limitations kept explicit.
@@ -41,7 +43,9 @@ Read the manual for the published version on GitHub Pages. Build the manual for 
 
 ## Current capabilities
 
-**0.5.0** adds STEP-to-FrontISTR meshing with Gmsh, including a preview and local refinement on selected contact faces. The viewport uses SolidCraft-style mouse bindings. Solve can edit and preserve more FrontISTR solver settings, and the UI embeds Japanese fonts. [Release notes](docs/src/release-notes.md)
+**0.6.0** adds arbitrary sections through first-order tetrahedral results, documented support for the FrontISTR cavity-flow example, and editing of von Mises hardening. Contact setup can select part-specific mesh groups, including locally refined faces imported from STEP. [Release notes](docs/src/release-notes.md)
+
+STEP-to-FrontISTR meshing uses Gmsh and includes a preview with local refinement on selected faces. The viewport uses SolidCraft-style mouse bindings and the UI embeds Japanese fonts.
 
 **0.3.0** adds **Export pinned history CSV...** below the pinned probe's
 history plot. It saves all loaded frames of the selected part-local node/element
@@ -181,9 +185,9 @@ This post-processing UI focuses on convenient inspection. ParaView remains the r
 
 The Solve handoff displays native ASCII nodal and element fields. Binary `.res`,
 adaptive/refined distributed result mapping, and automatic VTK output discovery
-are not supported by this handoff. After restarting the app, use **Open Result**
-for existing files; manual loading does not reconstruct MPI ownership or the
-previous run's fresh-file snapshot. The Solve handoff initially selects the first
+are not supported by this handoff. After restarting the app, use **Open Results**
+for existing files. For MPI RES, keep the control file, partitioned meshes,
+and results from all ranks together. The Solve handoff initially selects the first
 field (typically displacement magnitude). Manual opening prefers `NodalMISES`
 when present in the requested step;
 surface values can be inspected with the hover probe. Component indices retain file ordering.
@@ -289,7 +293,7 @@ priority; clearing a contour restores the current material colors.
 | Input | Gmsh `.geo` | Runs the external `gmsh` command with `-3 -format msh41`, then loads the generated mesh. |
 | Input | STEP `.step` / `.stp` | Uses Gmsh to generate a first-order tetrahedral mesh from one solid. Preview and refine the mesh before using it or exporting a FrontISTR project. |
 | Input | Abaqus/CalculiX `.inp` | Reads `*NODE`, `*ELEMENT`, `*NSET`, and `*ELSET`; unknown element types remain marked unsupported. |
-| Result | FrontISTR `.res.<rank>.<step>` | Native ASCII v1/v2.0 nodal and element data. Solve handoff joins MPI owners and assembly parts; manual Open Result loads a single-rank series. |
+| Result | FrontISTR `.res.<rank>.<step>` | Native ASCII v1/v2.0 nodal and element data. MPI owners can be joined using the control file, partitioned meshes, and results from all ranks. |
 | Result | CalculiX `.frd` | Reads nodal scalar/vector fields and derives vector magnitude or von Mises values where applicable. |
 | Result | VTK XML `.vtu` / `.pvtu` | Opens standalone geometry with inline ASCII point and cell fields; detects sequences. Single- and multi-piece PVTU keep local IDs separate without welding unmarked overlaps. Binary, base64, appended arrays, changing topology and unsupported cell types are rejected. |
 | Output | FrontISTR project | Writes `hecmw_ctrl.dat`, HEC-MW `.msh`, and FrontISTR `.cnt`. |

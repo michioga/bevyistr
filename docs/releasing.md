@@ -3,6 +3,7 @@
 0.3.0以降のタグ・保守ブランチ・Windowsバイナリ配布の設計は
 [リリース管理方針](release-policy.md)を参照してください。
 配布用Actionsと検証スクリプトの操作は[Windows MSI](windows-package.md)にまとめています。
+0.6.0の公開作業は[公開チェックリスト](release-0.6.0.md)で確認できます。
 
 コミット・push・マージ・タグ作成・crates.io公開はメンテナーが行います。
 `publish_crates_io`で準備し、mainへマージしたv0.2.0を2026-09-20に公開しました。
