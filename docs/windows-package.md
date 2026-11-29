@@ -9,10 +9,10 @@ Windows、PowerShell 7、MSVC C++ビルドツール、WiX 7.0.1と同じ版のWi
 ```powershell
 rustup toolchain install 1.99.1 --profile minimal
 cargo +1.99.1 install cargo-about --version 0.9.2 --features cli --locked
-wix extension add -g WixToolset.UI.wixext/7.0.1
-pwsh -File scripts/package-windows.ps1
+wix extension add -g WixToolset.UI.wixext/7.0.1 -acceptEula wix7
+pwsh -File scripts/package-windows.ps1 -AcceptWixEula
 $result = Get-Content target/windows-package-result.json -Raw | ConvertFrom-Json
-pwsh -File scripts/test-windows-package.ps1 -Msi $result.msi -Checksums (Join-Path $result.artifact_directory 'SHA256SUMS.txt')
+pwsh -File scripts/test-windows-package.ps1 -Msi $result.msi -Checksums (Join-Path $result.artifact_directory 'SHA256SUMS.txt') -AcceptWixEula
 ```
 
 未コミットの変更をローカルで検証するときは `-AllowDirty` を付けます。その候補には `source_dirty=true` が記録されます。cargo-aboutを別の場所にインストールした場合は `-AboutTool <exeのパス>` で指定できます。配布ビルド用のシェルでは `RUSTFLAGS` と `CARGO_ENCODED_RUSTFLAGS` を解除してください。
@@ -23,7 +23,7 @@ Rust 1.99.1で `x86_64-pc-windows-msvc` を対象に、release・locked依存・
 
 ## GitHub Actions
 
-[Windows package](../.github/workflows/windows-package.yml)は `windows-2025` で実行します。メンテナーはWiXのEULAを確認し、同意後にリポジトリの **Settings → Secrets and variables → Actions → Variables** に `WIX7_EULA_ACCEPTED=true` を設定します。新規ランナーではこの設定を確認してからWiXを実行します。実際のランナーイメージ番号、ツールの版、ソースSHA、lockfileのハッシュは `BUILD-INFO.json` に記録されます。 [WiXの利用条件](https://docs.firegiant.com/wix/osmf/)
+[Windows package](../.github/workflows/windows-package.yml)は `windows-2025` で実行します。メンテナーはWiXのEULAを確認し、同意後にリポジトリの **Settings → Secrets and variables → Actions → Variables** に `WIX7_EULA_ACCEPTED=true` を設定します。ランナーはこの設定を確認してから、拡張の追加、MSI作成、展開検証の各WiX呼び出しに既に確認した同意を渡します。実際のランナーイメージ番号、ツールの版、ソースSHA、lockfileのハッシュは `BUILD-INFO.json` に記録されます。 [WiXの利用条件](https://docs.firegiant.com/wix/osmf/)
 
 - **ブランチ候補**は **Actions → Windows package → Run workflow** で `devel/0.6.0` を選び、`release_tag` を空、`attach_draft` をOFFにして作成します。
 - **タグ付き候補**は注釈付きの `vX.Y.Z` タグのpushで作成します。タグとCargoの版、およびコミットが `origin/main` に含まれることを検査します。
