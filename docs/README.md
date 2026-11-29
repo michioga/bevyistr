@@ -9,7 +9,8 @@
 - `src/`: 公開する日本語マニュアル。実装済みの操作と、未実装・制限を区別します。
 - `theme/manual.css`: 画像・動画の表示調整。
 - `verification.md`: アプリの手動確認項目。確認記録は対象コミット・データ・環境を添えます。
-- [roadmap-0.4.0.md](roadmap-0.4.0.md): 次版の開発順序・受け入れ条件。利用者向けの対応機能とは区別します。
+- [0.6.0開発計画](roadmap-0.6.0.md)と[公開チェックリスト](release-0.6.0.md)。
+- [0.4.0開発計画](roadmap-0.4.0.md)は当時の記録です。
 - [roadmap-0.3.0.md](roadmap-0.3.0.md): 0.3.0開発当時の履歴。公開結果は[リリース記録](release-0.3.0.md)を参照します。
 - [performance.md](performance.md): 性能計測の範囲・再現コマンド・記録方法。
 - `media-requests.md`: 撮影依頼と素材の受け渡し方法。
@@ -67,7 +68,7 @@ Documentation CIは原本とマニュアル用コピーの一致を検査しま�
 
 ## GitHub Pages
 
-公開URLは[bevyistrマニュアル](https://michioga.github.io/bevyistr/)です。現在は公開済み0.3.0に対応します。pushだけでは公開されません。
+公開URLは[bevyistrマニュアル](https://michioga.github.io/bevyistr/)です。このソースのマニュアルは0.6.0向けです。公開済みの対象版はサイトの表紙で確認できます。
 
 `.github/workflows/docs.yml`は、ドキュメント変更のpush／pull requestでHTMLをビルドします。公開は次の手動手順に限定します。
 
@@ -79,8 +80,6 @@ Documentation CIは原本とマニュアル用コピーの一致を検査しま�
 
 push／pull request、または`publish`が無効の場合はビルドだけです。公開すると、このURLのマニュアル全体が選択したブランチの内容に置き換わります。ブランチ別サイトは作りません。実行履歴のブランチとコミットSHAで公開元を確認できます。Pagesの設定や環境保護ルールによっては管理者による許可が必要です。手順は[GitHub公式のカスタムPagesワークフロー](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)に基づきます。
 
-開発版には`book.toml`のタイトルと「はじめに」で対象版を明記し、公開済み0.3.0との違いを残します。公開版の機能説明に未実装の計画を混ぜません。
+`book.toml`のタイトルと「はじめに」で対象版を明記し、リリースノートの先頭と一致させます。公開版のマニュアルには対象版で利用できる機能と制限を記載します。
 
 `site-url`はプロジェクトサイト用の`/bevyistr/`です。公開先の変更時は`book.toml`も更新してください。[mdBook公式ガイド](https://rust-lang.github.io/mdBook/continuous-integration.html)も参照できます。
-
-アプリのバージョンはこのドキュメント整理では変更しません。mainへのマージ時にリリース内容と合わせて更新します。

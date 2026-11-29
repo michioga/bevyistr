@@ -25,9 +25,9 @@ Rust 1.99.1で `x86_64-pc-windows-msvc` を対象に、release・locked依存・
 
 [Windows package](../.github/workflows/windows-package.yml)は `windows-2025` で実行します。メンテナーはWiXのEULAを確認し、同意後にリポジトリの **Settings → Secrets and variables → Actions → Variables** に `WIX7_EULA_ACCEPTED=true` を設定します。新規ランナーではこの設定を確認してからWiXを実行します。実際のランナーイメージ番号、ツールの版、ソースSHA、lockfileのハッシュは `BUILD-INFO.json` に記録されます。 [WiXの利用条件](https://docs.firegiant.com/wix/osmf/)
 
-- **ブランチ候補**は **Actions → Windows package → Run workflow** で対象ブランチを選び、`release_tag` を空、`attach_draft` をOFFにして作成します。
+- **ブランチ候補**は **Actions → Windows package → Run workflow** で `devel/0.6.0` を選び、`release_tag` を空、`attach_draft` をOFFにして作成します。
 - **タグ付き候補**は注釈付きの `vX.Y.Z` タグのpushで作成します。タグとCargoの版、およびコミットが `origin/main` に含まれることを検査します。
-- **Release下書きへの添付**は手動実行で `release_tag` に注釈付きタグを指定し、`attach_draft` をONにします。対象版のリリースノート `distribution/release-notes-X.Y.Z.md` を同じタグに含めてください。検証済みMSIとチェックサムを下書きに添付します。正式公開はメンテナーが行います。
+- **Release下書きへの添付**は手動実行で `release_tag` に注釈付きタグを指定し、`attach_draft` をONにします。0.6.0では `release_tag=v0.6.0` を指定し、[対象版のリリースノート](../distribution/release-notes-0.6.0.md)を同じタグに含めます。検証済みMSIとチェックサムを下書きに添付します。正式公開はメンテナーが行います。
 
 候補はActionsの `windows-x86_64` アーティファクトから取得できます。ダウンロードしたZIPを展開するとMSIと `SHA256SUMS.txt` が入っています。同じ候補SHAで **Release checks** も実施し、Windows／Linuxのテストと配布ソースを検証してください。
 

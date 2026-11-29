@@ -1,14 +1,13 @@
 # 困ったとき
 
-## Setup incomplete／Input re-export blockedが表示される
+## Input re-export blockedが表示される
 
 元CNTにbevyistrが再出力時に保持できない記述があるため、Export／Runを止めています。
 件数は変換できない記述の数です。Solveでファイル名・行番号・理由を確認できます。
 保存済みの結果をOpen Resultsで閲覧することは可能です。
 
-例えば公式例題のconrodでは、前処理の`PRECOND=3`とFrontISTR側の描画・可視化出力設定が該当します。
-0.3.0ではBOUNDARYの`GRPID`省略書式も制限対象です。元の解析入力の不備や解析失敗を示す
-件数ではありません。[設定保持の制限](solve/index.md)を確認し、再解析には元入力を保管してください。
+例えば、可視化設定に名前付き表面グループや複数の面が含まれると再出力を止めます。
+[設定保持の範囲](solve/index.md)を確認し、再解析に備えて元入力を保管してください。
 
 ## コンターが単色になる
 
@@ -31,8 +30,7 @@ RESに形状が含まれないためです。結果と対応するMSHを選び�
 Solveの状態・内部ログ・実行ファイル・MPIランタイムを確認します。実行方式と線形ソルバーの種類は別の設定です。
 
 起動前に入力の準備・検査で止まった場合は`Status: Blocked`と`Not started`を表示します。
-公開済み0.3.0では、この場合も`Failed`と表示されます。`Preflight`や`Setup compatibility`の詳細が
-出ている場合、FrontISTRの解析が失敗したという意味ではありません。
+`Preflight`や`Setup compatibility`に表示される理由を確認してください。
 `Input re-export blocked`の場合は、bevyistrが元設定を保持して再出力できないための停止です。
 元入力は保管し、保存済みの解析結果はOpen Resultsから閲覧できます。
 

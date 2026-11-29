@@ -47,17 +47,16 @@ Read the manual for the published version on GitHub Pages. Build the manual for 
 
 STEP-to-FrontISTR meshing uses Gmsh and includes a preview with local refinement on selected faces. The viewport uses SolidCraft-style mouse bindings and the UI embeds Japanese fonts.
 
-**0.3.0** adds **Export pinned history CSV...** below the pinned probe's
+**Export pinned history CSV...** is available below the pinned probe's
 history plot. It saves all loaded frames of the selected part-local node/element
 and field, with separate Frame / Step / Time columns and explicit missing-value
 status. Exported values are independent of deformation scale and contour colors.
-It also adds explicit comparison of up to four part-local probes in one history
-plot with shared axes, stable colors, and individual removal. CSV export still
-saves only the current pinned probe. Eigenvalue results retain global `EIGENVALUE`
+Compare up to four part-local probes in one history plot with shared axes,
+stable colors, and individual removal. CSV export saves the current pinned probe.
+Eigenvalue results retain global `EIGENVALUE`
 metadata from RES/VTU/PVTU and show Mode / Eigenvalue instead of Time; CSV keeps
 mode metadata in separate columns without inventing a physical timeline or frequency.
-These additions are **not included in the published 0.2.0 package**. See the
-[probe and CSV guide (日本語)](docs/src/results/probe.md).
+See the [probe and CSV guide (日本語)](docs/src/results/probe.md).
 
 ### Model import and assembly
 

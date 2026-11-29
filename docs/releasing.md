@@ -1,66 +1,8 @@
-# 公開記録とリリース手順（メンテナー向け）
+# リリース手順と公開記録（メンテナー向け）
 
-0.3.0以降のタグ・保守ブランチ・Windowsバイナリ配布の設計は
-[リリース管理方針](release-policy.md)を参照してください。
-配布用Actionsと検証スクリプトの操作は[Windows MSI](windows-package.md)にまとめています。
-0.6.0の公開作業は[公開チェックリスト](release-0.6.0.md)で確認できます。
-
-コミット・push・マージ・タグ作成・crates.io公開はメンテナーが行います。
-`publish_crates_io`で準備し、mainへマージしたv0.2.0を2026-09-20に公開しました。
-
-## 0.3.0公開記録（2026-10-31）
-
-[bevyistr 0.3.0](https://crates.io/crates/bevyistr/0.3.0)と内部10クレートを公開しました。
-ソースは注釈付きタグ`v0.3.0`、commit `794a994ad85beab814dbb380186d96a0f823d032`です。
-全11配布アーカイブのchecksum・Git SHA・非yankを確認しました。
-[GitHub Release](https://github.com/michioga/bevyistr/releases/tag/v0.3.0)にCIのWindows ZIPとチェックサムを公開し、
-[Pages](https://michioga.github.io/bevyistr/)もmainから更新しました。
-CIリンク・チェックサム・検証範囲は[0.3.0記録](release-0.3.0.md)を参照してください。
-
-以下は0.2.0の公開履歴と、当時の操作手順です。
-
-## 0.2.0公開結果
-
-- [bevyistr v0.2.0](https://crates.io/crates/bevyistr/0.2.0)と内部10クレートを公開済みです。
-- 公開ソース: [`70db85dcc704600666f9eda3841ec02e17fd3965`](https://github.com/michioga/bevyistr/commit/70db85dcc704600666f9eda3841ec02e17fd3965)。
-  crates.ioから取得した全11アーカイブのSHA256をレジストリのチェックサムと照合し、
-  `.cargo_vcs_info.json`のGit SHAがこのコミットに一致することを確認しました。
-  確認時点で全11クレートの0.2.0はyankされていません。
-- [mainのRelease checks](https://github.com/michioga/bevyistr/actions/runs/35498571963)は
-  Windows / Ubuntuとも成功。展開後ビルド・テスト・UI単体チェックと、最初のクレートの
-  通常のpublish dry-runを確認しています。一括native package検証はスキップされています。
-- メンテナーが依存順に各クレートのdry-runと公開を実行し、成功を報告しました。
-- メンテナーのWindows環境で`cargo install bevyistr --version 0.2.0 --locked`による
-  インストール後の起動・バージョン表示・アイコンを確認済みです。
-  クリーンな新規環境やLinux GUIでの実機確認を意味するものではありません。
-- Linux GUIの実機操作確認と、網羅的な依存ライセンス・脆弱性監査は、この公開記録では
-  完了を保証しません。今後の確認事項として区別します。
-
-この文書の更新は公開後の整備です。公開済み0.2.0のパッケージやcrates.io上のREADMEを
-差し替えるものではなく、Cargoのバージョンも変更しません。
-
-## v0.2.0タグの作成（メンテナーが実行）
-
-タグはこのドキュメント更新後のHEADではなく、上記の公開ソースへ付けます。
-まず同名タグの有無を確認してください。
-
-```powershell
-git tag --list v0.2.0
-git ls-remote --tags origin refs/tags/v0.2.0 'refs/tags/v0.2.0^{}'
-```
-
-同名タグが存在しないことを確認してから、次を実行します。
-
-```powershell
-git tag -a v0.2.0 70db85dcc704600666f9eda3841ec02e17fd3965 -m "bevyistr v0.2.0"
-git show --no-patch v0.2.0
-git push origin refs/tags/v0.2.0
-```
-
-既存タグがある場合は上書きせず、`git rev-list -n 1 v0.2.0`等で対象を確認します。
-GitHub Releaseを作る場合もこのタグを使い、crates.io公開とWindowsでの起動確認、
-LinuxはCI検証済みであること、対応範囲の制限を明記します。
-これらのコマンドは手順の記載であり、自動実行はしていません。
+0.6.0の進捗は[公開チェックリスト](release-0.6.0.md)で確認できます。
+タグとブランチの運用は[リリース管理方針](release-policy.md)、バイナリの作成と検証は[Windows MSI](windows-package.md)を参照してください。
+コミット、push、マージ、タグ作成、公開はメンテナーが行います。
 
 ## 構成と順序
 
@@ -69,7 +11,7 @@ LinuxはCI検証済みであること、対応範囲の制限を明記します�
 バージョン更新時はルートCargo.tomlのworkspace.packageとworkspace.dependenciesを
 一緒に更新してください。タイトル・ヘッダー・Windowsファイル情報はCargoの番号を使います。
 
-依存先から公開する順序（全て0.2.0）:
+依存先から公開します。0.6.0では全11クレートを同じ版番号で公開します。
 
 1. bevyistr-fem-core
 2. bevyistr-interaction
@@ -84,7 +26,7 @@ LinuxはCI検証済みであること、対応範囲の制限を明記します�
 11. bevyistr
 
 公開名の利用可否・所有者は実際の公開前にcrates.ioで確認します。
-0.2.0のAPIは発展途上であり、内部クレートを汎用の安定APIとしては保証しません。
+内部クレートのAPIはアプリと同じリリースで更新します。
 
 ## 同梱ファイル
 
@@ -131,7 +73,16 @@ Cargo設定は書き換えません。第三者の依存バージョン・チェ
 別の確認であり、`--no-verify`だけで成功扱いにはしません。
 
 GitHub Actionsの**Release checks**はWindows / Ubuntuでこの補助検証を行います。
-対象ブランチへのpushまたはmain宛てPRで起動し、公開・タグ作成・Pages配信はしません。
+`main`／`publish_crates_io`へのpush、`main`宛てPR、手動実行が入口です。
+`devel/0.6.0`の候補は手動実行します。差分が `docs/**` に限られるpushやPRも手動で検証します。
+`Dependency security` は `Cargo.toml` や `Cargo.lock` の変更で自動起動し、手動でも実行できます。
+
+```powershell
+gh workflow run release-check.yml --ref devel/0.6.0 -F native_package=false
+gh workflow run security.yml --ref devel/0.6.0
+```
+
+実行結果のソースSHAを候補と照合します。ローカルで配布アーカイブも監査する場合は、展開した各クレートの `Cargo.lock` に対して `cargo audit --deny unsound` を実行します。
 さらに、未公開の内部依存を持たない`bevyistr-fem-core`について、通常の
 `cargo publish --dry-run --package bevyistr-fem-core --locked --target-dir target --jobs 2`
 を実行します。これは実際のレジストリへ接続する検証ですが、アップロードは行いません。
@@ -150,24 +101,95 @@ WindowsとLinuxでビルド・起動、アイコン、材料の外部上書き�
 PVTU/RES読み込み・フィールド選択・全フレーム再生・プローブ履歴を確認します。
 Windows ExplorerのアイコンはOSキャッシュにより更新が遅れる場合があります。
 
-## 今後の公開前の確認項目
+## crates.ioの公開
 
-0.5.0の確認状況は[0.5.0公開チェックリスト](release-0.5.0.md)を参照してください。
+候補の検証結果を[0.6.0公開チェックリスト](release-0.6.0.md)で確認します。
+mainへの統合後、公開するコミットに注釈付きタグ `v0.6.0` を付け、`git rev-parse HEAD 'v0.6.0^{commit}'` で
+作業ツリーのHEADとタグが同じコミットを指していることを確認します。
 
-- 全パッケージ名の空き／所有権確認、ソースとアイコンの公開権限確認。
-- 依存ライブラリのライセンス・yank・脆弱性の確認。
-- アセンブリの隙間・干渉チェックは、bevyistrの境界面BVHとParryの三角形クエリを使用します。
-  `parry3d` の既定フィーチャーと `alloc` を無効にして、`rstar` 経由の `heapless` 依存を外しました。
-  crates.io向けのアーカイブを展開してビルドし、配布ロックファイルで `cargo audit --deny unsound` を再実行します。
-- Windows/Linuxの検証、mainへのマージと最終版番号の一致。
-- ネット接続可能な環境で`cargo publish --workspace --dry-run --locked`を実行。
-  単体dry-runが未公開の内部依存で止まる場合、workspace全体をpackageで検証します。
-- コミット・タグ・アップロードはメンテナーが明示的に実行。
-  個別公開の場合は上記順序で、各依存の登録を確認してから次へ進みます。
-  APIトークンをソースやチャットへ貼り付けないでください。
-- 公開後にクリーンな環境で`cargo install bevyistr --version 0.5.0 --locked`を検証。
+対象版のタグをチェックアウトしたクリーンな作業ツリーで、上の依存順に1クレートずつ進めます。
+先頭の例です。
 
-### ローカル検証記録（2026-09-20）
+```powershell
+cargo +1.99.1 publish -p bevyistr-fem-core --dry-run --locked
+cargo +1.99.1 publish -p bevyistr-fem-core --locked
+```
+
+公開した版がcrates.ioで利用できることを確認してから、次のクレートで同じ手順を実行します。
+途中で止まった場合はレジストリを照合し、未公開のクレートから再開します。
+全11クレートの公開後は、クリーンな環境でインストールと起動を確認します。
+
+```powershell
+cargo install bevyistr --version 0.6.0 --locked
+bevyistr
+```
+
+## GitHub Releaseとマニュアル
+
+1. [Windows MSI手順](windows-package.md#github-actions)に従って、`v0.6.0`のMSIと`SHA256SUMS.txt`をGitHub Releaseの下書きへ添付します。
+2. タグ、MSIとEXEの版番号、`BUILD-INFO.json`のソースSHAとチェックサムを照合し、クレートの公開結果と合わせて確認してからReleaseを公開します。
+3. mainから **Documentation** を `publish=true` で実行し、Pagesの表紙とリリースノートに0.6.0が表示されることを確認します。 [Pagesの実行手順](README.md#github-pages)
+
+## 過去の公開記録
+
+- 0.5.0の[リリースノート](../distribution/release-notes-0.5.0.md)と[当時のチェックリスト](release-0.5.0.md)。
+- 0.4.0の[リリースノート](../distribution/release-notes-0.4.0.md)と[当時のチェックリスト](release-0.4.0.md)。
+
+### 0.3.0公開記録（2026-10-31）
+
+[bevyistr 0.3.0](https://crates.io/crates/bevyistr/0.3.0)と内部10クレートを公開しました。
+ソースは注釈付きタグ`v0.3.0`、commit `794a994ad85beab814dbb380186d96a0f823d032`です。
+全11配布アーカイブのchecksum・Git SHA・非yankを確認しました。
+[GitHub Release](https://github.com/michioga/bevyistr/releases/tag/v0.3.0)にCIのWindows ZIPとチェックサムを公開し、
+[Pages](https://michioga.github.io/bevyistr/)もmainから更新しました。
+CIリンク・チェックサム・検証範囲は[0.3.0記録](release-0.3.0.md)を参照してください。
+
+### 0.2.0公開結果（2026-09-20）
+
+準備ブランチ `publish_crates_io` をmainに統合して公開しました。
+
+- [bevyistr v0.2.0](https://crates.io/crates/bevyistr/0.2.0)と内部10クレートを公開済みです。
+- 公開ソース: [`70db85dcc704600666f9eda3841ec02e17fd3965`](https://github.com/michioga/bevyistr/commit/70db85dcc704600666f9eda3841ec02e17fd3965)。
+  crates.ioから取得した全11アーカイブのSHA256をレジストリのチェックサムと照合し、
+  `.cargo_vcs_info.json`のGit SHAがこのコミットに一致することを確認しました。
+  確認時点で全11クレートの0.2.0はyankされていません。
+- [mainのRelease checks](https://github.com/michioga/bevyistr/actions/runs/35498571963)は
+  Windows / Ubuntuとも成功。展開後ビルド・テスト・UI単体チェックと、最初のクレートの
+  通常のpublish dry-runを確認しています。一括native package検証はスキップされています。
+- メンテナーが依存順に各クレートのdry-runと公開を実行し、成功を報告しました。
+- メンテナーのWindows環境で`cargo install bevyistr --version 0.2.0 --locked`による
+  インストール後の起動・バージョン表示・アイコンを確認済みです。
+  クリーンな新規環境やLinux GUIでの実機確認を意味するものではありません。
+- Linux GUIの実機操作確認と、網羅的な依存ライセンス・脆弱性監査は、この公開記録では
+  完了を保証しません。今後の確認事項として区別します。
+
+この文書の更新は公開後の整備です。公開済み0.2.0のパッケージやcrates.io上のREADMEを
+差し替えるものではなく、Cargoのバージョンも変更しません。
+
+### v0.2.0タグの作成手順（当時の記録）
+
+タグはこのドキュメント更新後のHEADではなく、上記の公開ソースへ付けます。
+まず同名タグの有無を確認してください。
+
+```powershell
+git tag --list v0.2.0
+git ls-remote --tags origin refs/tags/v0.2.0 'refs/tags/v0.2.0^{}'
+```
+
+同名タグが存在しないことを確認してから、次を実行します。
+
+```powershell
+git tag -a v0.2.0 70db85dcc704600666f9eda3841ec02e17fd3965 -m "bevyistr v0.2.0"
+git show --no-patch v0.2.0
+git push origin refs/tags/v0.2.0
+```
+
+既存タグがある場合は上書きせず、`git rev-list -n 1 v0.2.0`等で対象を確認します。
+GitHub Releaseを作る場合もこのタグを使い、crates.io公開とWindowsでの起動確認、
+LinuxはCI検証済みであること、対応範囲の制限を明記します。
+これらのコマンドは手順の記載であり、自動実行はしていません。
+
+### 0.2.0のローカル検証記録（2026-09-20）
 
 Windowsで`./scripts/check-release.ps1 -ArchiveBuild -Offline -AllowDirty`が完了しました。
 
@@ -178,9 +200,9 @@ Windowsで`./scripts/check-release.ps1 -ArchiveBuild -Offline -AllowDirty`が完
 - `mdbook build docs`と`git diff --check`に成功。
 
 この補助検証は当時の未コミット変更を含んでいました。その後のmainのCI・個別公開・
-インストール確認は冒頭の公開結果に記録しています。
+インストール確認は上の0.2.0公開結果に記録しています。
 
-### この環境での検証上の問題
+### 0.2.0公開時のCargoとネットワークの記録
 
 2026-09-19時点で、crates.io APIに対する読み取りで11個の公開予定名すべてについて
 404（未登録）を確認しました。名前の予約ではないため公開直前にも再確認します。

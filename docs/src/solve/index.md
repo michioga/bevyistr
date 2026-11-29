@@ -4,7 +4,7 @@
 
 解析方式と連立方程式ソルバーはメニューから選択します。MUMPS、MKL (DIRECTmkl)、CG、BiCGSTAB、GMRES、Directの選択と、実行方式のDirect／MPIは別の設定です。
 
-0.3.0では、反復の種類を分けて表示します。
+Solveでは線形反復と非線形ステップの設定をそれぞれ表示します。
 
 - **LINEAR ITERATION | !SOLVER**：CG／BiCGSTAB／GMRESの最大反復数と相対残差。MUMPS／MKL／Directでは非表示になり、直接法の案内を表示します。CG／BiCGSTAB／GMRESへ戻すと入力値は保持されています。
 - **NONLINEAR STEP | !STEP**：Nonlinearでステップが1件のときに、固定増分のサブステップ数、Newton反復上限、非線形残差の許容値を編集できます。線形反復とは独立しており、MUMPSでも設定できます。

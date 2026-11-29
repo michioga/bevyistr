@@ -1,13 +1,15 @@
 # マニュアル用の撮影依頼
 
-## 今回：出力先と保存間隔（実機確認後）
+0.6.0の操作説明用の素材候補と、受領済み素材の記録です。
+
+## 出力先と保存間隔
 
 - 保存先: `D:\Work\bevyistr\docs\media-inbox\solve-output-intervals.png`
 - 掲載先: [出力先・保存間隔・物理量](src/solve/output-fields.md)
 - SolveでStaticまたはNonlinearを選択し、SAVE RESULTSのRES: ON／Every 2 stepsとVTK: ON／Every 5 stepsを確定した状態。
 - SAVE RESULTSと直下のOUTPUT FIELDSが読める画面を撮影してください。新しい解析の実行は不要です。
 
-## 今回：固有値解析の設定（実機確認後）
+## 固有値解析の設定
 
 - 保存先: `D:\Work\bevyistr\docs\media-inbox\solve-eigen-settings.png`
 - 掲載先: [固有値解析の設定](src/solve/eigen.md)
@@ -16,7 +18,7 @@
 - 実行ログや成功結果は不要です。この撮影は入力画面の説明用で、解析成功の証拠とは扱いません。
 - 既存のチュートリアル入力や結果を上書きしないでください。
 
-まずResultsの2点をお願いします。保存先はローカルの`D:\Work\bevyistr\docs\media-inbox\`です。このフォルダはGit管理・公開対象外です。素材を確認してから公開用フォルダへ移します。
+Results素材の保存先はローカルの`D:\Work\bevyistr\docs\media-inbox\`です。このフォルダはGit管理・公開対象外です。素材を確認してから公開用フォルダへ移します。
 
 ## 1. コンターの物理量メニュー
 
@@ -32,12 +34,12 @@
 
 - 保存名: `results-color-range.mp4`
 - 掲載先: [コンター・変形・色範囲](src/results/contours.md)と[アニメーション](src/results/animation.md)
-- データ: `03_hyperelastic_cylinder`など、複数フレームで値が変わる結果。時刻0しかないcavity_flowはこの撮影には使いません。
+- データ: `03_hyperelastic_cylinder`など、複数フレームで値が変わる結果。`18_cavity_flow`を使う場合は **Load full series** で全101フレームを読み込み、`PRESSURE`など時間で変化する物理量を選びます。
 - 長さの目安: 20〜40秒、音声不要。1280×720以上、可能なら1920×1080。
 - 操作:
   1. `NodalMISES`などの物理量を選びます。
   2. **Current frame**で先頭から再生し、カラーバーの数値も写します。
-  3. 一時停止して**All frames**へ切り替えます。
+  3. 一時停止して**Shared scale**へ切り替えます。
   4. 先頭へ戻して再生し、カラーバーの範囲が固定される様子を写します。
   5. 最後に一時停止します。
 - 撮影中はカメラを固定し、切り替え操作の前後で少し間を空けてください。
@@ -50,7 +52,7 @@
 - データ: 円柱など、複数フレームで値が変わる公開可能な結果。
 - 操作: 停止中に表面をクリックして固定し、`>`で途中のフレームへ進めます。
 - 写してほしいもの: PINNED欄の部品・対象ID・物理量、HISTORYグラフの黄色い目印、モデル。
-- 0.3.0向け開発版ではCSV保存の動作確認後に撮影し、**Export pinned history CSV...**と**Saved:**も含めてください。保存先は個人名・機密情報を含まないパスを使ってください。
+- CSVを保存した状態を撮影し、**Export pinned history CSV...**と**Saved:**も含めてください。保存先は個人名・機密情報を含まないパスを使ってください。
 - 保存先: `D:\Work\bevyistr\docs\media-inbox\results-probe-history.png`
 - 公開用配置予定: `src/assets/images/results-probe-history.png`
 
@@ -78,10 +80,9 @@
 - 同時に受領した`probe_part1_node_5845.csv`は1行で、固定対象の温度・時刻・通常ステップ種別を元VTKと照合済み。
 - 再生ボタンの無効化や比較解除の操作は静止画では未確認です。撮り直しは不要です。
 
-## 7. 流体8ピースのフィールド・プローブ（画像受領・掲載保留）
+## 7. 流体8ピースのフィールド・プローブ（時刻0の素材記録）
 
-2026-10-01、FrontISTRサポートへの問い合わせ中につき追加依頼を保留します。
-以下は再開時の参考手順です。現時点では追加撮影・CSV提出は不要です。
+以下は2026-10-01時点の撮影手順です。0.6.0の流体例題では全101フレームを確認しています。 [現在の結果読込手順](src/results/opening.md)
 
 - データ: `18_cavity_flow/cavityflow_vis_psf.0000.pvtu`。ソルバーの再実行は不要です。
 - 保存先: `D:\Work\bevyistr\docs\media-inbox\results-flow-probe.png`

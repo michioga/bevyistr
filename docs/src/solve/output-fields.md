@@ -2,7 +2,7 @@
 
 出力項目は **Materials／Solve → OUTPUT FIELDS** で指定します。`COMPLETE_MICROAVS`を指定したCNTを読み込むと、可視化側のラベルは **MicroAVS** になります。
 
-## 保存するファイルと間隔（0.3.0）
+## 保存するファイルと間隔
 
 **SAVE RESULTS | next analysis** でRES／VTKをそれぞれON/OFFにし、
 **Every … steps** に保存間隔を入力します。1は毎ステップ、5は5ステップごとの指定です。

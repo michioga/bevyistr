@@ -1,6 +1,6 @@
 # Windows配布素材とライセンス
 
-作成方法は[Windows MSI手順](../docs/windows-package.md)を参照してください。
+0.6.0のWindows x86_64配布物はMSIと`SHA256SUMS.txt`です。`README-windows.txt`は作成時に版番号を差し込んでMSIへ同梱します。 [Windows MSI手順](../docs/windows-package.md) · [0.6.0リリースノート](release-notes-0.6.0.md)
 
 - about-windows.toml: Windows targetの依存をcargo-about 0.9.2で収集します。
   build依存を含め、dev依存を除外します。受け入れ対象外のライセンスや収集失敗は停止します。

@@ -4,7 +4,7 @@
 
 - [マニュアルの入口](src/introduction.md)
 - [結果を開く・プリモデルの保持](src/results/opening.md)
-- [コンター・変形・色範囲](src/results/contours.md)
+- [コンター・変形・色範囲と任意断面](src/results/contours.md)
 - [ホバープローブ](src/results/probe.md)
 - [連番とアニメーション](src/results/animation.md)
 - [結果形式の対応範囲](src/results/limitations.md)
