@@ -12,6 +12,12 @@ FrontISTRの`hecmw_ctrl.dat`は、メッシュと解析制御データの入力�
 
 HEC-MWの`.msh`は、節点・要素の接続、節点／要素／面グループ、材料・断面などを定義します。接触ペアと多点拘束の書式も、公式サイトの「キーワード → メッシュデータ (msh)」で確認できます。 [FrontISTR公式ドキュメント](https://source-docs.frontistr.com/index.html) · [要素 `!ELEMENT`](https://source-docs.frontistr.com/keyword_reference/msh/element.html) · [接触ペア `!CONTACT PAIR`](https://source-docs.frontistr.com/keyword_reference/msh/contactpair.html) · [多点拘束 `!EQUATION`](https://source-docs.frontistr.com/keyword_reference/msh/equation.html)
 
+## シェルとソリッドが混在するメッシュ
+
+シェルとソリッドの外面が同じ節点でぴったり重なるときは、シェルを表示します。四角形の外面全体を三角形シェル2枚が覆う場合も同様です。重なる箇所をクリックすると、シェルの面または要素を選択できます。ソリッド側の面も、面グループなどから参照できます。
+
+梁を選ぶには、**Element** を選んで、ビュー上で梁の中心線付近をクリックします。手前にソリッドやシェルの面がある場合は、その面の要素が選ばれます。
+
 ## STEPからメッシュを作る
 
 Gmshを使って単一ソリッドの `.step`／`.stp` から一次四面体メッシュを生成できます。Gmshをインストールし、`gmsh` を `PATH` から実行できるようにします。

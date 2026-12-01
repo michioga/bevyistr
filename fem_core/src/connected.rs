@@ -213,7 +213,7 @@ fn feature_edge_ids(mesh: &FemMesh, threshold_deg: f32) -> HashSet<EdgeId> {
     derive_feature_edge_ids(
         &mesh.nodes,
         &mesh.topology.node_indices,
-        mesh.cached_boundary_faces(),
+        mesh.display_boundary_faces(),
         mesh.cached_boundary_edges(),
         threshold_deg,
     )
@@ -221,10 +221,10 @@ fn feature_edge_ids(mesh: &FemMesh, threshold_deg: f32) -> HashSet<EdgeId> {
     .collect()
 }
 
-pub(crate) fn derive_feature_edge_ids(
+pub(crate) fn derive_feature_edge_ids<'a>(
     nodes: &[FemNode],
     node_indices: &BTreeMap<NodeId, usize>,
-    faces: &[FemFace],
+    faces: impl Iterator<Item = &'a FemFace> + Clone,
     edges: &[FemEdge],
     threshold_deg: f32,
 ) -> Vec<EdgeId> {
@@ -235,7 +235,7 @@ pub(crate) fn derive_feature_edge_ids(
             .map(|node| node.position)
     };
     let normals: HashMap<_, _> = faces
-        .iter()
+        .clone()
         .filter_map(|face| {
             let points: Vec<_> = face
                 .nodes

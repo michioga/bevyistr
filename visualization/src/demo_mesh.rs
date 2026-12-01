@@ -589,7 +589,7 @@ pub(crate) fn spawn_model_visuals(
             );
         }
 
-        for face in fem_mesh.cached_boundary_faces() {
+        for face in fem_mesh.display_boundary_faces() {
             spawn_face_visual(
                 commands,
                 meshes,
@@ -666,7 +666,9 @@ fn spawn_aggregate_surface_visual(
     hue_shift: f32,
     assignments: Option<&std::collections::BTreeMap<fem_core::ElementId, MaterialIdentity>>,
 ) {
-    if let Some(mesh) = build_material_surface_mesh(fem_mesh, assignments, |_| true) {
+    if let Some(mesh) = build_material_surface_mesh(fem_mesh, assignments, |face| {
+        !fem_mesh.boundary_face_is_covered(face.id)
+    }) {
         let normal_mat = materials.add(StandardMaterial {
             base_color: if assignments.is_some() {
                 Color::WHITE
@@ -1943,8 +1945,8 @@ fn append_edge_prism(
 }
 
 /// Builds one merged highlight mesh from `targets`. A `Face` target
-/// contributes only that boundary face; an
-/// `Element` target contributes every geometric face of the FEM element,
+/// contributes only that boundary face. An element target contributes its
+/// geometric faces or its line segments,
 /// making surface selection and whole-element selection visually distinct.
 /// The mesh is rendered exactly coincident with the true geometry — no
 /// vertex offset.
@@ -1970,8 +1972,9 @@ fn build_multi_face_highlight_mesh(
     let mut positions = Vec::new();
     let mut normals = Vec::new();
 
+    let scale = model_visual_scale(model);
     for target in targets {
-        append_target_highlight_triangles(model, target, &mut positions, &mut normals);
+        append_target_highlight_triangles(model, target, scale, &mut positions, &mut normals);
     }
 
     (!positions.is_empty()).then(|| {
@@ -1987,6 +1990,7 @@ fn build_multi_face_highlight_mesh(
 fn append_target_highlight_triangles(
     model: &FemModel,
     target: FemEntityRef,
+    model_scale: f32,
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
 ) {
@@ -2013,6 +2017,22 @@ fn append_target_highlight_triangles(
             let Some(element) = fem_mesh.elements.iter().find(|element| element.id == id) else {
                 return;
             };
+
+            if element.element_type.is_beam() {
+                for [a, b] in element.edge_node_ids() {
+                    let (Some(start), Some(end)) =
+                        (fem_mesh.node_position(a), fem_mesh.node_position(b))
+                    else {
+                        continue;
+                    };
+                    let length = start.distance(end);
+                    if length > f32::EPSILON {
+                        let half_width = (length * 0.04).min(model_scale * 0.005);
+                        append_edge_prism(positions, normals, start, end, half_width);
+                    }
+                }
+                return;
+            }
 
             for face_nodes in element.face_node_ids() {
                 let Some(points) = fem_mesh.node_positions(&face_nodes) else {
@@ -2553,7 +2573,9 @@ fn spawn_node_visual(
 /// Builds one merged triangle mesh for a part's exterior surface. Assembly
 /// tools reuse this geometry for whole-part hover and selected overlays.
 pub fn build_part_surface_mesh(fem_mesh: &FemMesh) -> Option<Mesh> {
-    build_boundary_surface_subset(fem_mesh, |_| true)
+    build_boundary_surface_subset(fem_mesh, |face| {
+        !fem_mesh.boundary_face_is_covered(face.id)
+    })
 }
 
 /// Builds exterior triangles for the faces accepted by the supplied filter.
@@ -2647,7 +2669,7 @@ pub(crate) fn build_contour_surface_mesh(
     let mut normals: Vec<[f32; 3]> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
 
-    for face in fem_mesh.cached_boundary_faces() {
+    for face in fem_mesh.display_boundary_faces() {
         let element_t = if let fem_core::ResultField::ElementScalar { values,.. } = contour_field {
             let Some(index) = face.element.and_then(|id|element_indices.get(&id)) else { continue; };
             Some(crate::contour_range::normalize(values[*index], range))
@@ -2953,6 +2975,25 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn line_element_selection_builds_a_highlight() {
+        let mesh = FemMesh::new(
+            vec![
+                FemNode::new(NodeId(0), Vec3::ZERO),
+                FemNode::new(NodeId(1), Vec3::X),
+            ],
+            vec![FemElement::new(
+                ElementId(0),
+                ElementType::Beam611,
+                vec![NodeId(0), NodeId(1)],
+            )],
+        );
+        let model = FemModel::single_mesh("Beam", mesh);
+        let target = FemEntityRef::element(0, ElementId(0));
+
+        assert!(build_multi_face_highlight_mesh(&model, [target].into_iter()).is_some());
+    }
 
     #[test]
     fn selection_material_is_opaque_and_writes_depth() {

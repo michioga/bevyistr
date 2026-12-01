@@ -73,7 +73,7 @@ impl ProbeSurface {
         } else {
             None
         };
-        for face in mesh.cached_boundary_faces() {
+        for face in mesh.display_boundary_faces() {
             let element = face
                 .element
                 .and_then(|id| elements.get(&id).map(|&i| (id, i)));

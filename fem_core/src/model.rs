@@ -268,6 +268,36 @@ impl FemMesh {
         &self.topology.boundary_faces
     }
 
+    /// Returns whether a coincident sheet covers this boundary face in the viewport.
+    pub fn boundary_face_is_covered(&self, face_id: FaceId) -> bool {
+        self.topology
+            .covered_boundary_faces
+            .get(face_id.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Surface faces visible in the viewport, with shells covering coincident solid faces.
+    pub fn display_boundary_faces(&self) -> impl Iterator<Item = &FemFace> + Clone {
+        self.cached_boundary_faces()
+            .iter()
+            .filter(|face| !self.boundary_face_is_covered(face.id))
+    }
+
+    /// Geometric segments of line elements near the picking ray, with their element IDs.
+    pub fn line_elements_along_ray(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        radius: f32,
+    ) -> impl Iterator<Item = (ElementId, [Vec3; 2])> + '_ {
+        self.topology
+            .line_element_bvh
+            .query_ray_with_radius(origin, direction, radius)
+            .into_iter()
+            .map(|index| self.topology.line_element_segments[index as usize])
+    }
+
     pub fn cached_boundary_edges(&self) -> &[FemEdge] {
         &self.topology.boundary_edges
     }
@@ -471,7 +501,7 @@ impl FemMesh {
     }
 
     pub fn boundary_faces(&self) -> Vec<FemFace> {
-        derive_boundary_faces(&self.elements)
+        derive_boundary_faces(&self.elements, |_| None).faces
     }
 
     pub fn boundary_edges(&self) -> Vec<FemEdge> {
@@ -577,6 +607,8 @@ pub struct TopologyCache {
 
     pub boundary_faces: Vec<FemFace>,
 
+    covered_boundary_faces: Vec<bool>,
+
     pub boundary_edges: Vec<FemEdge>,
 
     /// Boundary edges classified as free boundaries or geometric creases.
@@ -609,6 +641,9 @@ pub struct TopologyCache {
     /// BVH over `boundary_edge_bounds`, accelerating edge picking via
     /// [`Bvh::query_ray_with_radius`].
     pub boundary_edge_bvh: Bvh,
+
+    line_element_segments: Vec<(ElementId, [Vec3; 2])>,
+    line_element_bvh: Bvh,
 }
 
 /// World-space positions of the nodes referenced by `ids`, looked up via
@@ -634,13 +669,21 @@ impl TopologyCache {
             .map(|(index, node)| (node.id, index))
             .collect();
 
+        let node_position = |id| node_indices.get(&id).map(|&index| nodes[index].position);
         let edges = derive_edges(elements);
-        let boundary_faces = derive_boundary_faces(elements);
+        let BoundaryFaces {
+            faces: boundary_faces,
+            covered: covered_boundary_faces,
+        } = derive_boundary_faces(elements, node_position);
         let boundary_edges = derive_boundary_edges_from_faces(&edges, &boundary_faces);
+        let display_faces = boundary_faces
+            .iter()
+            .zip(&covered_boundary_faces)
+            .filter_map(|(face, &covered)| (!covered).then_some(face));
         let feature_edge_ids = crate::connected::derive_feature_edge_ids(
             nodes,
             &node_indices,
-            &boundary_faces,
+            display_faces,
             &boundary_edges,
             crate::connected::DEFAULT_FEATURE_EDGE_ANGLE_DEG,
         );
@@ -673,12 +716,31 @@ impl TopologyCache {
             .collect();
 
         let boundary_edge_bvh = Bvh::build(&boundary_edge_bounds);
+        let mut line_element_segments = Vec::new();
+        let mut line_element_bounds = Vec::new();
+        for element in elements
+            .iter()
+            .filter(|element| element.element_type.is_beam())
+        {
+            for [a, b] in element.edge_node_ids() {
+                let (Some(start), Some(end)) = (node_position(a), node_position(b)) else {
+                    continue;
+                };
+                let points = [start, end];
+                if let Some(bounds) = Aabb::from_points(&points) {
+                    line_element_segments.push((element.id, points));
+                    line_element_bounds.push(bounds);
+                }
+            }
+        }
+        let line_element_bvh = Bvh::build(&line_element_bounds);
 
         Self {
             node_indices,
             edges,
             faces: derive_faces(elements),
             boundary_faces,
+            covered_boundary_faces,
             boundary_edges,
             feature_edge_ids,
             boundary_face_bounds,
@@ -688,6 +750,8 @@ impl TopologyCache {
             node_bvh,
             boundary_edge_bounds,
             boundary_edge_bvh,
+            line_element_segments,
+            line_element_bvh,
         }
     }
 }
@@ -1531,52 +1595,115 @@ fn derive_faces(elements: &[FemElement]) -> Vec<FemFace> {
     faces
 }
 
-fn derive_boundary_faces(elements: &[FemElement]) -> Vec<FemFace> {
-    let mut face_counts =
-        BTreeMap::<Vec<NodeId>, (Vec<NodeId>, ElementId, LocalFaceId, usize)>::new();
+struct BoundaryFaces {
+    faces: Vec<FemFace>,
+    covered: Vec<bool>,
+}
+
+fn derive_boundary_faces(
+    elements: &[FemElement],
+    node_position: impl Fn(NodeId) -> Option<Vec3>,
+) -> BoundaryFaces {
+    let mut face_counts = BTreeMap::new();
 
     for element in elements {
+        let is_sheet = element.element_type.is_shell();
         for (local_index, nodes) in element.face_node_ids().into_iter().enumerate() {
             let mut key = nodes.clone();
-            key.sort();
+            key.sort_unstable();
 
-            let entry = face_counts.entry(key).or_insert((
-                nodes,
-                element.id,
-                LocalFaceId((local_index + 1) as u32),
+            let (_, count) = face_counts.entry((key, is_sheet)).or_insert((
+                FemFace {
+                    id: FaceId(0),
+                    nodes,
+                    element: Some(element.id),
+                    local_face: Some(LocalFaceId((local_index + 1) as u32)),
+                },
                 0,
             ));
-            entry.3 += 1;
+            *count += 1;
         }
     }
 
-    face_counts
-        .into_values()
-        .filter_map(|(nodes, element, local_face, count)| {
-            if count == 1 {
-                Some(FemFace {
-                    id: FaceId(0),
-                    nodes,
-                    element: Some(element),
-                    local_face: Some(local_face),
-                })
-            } else {
-                None
+    let sheet_triangles: BTreeSet<[NodeId; 3]> = face_counts
+        .iter()
+        .filter_map(|((key, is_sheet), (_, count))| {
+            if !is_sheet || *count != 1 {
+                return None;
             }
+            key.as_slice().try_into().ok()
         })
-        .enumerate()
-        .map(|(index, mut face)| {
-            face.id = FaceId(index as u32);
-            face
-        })
-        .collect()
+        .collect();
+
+    let mut faces = Vec::new();
+    let mut covered = Vec::new();
+    let mut occurrences = face_counts.into_iter().peekable();
+    while let Some(((key, is_sheet), (mut face, count))) = occurrences.next() {
+        if count != 1 {
+            continue;
+        }
+
+        // For the same node set, the sheet bucket immediately follows the body bucket.
+        let covered_by_sheet = !is_sheet
+            && (occurrences
+                .peek()
+                .is_some_and(|((next_key, next_is_sheet), (_, next_count))| {
+                    *next_is_sheet && *next_count == 1 && *next_key == key
+                })
+                || (!sheet_triangles.is_empty()
+                    && quad_covered_by_sheet_triangles(
+                        &face.nodes,
+                        &sheet_triangles,
+                        &node_position,
+                    )));
+        face.id = FaceId(faces.len() as u32);
+        faces.push(face);
+        covered.push(covered_by_sheet);
+    }
+
+    BoundaryFaces { faces, covered }
+}
+
+fn quad_covered_by_sheet_triangles(
+    nodes: &[NodeId],
+    sheet_triangles: &BTreeSet<[NodeId; 3]>,
+    node_position: impl Fn(NodeId) -> Option<Vec3>,
+) -> bool {
+    let &[a, b, c, d] = nodes else {
+        return false;
+    };
+    let has_triangle = |mut triangle: [NodeId; 3]| {
+        triangle.sort_unstable();
+        sheet_triangles.contains(&triangle)
+    };
+
+    // The renderer triangulates the quadrilateral as a fan starting at a.
+    if has_triangle([a, b, c]) && has_triangle([a, c, d]) {
+        return true;
+    }
+
+    if !(has_triangle([a, b, d]) && has_triangle([b, c, d])) {
+        return false;
+    }
+
+    // The other diagonal covers the same surface only on a planar, convex quad.
+    let [Some(a), Some(b), Some(c), Some(d)] = [a, b, c, d].map(node_position) else {
+        return false;
+    };
+    let edges = [b - a, c - b, d - c, a - d];
+    let Some(normal) = edges[0].cross(edges[1]).try_normalize() else {
+        return false;
+    };
+    let size = edges.iter().map(|edge| edge.length()).fold(0.0, f32::max);
+    (d - a).dot(normal).abs() <= size * 1.0e-5
+        && (0..4).all(|index| edges[index].cross(edges[(index + 1) % 4]).dot(normal) > 0.0)
 }
 
 fn derive_boundary_edges(elements: &[FemElement]) -> Vec<FemEdge> {
     let edges = derive_edges(elements);
-    let boundary_faces = derive_boundary_faces(elements);
+    let boundary_faces = derive_boundary_faces(elements, |_| None);
 
-    derive_boundary_edges_from_faces(&edges, &boundary_faces)
+    derive_boundary_edges_from_faces(&edges, &boundary_faces.faces)
 }
 
 fn derive_boundary_edges_from_faces(edges: &[FemEdge], faces: &[FemFace]) -> Vec<FemEdge> {
@@ -1619,6 +1746,93 @@ mod tests {
             assert_eq!(
                 ordered_pair(boundary_edge.nodes[0], boundary_edge.nodes[1]),
                 ordered_pair(complete_edge.nodes[0], complete_edge.nodes[1])
+            );
+        }
+    }
+
+    #[test]
+    fn coincident_shell_and_solid_faces_keep_both_owners() {
+        let mut mesh = FemMesh::demo_hex8();
+        for index in 4..8 {
+            let position = mesh.nodes[index].position;
+            mesh.nodes
+                .push(FemNode::new(NodeId(index as u32 + 4), position));
+        }
+        mesh.elements.push(FemElement::new(
+            ElementId(1),
+            ElementType::ShellQuad4Mixed,
+            (4..12).map(NodeId).collect(),
+        ));
+        mesh.rebuild_topology_cache();
+
+        let boundary = mesh.cached_boundary_faces();
+        assert_eq!(boundary.len(), 7);
+        assert_eq!(mesh.boundary_faces(), boundary);
+        let solid_top = boundary
+            .iter()
+            .find(|face| {
+                face.element == Some(ElementId(0)) && face.local_face == Some(LocalFaceId(2))
+            })
+            .expect("the solid top remains addressable as an element face");
+        let shell = boundary
+            .iter()
+            .find(|face| face.element == Some(ElementId(1)))
+            .expect("the mixed shell keeps its geometric face");
+        assert_eq!(shell.nodes, solid_top.nodes);
+        assert_eq!(shell.local_face, Some(LocalFaceId(1)));
+        assert!(mesh.boundary_face_is_covered(solid_top.id));
+        assert!(!mesh.boundary_face_is_covered(shell.id));
+        assert_eq!(mesh.display_boundary_faces().count(), 6);
+        let surfaces = mesh.surface_refs_from_targets(&[
+            FemEntityId::Face(shell.id),
+            FemEntityId::Face(solid_top.id),
+        ]);
+        assert_eq!(
+            surfaces,
+            [
+                ElementFaceRef::new(ElementId(0), LocalFaceId(2)),
+                ElementFaceRef::new(ElementId(1), LocalFaceId(1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_sheet_triangles_cover_only_a_complete_matching_quad() {
+        for (triangles, warped, expected_covered) in [
+            (vec![[4, 5, 6], [4, 6, 7]], false, true),
+            (vec![[4, 5, 7], [5, 6, 7]], false, true),
+            (vec![[4, 5, 6]], false, false),
+            (vec![[4, 5, 7], [5, 6, 7]], true, false),
+        ] {
+            let mut mesh = FemMesh::demo_hex8();
+            if warped {
+                mesh.nodes[7].position.z += 0.25;
+            }
+            for (index, triangle) in triangles.iter().enumerate() {
+                mesh.elements.push(FemElement::new(
+                    ElementId(index as u32 + 1),
+                    ElementType::ShellTri3,
+                    triangle.iter().copied().map(NodeId).collect(),
+                ));
+            }
+            mesh.rebuild_topology_cache();
+
+            let solid_top = mesh
+                .cached_boundary_faces()
+                .iter()
+                .find(|face| {
+                    face.element_face_ref()
+                        == Some(ElementFaceRef::new(ElementId(0), LocalFaceId(2)))
+                })
+                .expect("the original solid face remains addressable");
+            assert_eq!(
+                mesh.boundary_face_is_covered(solid_top.id),
+                expected_covered
+            );
+            assert_eq!(mesh.cached_boundary_faces().len(), 6 + triangles.len());
+            assert_eq!(
+                mesh.display_boundary_faces().count(),
+                6 + triangles.len() - usize::from(expected_covered)
             );
         }
     }

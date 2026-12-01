@@ -169,52 +169,50 @@ fn pick_model(
         }
     }
 
+    if level == SelectionLevel::Element {
+        let surface_depth = best.as_ref().map_or(f32::INFINITY, |hit| hit.depth);
+        return pick_line_elements(model, origin, direction, threshold, surface_depth).or(best);
+    }
+
     best
 }
 
-/// Picks a part independently of the active topology filter. Solid and
-/// shell surfaces are preferred; line-only and point-only parts fall back
-/// to their edges and nodes so every supported model dimension remains
-/// directly selectable in assembly mode.
+/// Picks a part independently of the active topology filter. Element
+/// surfaces and lines are tested first, with edges and nodes as fallbacks.
 pub fn pick_part(model: &FemModel, origin: Vec3, direction: Vec3) -> Option<SelectionHit> {
     pick_model(model, origin, direction, SelectionLevel::Element)
-        .or_else(|| pick_line_parts(model, origin, direction))
         .or_else(|| pick_model(model, origin, direction, SelectionLevel::Edge))
         .or_else(|| pick_model(model, origin, direction, SelectionLevel::Node))
 }
 
-fn pick_line_parts(model: &FemModel, origin: Vec3, direction: Vec3) -> Option<SelectionHit> {
-    let threshold = model.bounds().map(selection_threshold).unwrap_or(0.05);
+fn pick_line_elements(
+    model: &FemModel,
+    origin: Vec3,
+    direction: Vec3,
+    threshold: f32,
+    surface_depth: f32,
+) -> Option<SelectionHit> {
     let mut best: Option<(SelectionHit, f32)> = None;
 
     for (mesh_index, mesh) in model.meshes.iter().enumerate() {
-        for element in &mesh.elements {
-            if !element.element_type.is_beam() {
+        for (element_id, [start, end]) in mesh.line_elements_along_ray(origin, direction, threshold)
+        {
+            let Some((distance_to_ray, depth, point)) =
+                ray_segment_distance(origin, direction, start, end)
+            else {
+                continue;
+            };
+            if distance_to_ray > threshold || depth > surface_depth {
                 continue;
             }
-            for nodes in element.edge_node_ids() {
-                let (Some(start), Some(end)) =
-                    (mesh.node_position(nodes[0]), mesh.node_position(nodes[1]))
-                else {
-                    continue;
-                };
-                let Some((distance_to_ray, depth, point)) =
-                    ray_segment_distance(origin, direction, start, end)
-                else {
-                    continue;
-                };
-                if distance_to_ray > threshold {
-                    continue;
-                }
 
-                let hit =
-                    SelectionHit::new(FemEntityRef::element(mesh_index, element.id), point, depth);
-                if best.as_ref().is_none_or(|(best_hit, best_distance)| {
-                    distance_to_ray < *best_distance
-                        || (distance_to_ray == *best_distance && depth < best_hit.depth)
-                }) {
-                    best = Some((hit, distance_to_ray));
-                }
+            let hit =
+                SelectionHit::new(FemEntityRef::element(mesh_index, element_id), point, depth);
+            if best.as_ref().is_none_or(|(best_hit, best_distance)| {
+                distance_to_ray < *best_distance
+                    || (distance_to_ray == *best_distance && depth < best_hit.depth)
+            }) {
+                best = Some((hit, distance_to_ray));
             }
         }
     }
@@ -353,6 +351,9 @@ fn pick_boundary_face(
 
     for face_index in mesh.boundary_face_indices_along_ray(origin, direction) {
         let face = &faces[face_index];
+        if mesh.boundary_face_is_covered(face.id) {
+            continue;
+        }
 
         let Some(points) = mesh.node_positions(&face.nodes) else {
             continue;
@@ -449,8 +450,12 @@ fn ray_segment_distance(
     let segment_dot_w0 = segment.dot(w0);
     let denominator = segment_length_sq - ray_dot_segment * ray_dot_segment;
 
-    let (mut ray_t, mut segment_t) = if denominator.abs() <= f32::EPSILON {
-        (0.0, (segment_dot_w0 / segment_length_sq).clamp(0.0, 1.0))
+    let (mut ray_t, mut segment_t) = if denominator <= f32::EPSILON * segment_length_sq {
+        let start_depth = -ray_dot_w0;
+        let end_depth = start_depth + ray_dot_segment;
+        let depth = start_depth.min(end_depth).max(0.0);
+        let along_segment = (segment_dot_w0 + depth * ray_dot_segment) / segment_length_sq;
+        (depth, along_segment.clamp(0.0, 1.0))
     } else {
         (
             (ray_dot_segment * segment_dot_w0 - segment_length_sq * ray_dot_w0) / denominator,
@@ -507,6 +512,86 @@ mod tests {
     }
 
     #[test]
+    fn element_pick_prefers_shell_on_a_shared_solid_face() {
+        let mut mesh = FemMesh::demo_hex8();
+        mesh.elements.push(FemElement::new(
+            ElementId(1),
+            ElementType::ShellQuad4,
+            (4..8).map(NodeId).collect(),
+        ));
+        mesh.rebuild_topology_cache();
+
+        let (target, face_id, element, _, _) =
+            pick_boundary_face(&mesh, Vec3::new(0.0, 0.0, 5.0), Vec3::NEG_Z, true)
+                .expect("ray should hit the shell");
+
+        assert_eq!(target, FemEntityId::Element(ElementId(1)));
+        assert_eq!(element, Some(ElementId(1)));
+        assert_eq!(
+            mesh.cached_boundary_faces()[face_id.0 as usize].element,
+            Some(ElementId(1))
+        );
+    }
+
+    #[test]
+    fn element_pick_resolves_both_triangles_covering_a_solid_face() {
+        let mut mesh = FemMesh::demo_hex8();
+        for (id, nodes) in [(1, [4, 5, 6]), (2, [4, 6, 7])] {
+            mesh.elements.push(FemElement::new(
+                ElementId(id),
+                ElementType::ShellTri3,
+                nodes.map(NodeId).to_vec(),
+            ));
+        }
+        mesh.rebuild_topology_cache();
+        let model = FemModel::single_mesh("Shell and solid", mesh);
+
+        for (x, id) in [(0.5, 1), (-0.5, 2)] {
+            let hit = pick_model(
+                &model,
+                Vec3::new(x, 0.0, 5.0),
+                Vec3::NEG_Z,
+                SelectionLevel::Element,
+            )
+            .expect("ray should hit the covering shell");
+            assert_eq!(hit.target, FemEntityRef::element(0, ElementId(id)));
+            assert!(hit.surface_face.is_some());
+        }
+    }
+
+    #[test]
+    fn element_pick_keeps_visible_beam_and_rejects_occluded_beam() {
+        let model = FemModel::demo_hex8();
+        for (x, z, expected_part) in [(0.0, -1.0, 0), (0.0, 1.0, 1), (1.2, -1.0, 1)] {
+            let beam = FemMesh::new(
+                vec![
+                    FemNode::from_xyz(NodeId(0), x, -0.25, z),
+                    FemNode::from_xyz(NodeId(1), x, 0.25, z),
+                ],
+                vec![FemElement::new(
+                    ElementId(0),
+                    ElementType::Beam611,
+                    vec![NodeId(0), NodeId(1)],
+                )],
+            );
+            let mut scene = model.clone();
+            scene.add_mesh("Beam", beam);
+            let hit = pick_model(
+                &scene,
+                Vec3::new(x, 0.0, 5.0),
+                Vec3::NEG_Z,
+                SelectionLevel::Element,
+            )
+            .expect("ray should hit the visible element");
+            assert_eq!(
+                hit.target,
+                FemEntityRef::element(expected_part, ElementId(0))
+            );
+            assert_eq!(hit.surface_face.is_some(), expected_part == 0);
+        }
+    }
+
+    #[test]
     fn model_pick_scopes_colliding_element_ids_to_the_hit_mesh() {
         let mut model = FemModel::single_mesh("Part A", FemMesh::demo_hex8());
         let mut second = FemMesh::demo_hex8();
@@ -543,6 +628,34 @@ mod tests {
         assert!(matches!(hit.target.entity, FemEntityId::Edge(_)));
         assert!(hit.surface_face.is_none());
         assert!(hit.element.is_none());
+    }
+
+    #[test]
+    fn element_pick_hits_a_beam_viewed_end_on() {
+        let model = FemModel::single_mesh(
+            "Beam",
+            FemMesh::new(
+                vec![
+                    FemNode::from_xyz(NodeId(0), 0.0, 0.0, 0.0),
+                    FemNode::from_xyz(NodeId(1), 0.0, 0.0, 1.0),
+                ],
+                vec![FemElement::new(
+                    ElementId(0),
+                    ElementType::Beam611,
+                    vec![NodeId(0), NodeId(1)],
+                )],
+            ),
+        );
+        let hit = pick_model(
+            &model,
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::NEG_Z,
+            SelectionLevel::Element,
+        )
+        .expect("the near endpoint lies on the ray");
+        assert_eq!(hit.target, FemEntityRef::element(0, ElementId(0)));
+        assert_eq!(hit.world_position, Vec3::Z);
+        assert_eq!(hit.depth, 4.0);
     }
 
     #[test]

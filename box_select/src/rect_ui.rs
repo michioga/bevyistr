@@ -350,6 +350,9 @@ fn select_model_targets_in_rect(
 
                 for index in mesh.boundary_face_indices_in_aabb(world_bounds) {
                     let face = &faces[index];
+                    if mesh.boundary_face_is_covered(face.id) {
+                        continue;
+                    }
 
                     let Some(points) = project_nodes(mesh, &face.nodes, camera, camera_transform)
                     else {
