@@ -1,8 +1,8 @@
-//! Planar cuts through first-order tetrahedra in the result's reference geometry.
+//! Planar sections through the result model in its reference geometry.
 use bevy::{asset::RenderAssetUsages, math::DVec3, mesh::PrimitiveTopology, prelude::*};
 use fem_core::{
-    ElementType, FemModel, FemModelVersion, FemResultSet, ResultField, ResultGeometry,
-    rainbow_color,
+    ElementType, FemElement, FemMesh, FemModel, FemModelVersion, FemResultSet, NodeId, ResultField,
+    ResultGeometry, rainbow_color,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -45,8 +45,7 @@ impl ResultSectionDisplay {
 pub enum SectionStatus {
     #[default]
     Inactive,
-    NeedsTetrahedra,
-    NeedsNodalField,
+    NeedsSupportedMesh,
     Empty,
     Visible,
 }
@@ -59,15 +58,56 @@ struct Vertex {
     weight: f32,
 }
 
-type Triangle = [Vertex; 3];
+const EMPTY_VERTEX: Vertex = Vertex {
+    point: Vec3::ZERO,
+    from: 0,
+    to: 0,
+    weight: 0.0,
+};
+
+impl Vertex {
+    fn at_node(point: Vec3, index: usize) -> Self {
+        Self {
+            point,
+            from: index,
+            to: index,
+            weight: 0.0,
+        }
+    }
+}
+
+struct Primitive<const N: usize> {
+    vertices: [Vertex; N],
+    element: usize,
+}
+
+impl<const N: usize> Primitive<N> {
+    fn sample(&self, field: &ResultField) -> Option<[f32; N]> {
+        if let ResultField::ElementScalar { values, .. } = field {
+            let value = *values.get(self.element)?;
+            return value.is_finite().then_some([value; N]);
+        }
+        let mut values = [0.0; N];
+        for (value, vertex) in values.iter_mut().zip(self.vertices) {
+            *value = vertex.sample(field)?;
+        }
+        Some(values)
+    }
+}
+
+#[derive(Default)]
+struct CutPiece {
+    triangles: Vec<Primitive<3>>,
+    segments: Vec<Primitive<2>>,
+    points: Vec<Primitive<1>>,
+}
 
 struct Cut {
     normal: Vec3,
-    pieces: Vec<Vec<Triangle>>,
-}
-
-fn is_tet(element_type: &ElementType) -> bool {
-    matches!(element_type, ElementType::Tet4 | ElementType::FluidTet4)
+    tangent: Vec3,
+    bitangent: Vec3,
+    marker_width: f32,
+    pieces: Vec<CutPiece>,
 }
 
 impl Cut {
@@ -77,14 +117,12 @@ impl Cut {
         let project = |point: Vec3| axis.dot(point.as_dvec3());
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
-        let mut supports_cut = false;
         for mesh in &model.meshes {
             if mesh
                 .elements
                 .iter()
-                .any(|element| is_tet(&element.element_type))
+                .any(|element| element.element_type.node_count().is_some())
             {
-                supports_cut = true;
                 for node in &mesh.nodes {
                     let distance = project(node.position);
                     if distance.is_finite() {
@@ -94,7 +132,7 @@ impl Cut {
                 }
             }
         }
-        if !supports_cut {
+        if !min.is_finite() || !max.is_finite() {
             return None;
         }
         let coordinate = min + (max - min) * f64::from(fraction.clamp(0.0, 1.0));
@@ -105,13 +143,13 @@ impl Cut {
             .meshes
             .iter()
             .map(|mesh| {
-                let indices: HashMap<_, _> = mesh
+                let indices = mesh
                     .nodes
                     .iter()
                     .enumerate()
                     .map(|(i, node)| (node.id, i))
                     .collect();
-                let distances: Vec<_> = mesh
+                let distances = mesh
                     .nodes
                     .iter()
                     .map(|node| {
@@ -123,34 +161,29 @@ impl Cut {
                         }
                     })
                     .collect();
-                let mut triangles = Vec::new();
-                for element in &mesh.elements {
-                    if !is_tet(&element.element_type) {
-                        continue;
-                    }
-                    let [a, b, c, d] = element.nodes.as_slice() else {
-                        continue;
-                    };
-                    let [Some(a), Some(b), Some(c), Some(d)] =
-                        [a, b, c, d].map(|id| indices.get(id).copied())
-                    else {
-                        continue;
-                    };
-                    let ids = [a, b, c, d];
-                    let points = ids.map(|i| mesh.nodes[i].position);
-                    cut_tetrahedron(
-                        ids,
-                        points,
-                        ids.map(|i| distances[i]),
-                        tangent,
-                        bitangent,
-                        &mut triangles,
-                    );
+                let section = MeshCut {
+                    mesh,
+                    indices,
+                    distances,
+                    tangent,
+                    bitangent,
+                };
+                let mut piece = CutPiece::default();
+                for (index, element) in mesh.elements.iter().enumerate() {
+                    section.cut_element(element, index, &mut piece);
                 }
-                triangles
+                piece
             })
             .collect();
-        Some(Self { normal, pieces })
+        let (min, max) = model.bounds()?;
+        let marker_width = ((max - min).length() * 0.003).max(1.0e-8);
+        Some(Self {
+            normal,
+            tangent: tangent.as_vec3(),
+            bitangent: bitangent.as_vec3(),
+            marker_width,
+            pieces,
+        })
     }
 }
 
@@ -162,83 +195,241 @@ fn point_key(point: Vec3) -> [u32; 3] {
         .map(|value| if value == 0.0 { 0 } else { value.to_bits() })
 }
 
-fn cut_tetrahedron(
-    ids: [usize; 4],
-    points: [Vec3; 4],
-    distances: [f64; 4],
+struct MeshCut<'a> {
+    mesh: &'a FemMesh,
+    indices: HashMap<NodeId, usize>,
+    distances: Vec<f64>,
     tangent: DVec3,
     bitangent: DVec3,
-    triangles: &mut Vec<Triangle>,
-) {
-    if distances.iter().any(|d| !d.is_finite())
-        || distances.iter().all(|&d| d > 0.0)
-        || distances.iter().all(|&d| d < 0.0)
-        || distances.iter().all(|&d| d == 0.0)
-    {
-        return;
+}
+
+impl MeshCut<'_> {
+    fn vertex(&self, node: usize) -> Vertex {
+        Vertex::at_node(self.mesh.nodes[node].position, node)
     }
-    let mut polygon = [Vertex {
-        point: Vec3::ZERO,
-        from: 0,
-        to: 0,
-        weight: 0.0,
-    }; 4];
-    let mut count = 0;
-    for (i, distance) in distances.into_iter().enumerate() {
-        if distance == 0.0 {
-            polygon[count] = Vertex {
-                point: points[i],
-                from: ids[i],
-                to: ids[i],
-                weight: 0.0,
-            };
-            count += 1;
+
+    fn crossing(&self, mut a: usize, mut b: usize) -> Option<Vertex> {
+        let [da, db] = [self.distances[a], self.distances[b]];
+        if !((da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0)) || !da.is_finite() || !db.is_finite()
+        {
+            return None;
         }
-    }
-    for (mut a, mut b) in TET_EDGES {
-        let crosses = (distances[a] < 0.0 && distances[b] > 0.0)
-            || (distances[a] > 0.0 && distances[b] < 0.0);
-        if !crosses {
-            continue;
-        }
-        // A shared edge must produce exactly the same position in either order,
-        // including in separate VTU pieces with independent node numbering.
-        if point_key(points[a]) > point_key(points[b]) {
+        // Orient shared edges by position, including between independent VTK pieces.
+        if point_key(self.mesh.nodes[a].position) > point_key(self.mesh.nodes[b].position) {
             std::mem::swap(&mut a, &mut b);
         }
-        let weight = distances[a] / (distances[a] - distances[b]);
-        let point = points[a]
+        let weight = self.distances[a] / (self.distances[a] - self.distances[b]);
+        let point = self.mesh.nodes[a]
+            .position
             .as_dvec3()
-            .lerp(points[b].as_dvec3(), weight)
+            .lerp(self.mesh.nodes[b].position.as_dvec3(), weight)
             .as_vec3();
-        polygon[count] = Vertex {
+        Some(Vertex {
             point,
-            from: ids[a],
-            to: ids[b],
+            from: a,
+            to: b,
             weight: weight as f32,
-        };
-        count += 1;
+        })
     }
-    if count < 3 {
-        return;
-    }
-    let polygon = &mut polygon[..count];
-    let center = polygon.iter().map(|v| v.point.as_dvec3()).sum::<DVec3>() / count as f64;
-    let angle = |v: &Vertex| {
-        let offset = v.point.as_dvec3() - center;
-        bitangent.dot(offset).atan2(tangent.dot(offset))
-    };
-    polygon.sort_unstable_by(|a, b| angle(a).total_cmp(&angle(b)));
-    let first = (0..count)
-        .min_by_key(|&i| point_key(polygon[i].point))
-        .unwrap();
-    polygon.rotate_left(first);
-    for i in 1..(count - 1) {
-        let triangle = [polygon[0], polygon[i], polygon[i + 1]];
-        let [a, b, c] = triangle.map(|v| v.point.as_dvec3());
-        if (b - a).cross(c - a).length_squared() > 0.0 {
-            triangles.push(triangle);
+
+    fn cut_element(&self, element: &FemElement, index: usize, piece: &mut CutPiece) {
+        use ElementType::*;
+
+        match element.element_type {
+            Tet4 | FluidTet4 | Tet10 => {
+                let [Some(a), Some(b), Some(c), Some(d)] = [0, 1, 2, 3].map(|i| {
+                    element
+                        .nodes
+                        .get(i)
+                        .and_then(|id| self.indices.get(id))
+                        .copied()
+                }) else {
+                    return;
+                };
+                let nodes = [a, b, c, d];
+                self.cut_volume(
+                    &nodes,
+                    TET_EDGES.into_iter().map(|(a, b)| (nodes[a], nodes[b])),
+                    index,
+                    piece,
+                );
+            }
+            Hex8 | Hex20 | Prism6 | Prism15 => {
+                let corner_count = if matches!(element.element_type, Hex8 | Hex20) {
+                    8
+                } else {
+                    6
+                };
+                let Some(ids) = element.nodes.get(..corner_count) else {
+                    return;
+                };
+                let mut nodes = [0; 8];
+                for (slot, id) in nodes.iter_mut().zip(ids) {
+                    let Some(&node) = self.indices.get(id) else {
+                        return;
+                    };
+                    *slot = node;
+                }
+                let nodes = &nodes[..corner_count];
+                let edges = std::iter::once_with(|| element.edge_node_ids())
+                    .flatten()
+                    .filter_map(|[a, b]| Some((*self.indices.get(&a)?, *self.indices.get(&b)?)));
+                self.cut_volume(nodes, edges, index, piece);
+            }
+            _ if element.element_type.is_shell() || element.element_type.is_interface() => {
+                for face in element.face_node_ids() {
+                    let Some(first) = face.first().and_then(|id| self.indices.get(id)).copied()
+                    else {
+                        continue;
+                    };
+                    for edge in face[1..].windows(2) {
+                        if let (Some(&a), Some(&b)) =
+                            (self.indices.get(&edge[0]), self.indices.get(&edge[1]))
+                        {
+                            self.cut_surface([first, a, b], index, piece);
+                        }
+                    }
+                }
+            }
+            _ if element.element_type.is_beam() => {
+                for [a, b] in element.edge_node_ids() {
+                    if let (Some(&a), Some(&b)) = (self.indices.get(&a), self.indices.get(&b)) {
+                        self.cut_line(a, b, index, piece);
+                    }
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn volume_intersects(&self, nodes: &[usize]) -> bool {
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for &node in nodes {
+            let value = self.distances[node];
+            if !value.is_finite() {
+                return false;
+            }
+            min = min.min(value);
+            max = max.max(value);
+        }
+        min <= 0.0 && max >= 0.0 && min < max
+    }
+
+    fn cut_volume(
+        &self,
+        nodes: &[usize],
+        edges: impl Iterator<Item = (usize, usize)>,
+        element: usize,
+        piece: &mut CutPiece,
+    ) {
+        if !self.volume_intersects(nodes) {
+            return;
+        }
+        // At most 8 corners and 12 edges for any supported volume.
+        let mut polygon = [EMPTY_VERTEX; 20];
+        let mut count = 0;
+        for vertex in nodes
+            .iter()
+            .copied()
+            .filter(|i| self.distances[*i] == 0.0)
+            .map(|i| self.vertex(i))
+            .chain(edges.filter_map(|(a, b)| self.crossing(a, b)))
+        {
+            polygon[count] = vertex;
+            count += 1;
+        }
+        if count < 3 {
+            return;
+        }
+        let polygon = &mut polygon[..count];
+        let center = polygon.iter().map(|v| v.point.as_dvec3()).sum::<DVec3>() / count as f64;
+        let angle = |v: &Vertex| {
+            let offset = v.point.as_dvec3() - center;
+            self.bitangent.dot(offset).atan2(self.tangent.dot(offset))
+        };
+        polygon.sort_unstable_by(|a, b| angle(a).total_cmp(&angle(b)));
+        let first = (0..count)
+            .min_by_key(|&i| point_key(polygon[i].point))
+            .unwrap();
+        polygon.rotate_left(first);
+        for i in 1..(count - 1) {
+            add_triangle([polygon[0], polygon[i], polygon[i + 1]], element, piece);
+        }
+    }
+
+    fn cut_surface(&self, nodes: [usize; 3], element: usize, piece: &mut CutPiece) {
+        let distances = nodes.map(|i| self.distances[i]);
+        if distances.iter().any(|distance| !distance.is_finite()) {
+            return;
+        }
+        if distances == [0.0; 3] {
+            add_triangle(nodes.map(|node| self.vertex(node)), element, piece);
+            return;
+        }
+        let [a, b, c] = nodes;
+        let mut points = [EMPTY_VERTEX; 3];
+        let mut count = 0;
+        for vertex in nodes
+            .into_iter()
+            .filter(|i| self.distances[*i] == 0.0)
+            .map(|i| self.vertex(i))
+            .chain(
+                [(a, b), (b, c), (c, a)]
+                    .into_iter()
+                    .filter_map(|(a, b)| self.crossing(a, b)),
+            )
+        {
+            points[count] = vertex;
+            count += 1;
+        }
+        match &points[..count] {
+            [a, b] => add_segment([*a, *b], element, piece),
+            [point] => piece.points.push(Primitive {
+                vertices: [*point],
+                element,
+            }),
+            _ => {}
+        }
+    }
+
+    fn cut_line(&self, a: usize, b: usize, element: usize, piece: &mut CutPiece) {
+        match [self.distances[a] == 0.0, self.distances[b] == 0.0] {
+            [true, true] => add_segment([self.vertex(a), self.vertex(b)], element, piece),
+            on_plane => {
+                let vertex = if on_plane[0] {
+                    Some(self.vertex(a))
+                } else if on_plane[1] {
+                    Some(self.vertex(b))
+                } else {
+                    self.crossing(a, b)
+                };
+                if let Some(vertex) = vertex {
+                    piece.points.push(Primitive {
+                        vertices: [vertex],
+                        element,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn add_triangle(vertices: [Vertex; 3], element: usize, piece: &mut CutPiece) {
+    let [a, b, c] = vertices.map(|v| v.point.as_dvec3());
+    if (b - a).cross(c - a).length_squared() > 0.0 {
+        piece.triangles.push(Primitive { vertices, element });
+    }
+}
+
+fn add_segment(vertices: [Vertex; 2], element: usize, piece: &mut CutPiece) {
+    if vertices[0].point == vertices[1].point {
+        piece.points.push(Primitive {
+            vertices: [vertices[0]],
+            element,
+        });
+    } else {
+        piece.segments.push(Primitive { vertices, element });
     }
 }
 
@@ -268,12 +459,22 @@ fn build_surface(
 ) -> Option<(Mesh, (f32, f32))> {
     let active = results.active.as_ref()?;
     let selected = results.active_field()?;
-    let mut seen = HashSet::new();
+    let mut seen_triangles = HashSet::new();
+    let mut seen_segments = HashSet::new();
+    let mut seen_points = HashSet::new();
     let mut positions = Vec::new();
     let mut values = Vec::new();
     let mut lo = f32::INFINITY;
     let mut hi = f32::NEG_INFINITY;
-    for (triangles, steps) in cut.pieces.iter().zip(&results.by_mesh) {
+    let mut append = |points: [Vec3; 3], samples: [f32; 3]| {
+        positions.extend(points.map(|point| point.to_array()));
+        values.extend(samples);
+        for value in samples {
+            lo = lo.min(value);
+            hi = hi.max(value);
+        }
+    };
+    for (piece, steps) in cut.pieces.iter().zip(&results.by_mesh) {
         let Some(field) = steps
             .get(active.step_index)
             .and_then(|step| step.field_by_name(&active.field_name))
@@ -281,19 +482,49 @@ fn build_surface(
         else {
             continue;
         };
-        for triangle in triangles {
-            let [Some(a), Some(b), Some(c)] = triangle.map(|vertex| vertex.sample(field)) else {
+        for triangle in &piece.triangles {
+            let Some(samples) = triangle.sample(field) else {
                 continue;
             };
-            let mut key = triangle.map(|vertex| point_key(vertex.point));
+            let points = triangle.vertices.map(|vertex| vertex.point);
+            let mut key = points.map(point_key);
             key.sort_unstable();
-            if !seen.insert(key) {
-                continue;
+            if seen_triangles.insert(key) {
+                append(points, samples);
             }
-            positions.extend(triangle.map(|v| v.point.to_array()));
-            values.extend([a, b, c]);
-            lo = lo.min(a).min(b).min(c);
-            hi = hi.max(a).max(b).max(c);
+        }
+        for segment in &piece.segments {
+            let Some([value_a, value_b]) = segment.sample(field) else {
+                continue;
+            };
+            let [a, b] = segment.vertices.map(|vertex| vertex.point);
+            let mut key = [point_key(a), point_key(b)];
+            key.sort_unstable();
+            if let Some(offset) = cut.normal.cross(b - a).try_normalize()
+                && seen_segments.insert(key)
+            {
+                let offset = offset * cut.marker_width;
+                append(
+                    [a - offset, b - offset, b + offset],
+                    [value_a, value_b, value_b],
+                );
+                append(
+                    [a - offset, b + offset, a + offset],
+                    [value_a, value_b, value_a],
+                );
+            }
+        }
+        for point in &piece.points {
+            let Some([value]) = point.sample(field) else {
+                continue;
+            };
+            let center = point.vertices[0].point;
+            if seen_points.insert(point_key(center)) {
+                let u = cut.tangent * (2.0 * cut.marker_width);
+                let v = cut.bitangent * (2.0 * cut.marker_width);
+                append([center - u, center - v, center + u], [value; 3]);
+                append([center - u, center + u, center + v], [value; 3]);
+            }
         }
     }
     if positions.is_empty() {
@@ -378,7 +609,7 @@ pub(crate) fn update_result_section(
         .and_then(|g| g.model.as_ref())
         .or(model.as_deref());
     let mut surface = None;
-    if let (true, Some(model), Some(field)) = (
+    if let (true, Some(model), Some(_)) = (
         setup.enabled && settings.contour.is_some() && geometry.as_ref().is_none_or(|g| g.visible),
         model,
         results.active_field(),
@@ -389,19 +620,15 @@ pub(crate) fn update_result_section(
             cache.plane = Some(plane);
         }
         if let Some(cut) = &cache.cut {
-            if matches!(field, ResultField::ElementScalar { .. }) {
-                next.status = SectionStatus::NeedsNodalField;
+            next.exterior = setup.exterior;
+            surface = build_surface(cut, &results, *range_mode);
+            next.status = if surface.is_some() {
+                SectionStatus::Visible
             } else {
-                next.exterior = setup.exterior;
-                surface = build_surface(cut, &results, *range_mode);
-                next.status = if surface.is_some() {
-                    SectionStatus::Visible
-                } else {
-                    SectionStatus::Empty
-                };
-            }
+                SectionStatus::Empty
+            };
         } else {
-            next.status = SectionStatus::NeedsTetrahedra;
+            next.status = SectionStatus::NeedsSupportedMesh;
         }
     }
     if let Some((mesh, range)) = surface {
@@ -509,8 +736,12 @@ mod tests {
         let normal = Vec3::new(1.0, 1.0, 0.0);
         let cut = Cut::new(&model, normal, 0.5).unwrap();
         for (piece, steps) in cut.pieces.iter().zip(&results.by_mesh) {
-            assert!(!piece.is_empty());
-            for vertex in piece.iter().flatten() {
+            assert!(!piece.triangles.is_empty());
+            for vertex in piece
+                .triangles
+                .iter()
+                .flat_map(|triangle| &triangle.vertices)
+            {
                 assert!((vertex.point.x + vertex.point.y - 0.5).abs() < 1e-6);
                 assert!(
                     (vertex.sample(&steps[0].fields[0]).unwrap() - values(vertex.point)).abs()
@@ -521,12 +752,138 @@ mod tests {
         let (slice, _) = build_surface(&cut, &results, ContourRangeMode::CurrentFrame).unwrap();
         assert_eq!(
             positions(&slice).len(),
-            3 * (cut.pieces[0].len() + cut.pieces[1].len())
+            3 * (cut.pieces[0].triangles.len() + cut.pieces[1].triangles.len())
         );
 
         let coplanar = Cut::new(&model, Vec3::Z, 0.5).unwrap();
         let (face, _) = build_surface(&coplanar, &results, ContourRangeMode::CurrentFrame).unwrap();
         assert_eq!(positions(&face).len(), 3);
+    }
+
+    #[test]
+    fn solid_sections_use_corner_geometry_for_each_supported_volume() {
+        let tet = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+        let prism = [
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::X + Vec3::Z,
+            Vec3::Y + Vec3::Z,
+        ];
+        let hex: Vec<_> = FemMesh::demo_hex8()
+            .nodes
+            .iter()
+            .map(|node| node.position)
+            .collect();
+        for (kind, corners, expected_area) in [
+            (ElementType::Tet4, tet.as_slice(), 0.125),
+            (ElementType::FluidTet4, tet.as_slice(), 0.125),
+            (ElementType::Tet10, tet.as_slice(), 0.125),
+            (ElementType::Prism6, prism.as_slice(), 0.5),
+            (ElementType::Prism15, prism.as_slice(), 0.5),
+            (ElementType::Hex8, hex.as_slice(), 2.0),
+            (ElementType::Hex20, hex.as_slice(), 2.0),
+        ] {
+            let count = kind.node_count().unwrap();
+            let nodes = corners
+                .iter()
+                .copied()
+                .chain(std::iter::repeat(Vec3::ZERO))
+                .take(count)
+                .enumerate()
+                .map(|(i, point)| FemNode::new(NodeId(i as u32), point))
+                .collect();
+            let element = FemElement::new(
+                ElementId(41),
+                kind.clone(),
+                (0..count as u32).map(NodeId).collect(),
+            );
+            let model = FemModel::single_mesh("Solid", FemMesh::new(nodes, vec![element]));
+            let cut = Cut::new(&model, Vec3::Z, 0.5).unwrap();
+            let triangles = &cut.pieces[0].triangles;
+            let area: f32 = triangles
+                .iter()
+                .map(|triangle| {
+                    let [a, b, c] = triangle.vertices.map(|vertex| vertex.point);
+                    (b - a).cross(c - a).length() * 0.5
+                })
+                .sum();
+            assert!((area - expected_area).abs() < 1e-6, "{kind:?}: {area}");
+        }
+    }
+
+    #[test]
+    fn mixed_section_draws_shell_and_interface_traces_and_samples_beam_points() {
+        let nodes = [
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::X + Vec3::Y,
+            Vec3::Y,
+            Vec3::Z,
+            Vec3::X + Vec3::Z,
+            Vec3::X + Vec3::Y + Vec3::Z,
+            Vec3::Y + Vec3::Z,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| FemNode::new(NodeId(i as u32), p))
+        .collect();
+        let elements = [
+            (ElementType::ShellQuad4Mixed, vec![0, 1, 2, 3, 0, 1, 2, 3]),
+            (ElementType::Beam641, vec![4, 5, 4, 5]),
+            (ElementType::InterfaceQuad4, vec![0, 1, 2, 3, 4, 5, 6, 7]),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (kind, ids))| {
+            FemElement::new(
+                ElementId(10 * i as u32 + 1),
+                kind,
+                ids.into_iter().map(NodeId).collect(),
+            )
+        })
+        .collect();
+        let model = FemModel::single_mesh("Mixed", FemMesh::new(nodes, elements));
+        let cut = Cut::new(&model, Vec3::X, 0.5).unwrap();
+        let piece = &cut.pieces[0];
+        assert!(piece.triangles.is_empty());
+        assert!(piece.segments.iter().any(|segment| segment.element == 0));
+        assert!(piece.segments.iter().any(|segment| segment.element == 2));
+        assert_eq!(piece.points.len(), 1);
+        assert_eq!(piece.points[0].vertices[0].point, Vec3::new(0.5, 0.0, 1.0));
+        let result = results(
+            vec![vec![StepResult {
+                fields: vec![ResultField::ElementScalar {
+                    name: "Stress".into(),
+                    values: vec![4.0, 8.0, 6.0],
+                    min: 4.0,
+                    max: 8.0,
+                }],
+                ..default()
+            }]],
+            "Stress",
+        );
+        let (drawn, range) = build_surface(&cut, &result, ContourRangeMode::CurrentFrame).unwrap();
+        assert_eq!(range, (4.0, 8.0));
+        assert!(positions(&drawn).iter().all(|position| position[0] == 0.5));
+
+        let coplanar = Cut::new(&model, Vec3::Z, 0.0).unwrap();
+        assert_eq!(
+            coplanar.pieces[0]
+                .triangles
+                .iter()
+                .filter(|triangle| triangle.element == 0)
+                .count(),
+            2
+        );
+        let beam_plane = Cut::new(&model, Vec3::Z, 1.0).unwrap();
+        assert!(
+            beam_plane.pieces[0]
+                .segments
+                .iter()
+                .any(|segment| segment.element == 1)
+        );
     }
 
     #[test]
@@ -658,6 +1015,57 @@ mod tests {
         app.update();
         assert!(find(&mut app, "Result section").is_none());
         assert!(find(&mut app, "Result contour surface").is_some());
+    }
+
+    #[test]
+    #[ignore = "Requires the FrontISTR 20_shell_solid_mix PVTU and RES outputs"]
+    fn mixed_tutorial_sections_have_the_same_geometry_and_displacement_in_res_and_pvtu() {
+        use hecmw::{result_series::FrameSelection, vtk_scene::load_scene_frames};
+
+        let root = std::path::PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap())
+            .join("20_shell_solid_mix");
+        for (variant, mesh_name) in [(761, "mix_model.msh"), (781, "mix_model_781.msh")] {
+            let mesh = hecmw::load_mesh_file(root.join(mesh_name)).unwrap();
+            let ids: Vec<_> = mesh.nodes.iter().map(|node| node.id).collect();
+            let res =
+                hecmw::load_result_file(root.join(format!("mix_model_{variant}.res.0.1")), &ids)
+                    .unwrap();
+            let pvtu = load_scene_frames(
+                &root.join(format!("mix_model_{variant}_vis_psf.0001.pvtu")),
+                FrameSelection::Selected,
+                |_, _| {},
+            )
+            .unwrap();
+            let field = "Displacement";
+            let native = FemModel::single_mesh("Shell/solid", mesh);
+            let cuts = [
+                (&native, results(vec![vec![res]], field)),
+                (&pvtu.model, results(pvtu.steps, field)),
+            ]
+            .map(|(model, results)| {
+                let cut = Cut::new(model, Vec3::X, 0.5).unwrap();
+                assert!(!cut.pieces[0].segments.is_empty(), "shell trace");
+                let area: f32 = cut.pieces[0]
+                    .triangles
+                    .iter()
+                    .map(|triangle| {
+                        let [a, b, c] = triangle.vertices.map(|vertex| vertex.point);
+                        (b - a).cross(c - a).length() * 0.5
+                    })
+                    .sum();
+                assert!((area - 2.0).abs() < 1e-6, "solid section area {area}");
+                build_surface(&cut, &results, ContourRangeMode::CurrentFrame)
+                    .unwrap()
+                    .1
+            });
+            for (a, b) in [(cuts[0].0, cuts[1].0), (cuts[0].1, cuts[1].1)] {
+                assert!((a - b).abs() < 1e-7, "{variant}: {a} vs {b}");
+            }
+            println!(
+                "{variant}: solid section area 2, shell trace present, displacement range {:?}",
+                cuts[0]
+            );
+        }
     }
 
     #[test]

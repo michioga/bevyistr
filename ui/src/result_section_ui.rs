@@ -223,10 +223,7 @@ fn sync(
     for mut text in &mut status {
         text.set_if_neq(Text::new(match display.status {
             SectionStatus::Inactive => "",
-            SectionStatus::NeedsTetrahedra => {
-                "A section needs a first-order tetrahedral volume mesh."
-            }
-            SectionStatus::NeedsNodalField => "Choose a nodal field for the section.",
+            SectionStatus::NeedsSupportedMesh => "No supported element geometry for a section.",
             SectionStatus::Empty => "No section values at this position and frame.",
             SectionStatus::Visible => "Reference geometry | surface probe paused",
         }));

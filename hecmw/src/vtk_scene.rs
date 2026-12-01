@@ -1,7 +1,7 @@
-//! Standalone ASCII VTK result geometry, never installed into the pre-model.
+//! Standalone VTK result geometry, never installed into the pre-model.
 use crate::result_series::{FrameSelection, detect_result_series, selected_vtk_frame};
-use crate::vtu::{arrays, attr_value, parse_vtu, section};
 use crate::vtk_partitions::PieceGeometry;
+use crate::vtu::{VtuPiece, attr_value, parse_vtu_piece, section};
 use fem_core::{
     ElementId, ElementType, FemElement, FemModel, FemNode, NodeId, ResultField, StepResult,
 };
@@ -12,27 +12,8 @@ pub struct ResultScene {
     pub steps: Vec<Vec<StepResult>>,
 }
 
-fn integers(source: &str, name: &str) -> Result<Vec<usize>, String> {
-    for tail in source.split("<DataArray").skip(1) {
-        let (head, body) = tail.split_once('>').ok_or("Invalid DataArray")?;
-        if attr_value(head, "Name") != Some(name) {
-            continue;
-        }
-        if attr_value(head, "format").is_some_and(|s| s != "ascii") {
-            return Err("Only ASCII VTK is supported".into());
-        }
-        return body
-            .split("</DataArray>")
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .map(|s| s.parse().map_err(|_| format!("Invalid {name} integer {s}")))
-            .collect();
-    }
-    Err(format!("Missing {name}"))
-}
-
-fn parse_piece_data(source: &str) -> Result<(PieceGeometry, StepResult), String> {
+fn parse_piece_data(piece: &VtuPiece) -> Result<(PieceGeometry, StepResult), String> {
+    let source = piece.source;
     for tag in ["PointData", "CellData"] {
         if let Some(block) = section(source, tag).map_err(|e| e.to_string())? {
             for tail in block.split("<DataArray").skip(1) {
@@ -64,7 +45,8 @@ fn parse_piece_data(source: &str) -> Result<(PieceGeometry, StepResult), String>
     let point_block = section(source, "Points")
         .map_err(|e| e.to_string())?
         .ok_or("Missing Points")?;
-    let coords = arrays(&point_block.replacen("<DataArray", "<DataArray Name=\"Coordinates\"", 1))
+    let coords = piece
+        .arrays(point_block, Some("Coordinates"))
         .map_err(|e| e.to_string())?;
     let [coords] = coords.as_slice() else {
         return Err("Expected one coordinate array".into());
@@ -84,9 +66,13 @@ fn parse_piece_data(source: &str) -> Result<(PieceGeometry, StepResult), String>
     let cells = section(source, "Cells")
         .map_err(|e| e.to_string())?
         .ok_or("Missing Cells")?;
-    let connectivity = integers(cells, "connectivity")?;
-    let offsets = integers(cells, "offsets")?;
-    let types = integers(cells, "types")?;
+    let connectivity = piece
+        .integers(cells, "connectivity")
+        .map_err(|e| e.to_string())?;
+    let offsets = piece
+        .integers(cells, "offsets")
+        .map_err(|e| e.to_string())?;
+    let types = piece.integers(cells, "types").map_err(|e| e.to_string())?;
     if offsets.len() != types.len()
         || types.len() != cell_count
         || offsets.last().copied().unwrap_or(0) != connectivity.len()
@@ -137,9 +123,9 @@ fn parse_piece_data(source: &str) -> Result<(PieceGeometry, StepResult), String>
         start = end;
     }
     let ids = nodes.iter().map(|n| n.id).collect::<Vec<_>>();
-    let mut step = parse_vtu(source, &ids).map_err(|e| e.to_string())?;
+    let mut step = parse_vtu_piece(piece, &ids).map_err(|e| e.to_string())?;
     if let Some(block) = section(source, "CellData").map_err(|e| e.to_string())? {
-        for raw in arrays(block).map_err(|e| e.to_string())? {
+        for raw in piece.arrays(block, None).map_err(|e| e.to_string())? {
             if raw.values.len() != elements.len() * raw.n_comp {
                 return Err(format!("Invalid cell field {}", raw.name));
             }
@@ -166,16 +152,17 @@ fn parse_piece_data(source: &str) -> Result<(PieceGeometry, StepResult), String>
 
 #[cfg(test)]
 fn parse_scene_piece(source: &str) -> Result<(fem_core::FemMesh, StepResult), String> {
-    let (geometry, step) = parse_piece_data(source)?;
+    let piece = VtuPiece::decode(source.as_bytes()).map_err(|e| e.to_string())?;
+    let (geometry, step) = parse_piece_data(&piece)?;
     Ok((geometry.into_mesh(), step))
 }
 
 fn read_parts(path: &Path) -> Result<Vec<(PieceGeometry, StepResult)>, String> {
-    let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pvtu"))
     {
+        let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let pieces: Vec<_> = source
             .split("<Piece ")
             .skip(1)
@@ -203,12 +190,12 @@ fn read_parts(path: &Path) -> Result<Vec<(PieceGeometry, StepResult)>, String> {
                 if !seen.insert(resolved) {
                     return Err(format!("Duplicate PVTU piece reference: {s}"));
                 }
-                let text = std::fs::read_to_string(&file)
-                    .map_err(|e| format!("{}: {e}", file.display()))?;
-                let (mesh, mut step) = parse_piece_data(&text).map_err(|e| format!("{s}: {e}"))?;
+                let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let piece = VtuPiece::decode(&bytes).map_err(|e| format!("{s}: {e}"))?;
+                let (mesh, mut step) = parse_piece_data(&piece).map_err(|e| format!("{s}: {e}"))?;
                 crate::vtu::apply_wrapper_eigenvalue(wrapper_eigen, &mut step).map_err(|e| format!("{s}: {e}"))?;
                 if let Some(time) = wrapper_time {
-                    if vtk_time(&text)?
+                    if vtk_time(piece.source)?
                         .is_some_and(|t| (t - time).abs() > 1e-6 * time.abs().max(1.0))
                     {
                         return Err(format!("{s}: TimeValue disagrees with PVTU"));
@@ -219,7 +206,9 @@ fn read_parts(path: &Path) -> Result<Vec<(PieceGeometry, StepResult)>, String> {
             })
             .collect()
     } else {
-        Ok(vec![parse_piece_data(&source)?])
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let piece = VtuPiece::decode(&bytes).map_err(|e| e.to_string())?;
+        Ok(vec![parse_piece_data(&piece)?])
     }
 }
 
@@ -316,6 +305,55 @@ mod tests {
             parse_scene_piece(&fixture().replace(">10</DataArray>", ">42</DataArray>")).is_err()
         );
     }
+    #[test]
+    fn standalone_raw_vtu_and_multiple_binary_pvtu_pieces_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = fixture()
+            .replace(
+                "<VTKFile>",
+                "<VTKFile byte_order=\"LittleEndian\" header_type=\"UInt32\">",
+            )
+            .replace(
+                "<DataArray Name=\"TEMP\">10 20 30 40</DataArray>",
+                "<DataArray Name=\"TEMP\" type=\"Float32\" format=\"appended\" offset=\"0\"/>",
+            )
+            .replace("</VTKFile>", "<AppendedData encoding=\"raw\">\n _");
+        for (filename, temperature) in [("first.vtu", 10.0_f32), ("second.vtu", 30.0_f32)] {
+            let mut piece = xml.clone().into_bytes();
+            piece.extend(16_u32.to_le_bytes());
+            for _ in 0..4 {
+                piece.extend(temperature.to_le_bytes());
+            }
+            piece.extend(b"</AppendedData>\n</VTKFile>\n");
+            let file = dir.path().join(filename);
+            std::fs::write(&file, piece).unwrap();
+            let scene = load_scene(&file).unwrap();
+            assert_eq!(scene.model.meshes[0].elements.len(), 1);
+        }
+        let wrapper = dir.path().join("both.pvtu");
+        std::fs::write(
+            &wrapper,
+            concat!(
+                "<VTKFile><PUnstructuredGrid>",
+                "<Piece Source=\"first.vtu\"/><Piece Source=\"second.vtu\"/>",
+                "</PUnstructuredGrid></VTKFile>",
+            ),
+        )
+        .unwrap();
+        let scene = load_scene(&wrapper).unwrap();
+        assert_eq!(scene.model.meshes.len(), 2);
+        for (steps, expected) in scene.steps.iter().zip([10.0, 30.0]) {
+            let Some(ResultField::NodeScalar {
+                values, min, max, ..
+            }) = steps[0].field_by_name("TEMP")
+            else {
+                panic!("missing temperature");
+            };
+            assert_eq!(values, &[expected; 4]);
+            assert_eq!((*min, *max), (10.0, 30.0));
+        }
+    }
+
     #[test]
     #[ignore = "Requires BEVYISTR_TUTORIAL_DIR; standalone opening without pre-model"]
     fn tutorial_standalone_vtk_scene() {

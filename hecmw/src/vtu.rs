@@ -1,8 +1,73 @@
-//! Inline ASCII VTU fields. Single-piece data must follow the supplied mesh order.
+//! VTU fields in inline ASCII or FrontISTR raw appended format.
 //! Multi-piece PVTU requires global-node mapping; concatenation is unsafe.
 use bevy::prelude::Vec3;
 use fem_core::{NodeId, ResultField, StepResult};
 use std::{collections::HashMap, io, path::Path};
+
+#[path = "vtu_binary.rs"]
+mod binary;
+
+pub(crate) struct VtuPiece<'a> {
+    pub(crate) source: &'a str,
+    appended: Option<binary::AppendedData<'a>>,
+}
+
+impl<'a> VtuPiece<'a> {
+    pub(crate) fn decode(bytes: &'a [u8]) -> Result<Self, VtuError> {
+        let (source, appended) = binary::split_piece(bytes)?;
+        Ok(Self { source, appended })
+    }
+
+    fn appended_values(
+        &self,
+        header: &str,
+    ) -> Result<impl Iterator<Item = binary::Value> + '_, VtuError> {
+        self.appended
+            .as_ref()
+            .ok_or_else(|| VtuError::Parse("Missing raw AppendedData".into()))?
+            .values(header)
+    }
+
+    pub(crate) fn integers(&self, block: &str, name: &str) -> Result<Vec<usize>, VtuError> {
+        for tail in block.split("<DataArray").skip(1) {
+            let (head, body) = tail
+                .split_once('>')
+                .ok_or_else(|| VtuError::Parse("Invalid DataArray header".into()))?;
+            if attr_value(head, "Name") != Some(name) {
+                continue;
+            }
+            return match attr_value(head, "format").unwrap_or("ascii") {
+                "ascii" => body
+                    .split("</DataArray>")
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .map(|value| {
+                        value
+                            .parse()
+                            .map_err(|_| VtuError::Parse(format!("Invalid {name} integer {value}")))
+                    })
+                    .collect(),
+                "appended" => self
+                    .appended_values(head)?
+                    .map(|value| {
+                        value
+                            .as_index()
+                            .ok_or_else(|| VtuError::Parse(format!("Invalid {name} index")))
+                    })
+                    .collect(),
+                format => Err(unsupported_array(format)),
+            };
+        }
+        Err(VtuError::Parse(format!("Missing {name}")))
+    }
+}
+
+fn unsupported_array(format: &str) -> VtuError {
+    VtuError::UnsupportedFormat(format!(
+        "VTK DataArray format '{format}' is unsupported; use inline ASCII or uncompressed raw AppendedData"
+    ))
+}
 
 #[derive(Debug)]
 pub enum VtuError {
@@ -29,7 +94,8 @@ impl From<io::Error> for VtuError {
 /// PointData must follow the input mesh's node order. Unsupported multi-piece
 /// data is rejected instead of silently assigning values to different nodes.
 pub fn load_vtu_file(path: impl AsRef<Path>, node_ids: &[NodeId]) -> Result<StepResult, VtuError> {
-    let mut step = parse_vtu(&read_piece(path.as_ref())?, node_ids)?;
+    let bytes = read_piece(path.as_ref())?;
+    let mut step = parse_vtu_piece(&VtuPiece::decode(&bytes)?, node_ids)?;
     wrapper_eigenvalue(path.as_ref(), &mut step)?;
     Ok(step)
 }
@@ -85,12 +151,12 @@ fn wrapper_eigenvalue(path: &Path, step: &mut StepResult) -> Result<(), VtuError
     Ok(())
 }
 
-pub(crate) fn read_piece(path: &Path) -> Result<String, VtuError> {
-    let source = std::fs::read_to_string(path)?;
-    let source = if path
+fn read_piece(path: &Path) -> Result<Vec<u8>, VtuError> {
+    if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pvtu"))
     {
+        let source = std::fs::read_to_string(path)?;
         let pieces: Vec<_> = source
             .split("<Piece ")
             .skip(1)
@@ -100,11 +166,12 @@ pub(crate) fn read_piece(path: &Path) -> Result<String, VtuError> {
             return Err(VtuError::UnsupportedFormat(
                 "Multi-piece PVTU cannot be mapped onto the supplied pre-mesh without global node mapping. Use Results > Open Results to open its own partition geometry, or use native .res through the Solve handoff.".into()));
         }
-        std::fs::read_to_string(path.parent().unwrap_or(Path::new(".")).join(pieces[0]))?
+        Ok(std::fs::read(
+            path.parent().unwrap_or(Path::new(".")).join(pieces[0]),
+        )?)
     } else {
-        source
-    };
-    Ok(source)
+        Ok(std::fs::read(path)?)
+    }
 }
 
 /// FrontISTR omits nodes unused by elements from its VTK output. Validate the
@@ -113,18 +180,24 @@ pub fn load_vtu_for_mesh(
     path: impl AsRef<Path>,
     mesh: &fem_core::FemMesh,
 ) -> Result<StepResult, VtuError> {
-    let source = read_piece(path.as_ref())?;
-    let mut step = parse_vtu_for_mesh(&source, mesh)?;
+    let bytes = read_piece(path.as_ref())?;
+    let mut step = parse_vtu_piece_for_mesh(&VtuPiece::decode(&bytes)?, mesh)?;
     wrapper_eigenvalue(path.as_ref(), &mut step)?;
     Ok(step)
 }
 
+#[cfg(test)]
 fn parse_vtu_for_mesh(source: &str, mesh: &fem_core::FemMesh) -> Result<StepResult, VtuError> {
-    let points = section(&source, "Points")?
+    parse_vtu_piece_for_mesh(&VtuPiece::decode(source.as_bytes())?, mesh)
+}
+
+fn parse_vtu_piece_for_mesh(
+    piece: &VtuPiece,
+    mesh: &fem_core::FemMesh,
+) -> Result<StepResult, VtuError> {
+    let points = section(piece.source, "Points")?
         .ok_or_else(|| VtuError::Parse("Missing Points; cannot verify result geometry".into()))?;
-    // VTK coordinate arrays need not have a Name.
-    let named = points.replacen("<DataArray", "<DataArray Name=\"Coordinates\"", 1);
-    let coordinates = arrays(&named)?;
+    let coordinates = piece.arrays(points, Some("Coordinates"))?;
     let [coordinates] = coordinates.as_slice() else {
         return Err(VtuError::Parse("Expected one coordinate array".into()));
     };
@@ -166,7 +239,7 @@ fn parse_vtu_for_mesh(source: &str, mesh: &fem_core::FemMesh) -> Result<StepResu
         }
     }
     let ids: Vec<_> = indices.iter().map(|&i| mesh.nodes[i].id).collect();
-    let mut step = parse_vtu(&source, &ids)?;
+    let mut step = parse_vtu_piece(piece, &ids)?;
     if count != mesh.nodes.len() {
         for field in &mut step.fields {
             match field {
@@ -196,58 +269,82 @@ pub(crate) struct RawDataArray {
     pub(crate) n_comp: usize,
     pub(crate) values: Vec<f32>,
 }
-pub(crate) fn arrays(block: &str) -> Result<Vec<RawDataArray>, VtuError> {
-    let error = |s: &str| VtuError::Parse(s.into());
-    let mut remaining = block;
-    let mut result = Vec::new();
-    while let Some(start) = remaining.find("<DataArray") {
-        remaining = &remaining[start + "<DataArray".len()..];
-        let end = remaining
-            .find('>')
-            .ok_or_else(|| error("Unclosed DataArray header"))?;
-        let header = &remaining[..end];
-        if attr_value(header, "format").is_some_and(|f| f != "ascii") {
-            return Err(VtuError::UnsupportedFormat(
-                "Only inline ASCII DataArray is supported".into(),
-            ));
+impl VtuPiece<'_> {
+    pub(crate) fn arrays(
+        &self,
+        block: &str,
+        unnamed: Option<&str>,
+    ) -> Result<Vec<RawDataArray>, VtuError> {
+        let error = |s: &str| VtuError::Parse(s.into());
+        let mut remaining = block;
+        let mut result = Vec::new();
+        while let Some(start) = remaining.find("<DataArray") {
+            remaining = &remaining[start + "<DataArray".len()..];
+            let end = remaining
+                .find('>')
+                .ok_or_else(|| error("Unclosed DataArray header"))?;
+            let header = &remaining[..end];
+            let format = attr_value(header, "format").unwrap_or("ascii");
+            let name = attr_value(header, "Name")
+                .or(unnamed)
+                .ok_or_else(|| error("Missing DataArray Name"))?
+                .to_string();
+            let n_comp = attr_value(header, "NumberOfComponents")
+                .unwrap_or("1")
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n > 0 && *n <= 1024)
+                .ok_or_else(|| error("Invalid component count"))?;
+            remaining = &remaining[end + 1..];
+            let body = if header.trim_end().ends_with('/') {
+                ""
+            } else {
+                let (body, next) = remaining
+                    .split_once("</DataArray>")
+                    .ok_or_else(|| error("Unclosed DataArray"))?;
+                remaining = next;
+                body
+            };
+            let values = match format {
+                "ascii" if header.trim_end().ends_with('/') => {
+                    return Err(error("Empty result DataArray"));
+                }
+                "ascii" => body
+                    .split_whitespace()
+                    .map(|s| {
+                        s.replace(['D', 'd'], "E")
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| VtuError::Parse(format!("Invalid value in {name}: {s}")))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                "appended" => self
+                    .appended_values(header)?
+                    .map(|value| {
+                        let value = value.as_float() as f32;
+                        if value.is_finite() {
+                            Ok(value)
+                        } else {
+                            Err(VtuError::Parse(format!(
+                                "Non-finite or out-of-range value in {name}"
+                            )))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                _ => return Err(unsupported_array(format)),
+            };
+            if result.iter().any(|a: &RawDataArray| a.name == name) {
+                return Err(error("Duplicate field name"));
+            }
+            result.push(RawDataArray {
+                name,
+                n_comp,
+                values,
+            });
         }
-        let name = attr_value(header, "Name")
-            .ok_or_else(|| error("Missing DataArray Name"))?
-            .to_string();
-        let n_comp = attr_value(header, "NumberOfComponents")
-            .unwrap_or("1")
-            .parse::<usize>()
-            .ok()
-            .filter(|n| *n > 0 && *n <= 1024)
-            .ok_or_else(|| error("Invalid component count"))?;
-        remaining = &remaining[end + 1..];
-        if header.trim_end().ends_with('/') {
-            return Err(error("Empty result DataArray"));
-        }
-        let end = remaining
-            .find("</DataArray>")
-            .ok_or_else(|| error("Unclosed DataArray"))?;
-        let values = remaining[..end]
-            .split_whitespace()
-            .map(|s| {
-                s.replace(['D', 'd'], "E")
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| VtuError::Parse(format!("Invalid value in {name}: {s}")))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        remaining = &remaining[end + "</DataArray>".len()..];
-        if result.iter().any(|a: &RawDataArray| a.name == name) {
-            return Err(error("Duplicate field name"));
-        }
-        result.push(RawDataArray {
-            name,
-            n_comp,
-            values,
-        });
+        Ok(result)
     }
-    Ok(result)
 }
 
 pub(crate) fn section<'a>(source: &'a str, tag: &str) -> Result<Option<&'a str>, VtuError> {
@@ -268,7 +365,13 @@ pub(crate) fn section<'a>(source: &'a str, tag: &str) -> Result<Option<&'a str>,
     Ok(Some(&body[..close]))
 }
 
-pub(crate) fn parse_vtu(source: &str, nodes: &[NodeId]) -> Result<StepResult, VtuError> {
+#[cfg(test)]
+fn parse_vtu(source: &str, nodes: &[NodeId]) -> Result<StepResult, VtuError> {
+    parse_vtu_piece(&VtuPiece::decode(source.as_bytes())?, nodes)
+}
+
+pub(crate) fn parse_vtu_piece(piece: &VtuPiece, nodes: &[NodeId]) -> Result<StepResult, VtuError> {
+    let source = piece.source;
     if source.matches("<Piece ").count() != 1 {
         return Err(VtuError::UnsupportedFormat(
             "Expected one UnstructuredGrid Piece".into(),
@@ -276,7 +379,7 @@ pub(crate) fn parse_vtu(source: &str, nodes: &[NodeId]) -> Result<StepResult, Vt
     }
     let block =
         section(source, "PointData")?.ok_or_else(|| VtuError::Parse("Missing PointData".into()))?;
-    let raws = arrays(block)?;
+    let raws = piece.arrays(block, None)?;
     if raws.is_empty() {
         return Err(VtuError::Parse("No PointData fields".into()));
     }

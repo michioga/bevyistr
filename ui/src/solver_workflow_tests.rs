@@ -535,6 +535,171 @@ fn installed_frontistr_workflow_mpi() {
 }
 
 #[test]
+#[ignore = "Requires the FrontISTR mixed shell/solid tutorial and an installed solver"]
+fn installed_frontistr_mixed_shell_solid_round_trip() {
+    let tutorial = std::env::var_os("BEVYISTR_TUTORIAL_DIR")
+        .map(PathBuf::from)
+        .expect("Set BEVYISTR_TUTORIAL_DIR to the FrontISTR tutorial directory")
+        .join("20_shell_solid_mix");
+
+    for (variant, mesh_name, element_count) in
+        [(761, "mix_model.msh", 4), (781, "mix_model_781.msh", 3)]
+    {
+        let input = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let stem = format!("mix_model_{variant}");
+        let cnt_name = format!("{stem}.cnt");
+        for (source, target) in [
+            (format!("hecmw_ctrl_{variant}.dat"), "hecmw_ctrl.dat"),
+            (mesh_name.into(), mesh_name),
+            (cnt_name.clone(), cnt_name.as_str()),
+        ] {
+            std::fs::copy(tutorial.join(source), input.path().join(target)).unwrap();
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut settings = installed_run(SolverLaunchMode::Direct);
+            settings.openmp_threads = 1;
+            let (mut app, button, _) =
+                load_workflow_project(input.path(), output.path(), &stem, settings);
+            let setup = app.world().resource::<AnalysisSetup>();
+            let mesh = &app.world().resource::<FemModel>().meshes[0];
+            assert_eq!(mesh.elements.len(), element_count);
+            assert_eq!(mesh.nodes.len(), 16);
+            let node_ids: Vec<_> = mesh.nodes.iter().map(|node| node.id).collect();
+            let sections = setup.sections.clone();
+
+            // Run the copied original files before exercising bevyistr's export.
+            let mut baseline = installed_run(SolverLaunchMode::Direct);
+            baseline.openmp_threads = 1;
+            baseline.register_export(input.path().into(), stem.clone());
+            baseline.control_settings = setup.frontistr_control.clone();
+            baseline.start(0, setup).unwrap();
+            let mut original = App::new();
+            original
+                .insert_resource(baseline)
+                .add_systems(Update, poll_frontistr_process_system);
+            wait_until(&mut original, 60, |world| {
+                !world.resource::<FrontistrRunState>().is_running()
+            });
+            let original_run = original.world().resource::<FrontistrRunState>();
+            assert_eq!(
+                original_run.phase,
+                SolverRunPhase::Succeeded,
+                "{}\n{}",
+                original_run.status_label(),
+                original_run.log_label()
+            );
+            let reference =
+                hecmw::load_result_file(input.path().join(format!("{stem}.res.0.1")), &node_ids)
+                    .unwrap();
+
+            click(&mut app, button);
+            wait_until(&mut app, 60, |world| {
+                let run = world.resource::<FrontistrRunState>();
+                let status = &world.resource::<SolveResultsState>().status;
+                assert!(
+                    run.is_running()
+                        || (run.completed_results().is_some() && !status.starts_with("Could not")),
+                    "{variant}: {}\n{status}\n{}",
+                    run.status_label(),
+                    run.log_label()
+                );
+                *world.resource::<SidebarPage>() == SidebarPage::Results
+            });
+            let run = app.world().resource::<FrontistrRunState>();
+            assert_eq!(run.phase, SolverRunPhase::Succeeded);
+            let results = app.world().resource::<FemResultSet>();
+            let steps = &results.by_mesh[0];
+            assert_eq!(
+                steps.iter().map(|step| step.step).collect::<Vec<_>>(),
+                [0, 1]
+            );
+            assert_eq!(results.active.as_ref().unwrap().step_index, 1);
+            let pvtu = output.path().join(format!("{stem}_vis_psf.0001.pvtu"));
+            let visual = hecmw::vtk_scene::load_scene(&pvtu).unwrap();
+            let exported_cnt = std::fs::read_to_string(output.path().join(&cnt_name)).unwrap();
+            assert!(exported_cnt.contains("!output_type=BIN_VTK"));
+            let last = steps.last().unwrap();
+
+            let exported =
+                hecmw::load_mesh_project(output.path().join(format!("{stem}.msh"))).unwrap();
+            let imported_mesh = &app.world().resource::<FemModel>().meshes[0];
+            assert_eq!(exported.mesh.elements, imported_mesh.elements);
+            assert_eq!(exported.mesh.node_sets, imported_mesh.node_sets);
+            assert_eq!(exported.mesh.element_sets, imported_mesh.element_sets);
+            assert_eq!(exported.sections, sections);
+            assert!(
+                exported.import_issues.is_empty(),
+                "{:?}",
+                exported.import_issues
+            );
+
+            let displacement =
+                |step: &fem_core::StepResult| match step.field_by_name("Displacement") {
+                    Some(ResultField::NodeVector { values, .. }) => values.clone(),
+                    _ => panic!("missing nodal displacements"),
+                };
+            assert_eq!(visual.model.meshes.len(), 1);
+            assert_eq!(visual.model.meshes[0].nodes.len(), node_ids.len());
+            assert_eq!(visual.model.meshes[0].elements.len(), element_count);
+            let visual_steps = &visual.steps[0];
+            assert_eq!(
+                visual_steps
+                    .iter()
+                    .map(|step| step.step)
+                    .collect::<Vec<_>>(),
+                [0, 1]
+            );
+            assert_eq!(visual_steps[1].time, last.time);
+            let matched_vtu = hecmw::vtu::load_vtu_for_mesh(&pvtu, imported_mesh).unwrap();
+            let visual_values = displacement(&visual_steps[1]);
+            assert_eq!(displacement(&matched_vtu), visual_values);
+            let (expected, actual) = (displacement(&reference), displacement(last));
+            assert_eq!(expected.len(), node_ids.len());
+            assert_eq!(actual.len(), node_ids.len());
+            assert_eq!(visual_values.len(), node_ids.len());
+            let mut max_visual_difference = 0.0_f32;
+            for (actual, visual) in actual.iter().zip(visual_values) {
+                let error = actual.distance(visual);
+                assert!(
+                    error <= 1.0e-7 + actual.length() * 1.0e-5,
+                    "PVTU/RES: {error}"
+                );
+                max_visual_difference = max_visual_difference.max(error);
+            }
+            println!(
+                "{variant} BIN_VTK / RES max displacement difference {max_visual_difference:.9e}"
+            );
+            let mut max_displacement = 0.0_f32;
+            let mut max_difference = 0.0_f32;
+            for ((node, expected), actual) in node_ids.iter().zip(expected).zip(actual) {
+                assert!(expected.is_finite() && actual.is_finite(), "node {node:?}");
+                let error = expected.distance(actual);
+                assert!(
+                    error <= 1.0e-7 + expected.length() * 1.0e-5,
+                    "node {node:?}: {error}"
+                );
+                max_displacement = max_displacement.max(actual.length());
+                max_difference = max_difference.max(error);
+            }
+            assert!(max_displacement > 0.0);
+            println!(
+                "{variant}: {element_count} elements, {} nodes, max displacement {max_displacement:.9e}, max difference {max_difference:.9e}",
+                node_ids.len()
+            );
+        }));
+        if let Err(panic) = result {
+            eprintln!(
+                "{variant} original input/results: {}\n{variant} re-export input/results: {}",
+                input.keep().display(),
+                output.keep().display()
+            );
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+#[test]
 #[ignore = "Requires the FrontISTR cavity tutorial, installed solver, partitioner and matching MPI launcher"]
 fn installed_frontistr_cavity_flow_mpi() {
     let tutorial = std::env::var_os("BEVYISTR_TUTORIAL_DIR")

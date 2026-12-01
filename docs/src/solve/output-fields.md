@@ -1,6 +1,6 @@
 # Solveで出力する物理量を選ぶ
 
-出力項目は **Materials／Solve → OUTPUT FIELDS** で指定します。`COMPLETE_MICROAVS`を指定したCNTを読み込むと、可視化側のラベルは **MicroAVS** になります。
+出力項目は **Materials／Solve → OUTPUT FIELDS** で指定します。`COMPLETE_MICROAVS`を指定したCNTを読み込むと、可視化側のラベルは **MicroAVS** になります。`BIN_VTK`を指定したCNTでは **Binary VTK** と表示し、書き出すCNTにも形式を保持します。
 
 ## 保存するファイルと間隔
 

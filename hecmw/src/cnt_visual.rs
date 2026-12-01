@@ -71,6 +71,7 @@ pub(super) fn read_block(
                 "OUTPUT_TYPE" => {
                     format = Some(match value.to_ascii_uppercase().as_str() {
                         "VTK" => VisualOutputFormat::Vtk,
+                        "BIN_VTK" => VisualOutputFormat::BinaryVtk,
                         "COMPLETE_MICROAVS" => VisualOutputFormat::CompleteMicroAvs,
                         _ => return Err(format!("Unsupported PSR output_type: {value}")),
                     })

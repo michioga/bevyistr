@@ -120,6 +120,7 @@ pub struct PsrVisualControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualOutputFormat {
     Vtk,
+    BinaryVtk,
     CompleteMicroAvs,
 }
 
@@ -162,6 +163,7 @@ impl OutputSettings {
     }
     pub fn label(&self, target: OutputTarget) -> &'static str {
         match (target, self.visual.as_ref().map(|visual| visual.format)) {
+            (OutputTarget::Vis, Some(VisualOutputFormat::BinaryVtk)) => "Binary VTK",
             (OutputTarget::Vis, Some(VisualOutputFormat::CompleteMicroAvs)) => "MicroAVS",
             _ => target.label(),
         }

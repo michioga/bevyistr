@@ -105,7 +105,7 @@ Open Projectで読み込んだ `fstrRES` と `vis_out` の出力ファイル名�
 
 公式の`!OUTPUT_RES`と`!OUTPUT_VIS`は、物理量ごとのON／OFFを定義します。GROUP／ACTIONを含むカードや未知の項目を保持するのはbevyistrの再出力動作です。利用するFrontISTRの版で有効な指定は、その版の仕様を確認してください。 [RES出力の開始 `!WRITE, RESULT`](https://source-docs.frontistr.com/keyword_reference/cnt/write_result.html) · [RESの物理量 `!OUTPUT_RES`](https://source-docs.frontistr.com/keyword_reference/cnt/output_res.html) · [可視化の物理量 `!OUTPUT_VIS`](https://source-docs.frontistr.com/keyword_reference/cnt/output_vis.html)
 
-`19_conrod`の`PRECOND=3`と、PSRの全外表面1面の可視化ブロックを保持します。`VTK`と`COMPLETE_MICROAVS`では、読み込んだ出力形式のまま再出力します。名前付き表面グループ、複数面、等値面、その他の出力形式を含む入力には再出力制限が適用されます。
+`19_conrod`の`PRECOND=3`と、PSRの全外表面1面の可視化ブロックを保持します。`VTK`、`BIN_VTK`、`COMPLETE_MICROAVS`では、読み込んだ出力形式のまま再出力します。`BIN_VTK`を指定した例題では、生成されたPVTUをResultsから直接開けます。名前付き表面グループ、複数面、等値面、その他の出力形式を含む入力には再出力制限が適用されます。
 保存済み結果は、対応形式であればResultsのコンター・変形・プローブで確認できます。
 
 ### 実行手順

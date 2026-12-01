@@ -2,6 +2,23 @@
 
 0.6.0候補のパッケージや配布の確認は[公開チェックリスト](release-0.6.0.md)を参照してください。
 
+## 0.7.0向け シェル・ソリッド混在例題
+
+FrontISTRの `20_shell_solid_mix` を、Windowsの検証用FrontISTR 6.0（OpenMP、1スレッド）で実行した。761と781それぞれの元入力を作業用フォルダーにコピーして計算し、bevyistrの **Run FrontISTR** から再出力した入力で同じ解析を実行した。
+
+| シェル要素 | 節点 | 要素 | 最終フレームの最大変位 | 元入力との節点変位の最大差 |
+| --- | ---: | ---: | ---: | ---: |
+| 761 | 16 | 4 | 1.917249290e-3 | 1.164153218e-10 |
+| 781 | 16 | 3 | 1.917249290e-3 | 1.164153218e-10 |
+
+両方で接続、節点・要素グループ、断面設定が保持された。RESの初期・最終フレームを読み込み、最終フレームが自動で選ばれた。`!output_type=BIN_VTK` はCNTに保持され、FrontISTRがPVTUを生成した。生成したバイナリPVTUをMSHなしで開き、初期・最終フレームを読み込んだ。最終フレームの変位は、どちらの要素型でも全16節点でRESと一致した（読込後の精度で最大差0）。 [FrontISTRの出力形式](https://source-docs.frontistr.com/en/keyword_reference/cnt/visualization/output_type.html)
+
+テストでは `BEVYISTR_TUTORIAL_DIR` にFrontISTRの `tutorial`、`FRONTISTR_EXECUTABLE` に使用する実行ファイルを指定する。この検証では `FRONTISTR_RUNTIME=inherit` で起動環境を引き継いだ。
+
+```powershell
+cargo test -p bevyistr-ui --lib --locked installed_frontistr_mixed_shell_solid_round_trip -- --ignored --nocapture
+```
+
 ## 0.6.0向け: 流体のMPI実行と結果断面
 
 `18_cavity_flow`をWindowsのIntel oneAPI MPIで8ランク実行した結果で、PVTUとMPI RESの全101フレームを読み込んだ。再出力した解析入力のMPI実行と、RESの59／101フレーム目の圧力断面を利用者の環境で確認した。 [流体結果の数値検証](advanced-results-verification.md#流体対応の再開2026-11-25) · [断面の検証結果](roadmap-0.6.0.md#resultsの任意断面)

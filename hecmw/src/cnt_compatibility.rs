@@ -918,7 +918,11 @@ mod tests {
 
     #[test]
     fn conrod_solver_and_rendering_options_survive_output_field_edits() {
-        for (format, label) in [("VTK", "VTK"), ("COMPLETE_MICROAVS", "MicroAVS")] {
+        for (format, label) in [
+            ("VTK", "VTK"),
+            ("BIN_VTK", "Binary VTK"),
+            ("COMPLETE_MICROAVS", "MicroAVS"),
+        ] {
             let visual = format!(
                 "!VISUAL, method=PSR\n!surface_num = 1\n!surface 1\n!surface_style = 1\n\
                  !group_name = boundary\n!display_method  1\n!color_comp_name = STRESS\n\
