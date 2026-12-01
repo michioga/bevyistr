@@ -12,6 +12,7 @@
 //! while staying solver-neutral in the same spirit as the rest of
 //! `fem_core`.
 
+use bevy::math::DQuat;
 use bevy::prelude::*;
 
 use crate::{ElementFaceRef, ElementId, NodeId};
@@ -476,6 +477,18 @@ pub enum SectionKind {
         izz: f32,
         torsion: f32,
     },
+}
+
+impl SectionKind {
+    /// Beam section reference direction in the current assembly pose.
+    pub fn beam_reference_direction(self, rotation: DQuat) -> Option<Vec3> {
+        let direction = match self {
+            Self::Beam { .. } => Vec3::Y,
+            Self::BeamWithProperties { axis, .. } => Vec3::from_array(axis),
+            _ => return None,
+        };
+        Some((rotation * direction.as_dvec3()).as_vec3())
+    }
 }
 
 // ─── collected resource ──────────────────────────────────────────────────────
@@ -1212,6 +1225,25 @@ impl AnalysisSetup {
         self.sections
             .iter()
             .filter(move |s| s.mesh_index == mesh_index)
+    }
+
+    /// Resolves the section for one element using the same precedence as the bulk lookup.
+    pub fn section_for_element(
+        &self,
+        mesh_index: usize,
+        mesh: &crate::FemMesh,
+        element: ElementId,
+    ) -> Option<&Section> {
+        self.sections_for_mesh(mesh_index)
+            .filter(|section| {
+                section.element_set_name.as_ref().is_none_or(|name| {
+                    mesh.element_sets
+                        .iter()
+                        .find(|set| &set.name == name)
+                        .is_some_and(|set| set.elements.contains(&element))
+                })
+            })
+            .max_by_key(|section| section.element_set_name.is_some())
     }
 
     /// Resolves every [`Section`] for `mesh_index` against `mesh`'s

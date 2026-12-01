@@ -13,7 +13,8 @@ use interaction::HoverResult;
 use std::collections::BTreeSet;
 
 use selection::{
-    EdgeEntity, ElementEntity, FaceEntity, Hovered, NodeEntity, Selectable, Selected,
+    EdgeEntity, ElementEntity, FaceEntity, Hovered, NodeEntity, RenderedLineElement, Selectable,
+    Selected,
     SelectionState,
 };
 
@@ -603,7 +604,21 @@ pub(crate) fn spawn_model_visuals(
             );
         }
 
+        let mut line_elements = std::collections::BTreeMap::new();
+        for element in fem_mesh
+            .elements
+            .iter()
+            .filter(|element| element.element_type.is_beam())
+        {
+            for edge in element.edge_node_ids() {
+                line_elements
+                    .entry(ordered_node_pair(edge))
+                    .or_insert(element.id);
+            }
+        }
+
         for edge in fem_mesh.cached_edges() {
+            let line_element = line_elements.get(&ordered_node_pair(edge.nodes)).copied();
             spawn_edge_visual(
                 commands,
                 meshes,
@@ -611,6 +626,7 @@ pub(crate) fn spawn_model_visuals(
                 fem_mesh,
                 edge,
                 &edge_materials,
+                line_element,
             );
         }
 
@@ -2406,7 +2422,10 @@ fn spawn_beam_element_visual(
             },
             VisualLayer::Shaded,
             Visibility::Visible,
-            Selectable::element(mesh_index, element.id),
+            (
+                Selectable::element(mesh_index, element.id),
+                RenderedLineElement(FemEntityRef::element(mesh_index, element.id)),
+            ),
             ElementEntity::new(element.id),
             NormalMaterial(materials.normal.clone()),
             FlatMaterial(materials.flat.clone()),
@@ -2502,6 +2521,7 @@ fn spawn_edge_visual(
     fem_mesh: &FemMesh,
     edge: &FemEdge,
     materials: &MaterialSet,
+    line_element: Option<fem_core::ElementId>,
 ) {
     let Some(start) = fem_mesh.node_position(edge.nodes[0]) else {
         return;
@@ -2521,7 +2541,7 @@ fn spawn_edge_visual(
     let center = (start + end) * 0.5;
     let rotation = Quat::from_rotation_arc(Vec3::X, direction);
 
-    commands.spawn((
+    let mut entity = commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(length, EDGE_THICKNESS, EDGE_THICKNESS))),
         MeshMaterial3d(materials.normal.clone()),
         Transform {
@@ -2542,6 +2562,9 @@ fn spawn_edge_visual(
         FemMeshVisual,
         Name::new(format!("Edge {}", edge.id.0)),
     ));
+    if let Some(id) = line_element {
+        entity.insert(RenderedLineElement(FemEntityRef::element(mesh_index, id)));
+    }
 }
 
 fn spawn_node_visual(

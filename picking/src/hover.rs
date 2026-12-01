@@ -1,4 +1,11 @@
+use bevy::camera::primitives::Aabb;
+use bevy::ecs::system::SystemParam;
+use bevy::mesh::{Indices, Mesh3d, PrimitiveTopology};
+use bevy::picking::mesh_picking::ray_cast::{
+    Backfaces, ray_aabb_intersection_3d, ray_mesh_intersection,
+};
 use bevy::prelude::*;
+use bevy::shape::{Aabb3d, Ray3d};
 use fem_core::{
     ElementId, FaceId, FemEntityId, FemEntityRef, FemMesh, FemModel, MainViewportCamera,
     SelectionFilter, SelectionHit, SelectionLevel, UiPointerState, ViewportTool,
@@ -6,13 +13,111 @@ use fem_core::{
 
 use interaction::HoverResult;
 
-use selection::{Hovered, Selectable};
+use selection::{Hovered, RenderedLineElement, Selectable};
+
+#[derive(SystemParam)]
+pub struct RenderedLinePicker<'w, 's> {
+    assets: Option<Res<'w, Assets<Mesh>>>,
+    segments: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static RenderedLineElement,
+            &'static Selectable,
+            &'static Visibility,
+            &'static GlobalTransform,
+            &'static Mesh3d,
+            Option<&'static Aabb>,
+        ),
+    >,
+}
+
+impl RenderedLinePicker<'_, '_> {
+    fn pick(&self, ray: Ray3d, depth_limit: f32) -> Option<(Option<Entity>, SelectionHit)> {
+        let assets = self.assets.as_ref()?;
+        let mut best = None;
+        let mut limit = depth_limit;
+        for (entity, line, selectable, visibility, transform, handle, bounds) in &self.segments {
+            if *visibility == Visibility::Hidden {
+                continue;
+            }
+            let transform = transform.affine();
+            if let Some(bounds) = bounds
+                && ray_aabb_intersection_3d(
+                    ray,
+                    &Aabb3d::new(bounds.center, bounds.half_extents),
+                    &transform,
+                )
+                .is_none_or(|depth| depth > limit)
+            {
+                continue;
+            }
+            let Some(mesh) = assets.get(&handle.0) else {
+                continue;
+            };
+            let Some(hit) = rendered_line_hit(ray, &transform, mesh) else {
+                continue;
+            };
+            if hit.distance <= limit {
+                limit = hit.distance;
+                let entity = (selectable.target == line.0).then_some(entity);
+                best = Some((entity, SelectionHit::new(line.0, hit.point, hit.distance)));
+            }
+        }
+        best
+    }
+}
+
+fn rendered_line_hit(
+    ray: Ray3d,
+    transform: &bevy::math::Affine3A,
+    mesh: &Mesh,
+) -> Option<bevy::picking::mesh_picking::ray_cast::RayMeshHit> {
+    if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+        return None;
+    }
+    let positions = mesh
+        .try_attribute(Mesh::ATTRIBUTE_POSITION)
+        .ok()?
+        .as_float3()?;
+    match mesh.try_indices().ok() {
+        Some(Indices::U16(indices)) => ray_mesh_intersection(
+            ray,
+            transform,
+            positions,
+            None,
+            Some(indices),
+            None,
+            Backfaces::Include,
+        ),
+        Some(Indices::U32(indices)) => ray_mesh_intersection(
+            ray,
+            transform,
+            positions,
+            None,
+            Some(indices),
+            None,
+            Backfaces::Include,
+        ),
+        None => ray_mesh_intersection::<u32>(
+            ray,
+            transform,
+            positions,
+            None,
+            None,
+            None,
+            Backfaces::Include,
+        ),
+    }
+}
 
 pub fn hover_system(
     mut commands: Commands,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform), With<MainViewportCamera>>,
     selectable_query: Query<(Entity, &GlobalTransform, &Selectable)>,
+    rendered_lines: RenderedLinePicker,
     hovered_query: Query<Entity, With<Hovered>>,
     filter: Res<SelectionFilter>,
     ui_pointer: Res<UiPointerState>,
@@ -65,6 +170,18 @@ pub fn hover_system(
 
     clear_hovered(&mut commands, &hovered_query);
 
+    if filter.level == SelectionLevel::Element {
+        match model.and_then(|model| pick_element(&model, ray, Some(&rendered_lines))) {
+            Some((Some(entity), hit)) => {
+                commands.entity(entity).insert(Hovered);
+                hover_result.set_entity(entity, hit);
+            }
+            Some((None, hit)) => hover_result.set_hit(hit),
+            None => hover_result.clear(),
+        }
+        return;
+    }
+
     let mut best_entity = None;
     let mut best_hit = None;
     let mut best_distance = f32::MAX;
@@ -76,10 +193,8 @@ pub fn hover_system(
             continue;
         }
 
-        // Faces and elements need the exact boundary face hit by the ray so
-        // planar expansion has an unambiguous seed. The topology picker
-        // below provides that; an entity-centre proximity test cannot.
-        if matches!(level, SelectionLevel::Face | SelectionLevel::Element) {
+        // A face needs the exact boundary hit for planar expansion.
+        if level == SelectionLevel::Face {
             continue;
         }
 
@@ -177,11 +292,41 @@ fn pick_model(
     best
 }
 
-/// Picks a part independently of the active topology filter. Element
-/// surfaces and lines are tested first, with edges and nodes as fallbacks.
+fn pick_element(
+    model: &FemModel,
+    ray: Ray3d,
+    rendered_lines: Option<&RenderedLinePicker>,
+) -> Option<(Option<Entity>, SelectionHit)> {
+    let topology = pick_model(model, ray.origin, *ray.direction, SelectionLevel::Element);
+    let limit = topology.as_ref().map_or(f32::INFINITY, |hit| hit.depth);
+    rendered_lines
+        .and_then(|lines| lines.pick(ray, limit))
+        .or_else(|| topology.map(|hit| (None, hit)))
+}
+
+/// Picks a part independently of the active topology filter, using FEM geometry.
 pub fn pick_part(model: &FemModel, origin: Vec3, direction: Vec3) -> Option<SelectionHit> {
     pick_model(model, origin, direction, SelectionLevel::Element)
-        .or_else(|| pick_model(model, origin, direction, SelectionLevel::Edge))
+        .or_else(|| pick_part_edges_and_nodes(model, origin, direction))
+}
+
+/// Also includes the visible cross sections of rendered line elements.
+pub fn pick_rendered_part(
+    model: &FemModel,
+    ray: Ray3d,
+    rendered_lines: &RenderedLinePicker,
+) -> Option<SelectionHit> {
+    pick_element(model, ray, Some(rendered_lines))
+        .map(|(_, hit)| hit)
+        .or_else(|| pick_part_edges_and_nodes(model, ray.origin, *ray.direction))
+}
+
+fn pick_part_edges_and_nodes(
+    model: &FemModel,
+    origin: Vec3,
+    direction: Vec3,
+) -> Option<SelectionHit> {
+    pick_model(model, origin, direction, SelectionLevel::Edge)
         .or_else(|| pick_model(model, origin, direction, SelectionLevel::Node))
 }
 
@@ -628,6 +773,81 @@ mod tests {
         assert!(matches!(hit.target.entity, FemEntityId::Edge(_)));
         assert!(hit.surface_face.is_none());
         assert!(hit.element.is_none());
+    }
+
+    #[test]
+    fn rendered_beam_surface_and_edge_are_pickable_away_from_centerline() {
+        use bevy::ecs::system::SystemState;
+        use bevy::shape::{Cuboid, Cylinder};
+
+        let mesh = FemMesh::new(
+            vec![
+                FemNode::new(NodeId(1), Vec3::NEG_X * 0.5),
+                FemNode::new(NodeId(2), Vec3::X * 0.5),
+            ],
+            vec![FemElement::new(
+                ElementId(1),
+                ElementType::Beam611,
+                vec![NodeId(1), NodeId(2)],
+            )],
+        );
+        let model = FemModel::single_mesh("Beam", mesh);
+        let target = FemEntityRef::element(0, ElementId(1));
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let shaft = meshes.add(Cylinder {
+            radius: (1.0 / std::f32::consts::PI).sqrt(),
+            half_height: 0.5,
+        });
+        let edge = meshes.add(Cuboid::new(1.0, 0.04, 0.04));
+        world.insert_resource(meshes);
+        let shaft = world
+            .spawn((
+                Mesh3d(shaft),
+                Visibility::Visible,
+                GlobalTransform::from_rotation(Quat::from_rotation_arc(Vec3::Y, Vec3::X)),
+                Selectable::element(0, ElementId(1)),
+                RenderedLineElement(target),
+            ))
+            .id();
+        let edge = world
+            .spawn((
+                Mesh3d(edge),
+                Visibility::Hidden,
+                GlobalTransform::IDENTITY,
+                Selectable::edge(0, fem_core::EdgeId(0)),
+                RenderedLineElement(target),
+            ))
+            .id();
+        let mut state = SystemState::<RenderedLinePicker>::new(&mut world);
+
+        for ray in [
+            Ray3d::new(Vec3::new(0.0, 0.3, 5.0), Dir3::NEG_Z),
+            Ray3d::new(Vec3::new(5.0, 0.3, 0.0), Dir3::NEG_X),
+        ] {
+            assert!(
+                pick_model(&model, ray.origin, *ray.direction, SelectionLevel::Element).is_none()
+            );
+            let picker = state.get(&world).unwrap();
+            let (entity, hit) = pick_element(&model, ray, Some(&picker)).unwrap();
+            assert_eq!(entity, Some(shaft));
+            assert_eq!(hit.target, target);
+            assert_eq!(
+                pick_rendered_part(&model, ray, &picker).unwrap().target,
+                target
+            );
+        }
+
+        *world.get_mut::<Visibility>(shaft).unwrap() = Visibility::Hidden;
+        *world.get_mut::<Visibility>(edge).unwrap() = Visibility::Visible;
+        let picker = state.get(&world).unwrap();
+        let edge_ray = Ray3d::new(Vec3::new(0.0, 0.015, 5.0), Dir3::NEG_Z);
+        let (entity, hit) = pick_element(&model, edge_ray, Some(&picker)).unwrap();
+        assert_eq!(entity, None);
+        assert_eq!(hit.target, target);
+
+        let outside = Ray3d::new(Vec3::new(0.0, 0.3, 5.0), Dir3::NEG_Z);
+        assert!(pick_element(&model, outside, Some(&picker)).is_none());
     }
 
     #[test]

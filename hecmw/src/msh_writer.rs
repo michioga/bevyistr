@@ -31,6 +31,7 @@ use std::fmt::Write as FmtWrite;
 use std::io;
 use std::path::Path;
 
+use bevy::math::DQuat;
 use fem_core::{
     AnalysisSetup, ContactSlaveRef, ElementId, ElementType, FemMaterial, FemMesh, FemModel,
     MpcEquation, NodeId, NodeSetRef, Section, SectionKind, SurfaceSetRef,
@@ -121,6 +122,7 @@ fn write_msh_file_impl(
 
     validate_single_mesh_all_groups(mesh)?;
     let contacts = resolve_contact_pairs(model, Some(mesh_index), None)?;
+    let setup = setup.map(|setup| (setup, model.mesh_rotation(mesh_index)));
     let text = build_msh(mesh, mesh_index, &contacts, setup);
     std::fs::write(path, text.as_bytes())?;
 
@@ -301,7 +303,12 @@ fn write_msh_assembly_impl(
             }
             let local_group = section.element_set_name.as_deref().unwrap_or("ALL");
             let exported_group = format!("{}_{}", prefixes[section.mesh_index], local_group,);
-            write_mesh_section(&mut combined, section, &exported_group);
+            write_mesh_section(
+                &mut combined,
+                section,
+                &exported_group,
+                model.mesh_rotation(section.mesh_index),
+            );
         }
         write_mpc_equations(&mut combined, &setup.mpc_equations, |mesh_index, node| {
             offsets
@@ -654,7 +661,7 @@ fn write_mesh_materials(out: &mut String, materials: &[FemMaterial]) {
     }
 }
 
-fn write_mesh_section(out: &mut String, section: &Section, element_group: &str) {
+fn write_mesh_section(out: &mut String, section: &Section, element_group: &str, rotation: DQuat) {
     match section.kind {
         SectionKind::Solid => {
             writeln!(
@@ -685,18 +692,22 @@ fn write_mesh_section(out: &mut String, section: &Section, element_group: &str) 
                 section.material_name,
             )
             .unwrap();
-            let (axis, area, iyy, izz, torsion) = match section.kind {
-                SectionKind::BeamWithProperties { axis, area, iyy, izz, torsion } => {
-                    (axis, area, iyy, izz, torsion)
+            let (area, iyy, izz, torsion) = match section.kind {
+                SectionKind::BeamWithProperties { area, iyy, izz, torsion, .. } => {
+                    (area, iyy, izz, torsion)
                 }
                 SectionKind::Beam { area } => {
                     // The area-only editor uses an equivalent circular section.
                     let moment = area * area / (4.0 * std::f32::consts::PI);
-                    ([0.0, 1.0, 0.0], area, moment, moment, 2.0 * moment)
+                    (area, moment, moment, 2.0 * moment)
                 }
                 _ => unreachable!(),
             };
-            let [vx, vy, vz] = axis;
+            let [vx, vy, vz] = section
+                .kind
+                .beam_reference_direction(rotation)
+                .expect("beam section has a reference direction")
+                .to_array();
             writeln!(out, " {vx},{vy},{vz},{area},{iyy},{izz},{torsion}").unwrap();
         }
     }
@@ -752,7 +763,7 @@ fn build_msh(
     mesh: &FemMesh,
     mesh_index: usize,
     contacts: &[ExportContactPair],
-    setup: Option<&AnalysisSetup>,
+    setup: Option<(&AnalysisSetup, DQuat)>,
 ) -> String {
     let mut out = String::with_capacity(1024 * 64);
 
@@ -816,7 +827,7 @@ fn build_msh(
         }
     }
 
-    if let Some(setup) = setup {
+    if let Some((setup, rotation)) = setup {
         write_mesh_materials(&mut out, &setup.materials);
         for section in setup
             .sections
@@ -827,6 +838,7 @@ fn build_msh(
                 &mut out,
                 section,
                 section.element_set_name.as_deref().unwrap_or("ALL"),
+                rotation,
             );
         }
         write_mpc_equations(&mut out, &setup.mpc_equations, |term_mesh, node| {
@@ -935,7 +947,7 @@ mod tests {
         });
         let mut output = String::new();
         for section in &sections {
-            write_mesh_section(&mut output, section, section.name.as_str());
+            write_mesh_section(&mut output, section, section.name.as_str(), DQuat::IDENTITY);
         }
         let (_, reloaded) = crate::parse_msh_setup(&output, 0);
         assert_eq!(reloaded.iter().map(|s| s.kind).collect::<Vec<_>>(),

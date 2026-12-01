@@ -386,6 +386,7 @@ pub(crate) fn assembly_viewport_hover_system(
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform), With<MainViewportCamera>>,
     model: Res<FemModel>,
+    rendered_lines: picking::RenderedLinePicker,
     tool: Res<ViewportTool>,
     ui_pointer: Res<UiPointerState>,
     mut state: ResMut<AssemblyEditorState>,
@@ -445,7 +446,7 @@ pub(crate) fn assembly_viewport_hover_system(
         return;
     }
 
-    state.hovered_part = picking::pick_part(&model, ray.origin, *ray.direction)
+    state.hovered_part = picking::pick_rendered_part(&model, ray, &rendered_lines)
         .and_then(|hit| part_index_for_mesh(&model, hit.target.mesh_index));
 }
 

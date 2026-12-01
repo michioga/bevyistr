@@ -1392,6 +1392,215 @@ mod tests {
     }
 
     #[test]
+    fn mixed_assembly_round_trips_groups_sections_and_beam_pose() {
+        use bevy::prelude::{Quat, Vec3};
+        let directory = tempfile::tempdir().unwrap();
+        let mut model = FemModel::default();
+        let mut setup = AnalysisSetup::default();
+        let common = "!MATERIAL,NAME=STEEL,ITEM=1\n!ITEM=1,SUBITEM=2\n210000,0.3\n";
+        for (name, input) in [
+            (
+                "SOLID",
+                concat!(
+                    "!NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n",
+                    "!ELEMENT,TYPE=341,EGRP=BODY\n1,1,2,3,4\n",
+                    "!NGROUP,NGRP=FIX\n1\n!SGROUP,SGRP=SIDE\n1,1\n",
+                    "!SECTION,TYPE=SOLID,EGRP=BODY,MATERIAL=STEEL\n"
+                ),
+            ),
+            (
+                "SHELL",
+                concat!(
+                    "!NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n",
+                    "!ELEMENT,TYPE=731,EGRP=BODY\n1,1,2,3\n",
+                    "!NGROUP,NGRP=FIX\n1\n!SGROUP,SGRP=SIDE\n1,1\n",
+                    "!SECTION,TYPE=SHELL,EGRP=BODY,MATERIAL=STEEL\n0.25,3\n"
+                ),
+            ),
+            (
+                "BEAM",
+                concat!(
+                    "!NODE\n1,0,0,0\n2,1,0,0\n!ELEMENT,TYPE=611\n1,1,2\n",
+                    "!NGROUP,NGRP=FIX\n1\n",
+                    "!SECTION,TYPE=BEAM,EGRP=ALL,MATERIAL=STEEL\n0,1,0,2,3,4,5\n"
+                ),
+            ),
+        ] {
+            let path = directory.path().join(format!("{name}.msh"));
+            std::fs::write(&path, format!("{common}{input}!END\n")).unwrap();
+            let input = crate::load_mesh_project(&path).unwrap();
+            assert!(input.import_issues.is_empty(), "{:?}", input.import_issues);
+            let index = model.add_mesh(name, input.mesh);
+            if setup.materials.is_empty() {
+                setup.materials = input.materials;
+            }
+            setup
+                .sections
+                .extend(input.sections.into_iter().map(|mut section| {
+                    section.mesh_index = index;
+                    section
+                }));
+        }
+
+        assert!(model.translate_part(1, Vec3::Y * 3.0));
+        assert!(model.translate_part(2, Vec3::X * 3.0));
+        assert!(
+            model.rotate_part_about_centroid(2, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+        );
+        assert!(
+            model.rotate_part_about_centroid(2, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
+        );
+
+        let summary =
+            write_frontistr_project(directory.path(), "assembly", &model, &setup).unwrap();
+        assert_eq!(
+            (
+                summary.part_count,
+                summary.node_count,
+                summary.element_count
+            ),
+            (3, 9, 3)
+        );
+        let project = crate::load_hecmw_ctrl(directory.path().join("hecmw_ctrl.dat")).unwrap();
+        assert!(
+            project.import_issues.is_empty(),
+            "{:?}",
+            project.import_issues
+        );
+        let mesh_path = directory.path().join(project.mesh_path.unwrap());
+        let cnt_path = directory.path().join(project.cnt_path.unwrap());
+        let exported = crate::load_mesh_project(&mesh_path).unwrap();
+        assert!(
+            exported.import_issues.is_empty(),
+            "{:?}",
+            exported.import_issues
+        );
+        let control = crate::load_cnt_file(&cnt_path, &exported.mesh, 0).unwrap();
+        assert!(
+            control.import_issues.is_empty(),
+            "{:?}",
+            control.import_issues
+        );
+
+        let offsets = assembly_id_offsets(&model);
+        for (index, (prefix, group, element_type)) in [
+            ("SOLID", "SOLID_BODY", ElementType::Tet4),
+            ("SHELL", "SHELL_BODY", ElementType::ShellTri3),
+            ("BEAM", "BEAM_ALL", ElementType::Beam611),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let element_id = remap_element(&offsets, index, ElementId(1));
+            let node_id = remap_node(&offsets, index, NodeId(1));
+            let original = &model.meshes[index];
+            for node in &original.nodes {
+                assert_eq!(
+                    exported
+                        .mesh
+                        .node_position(remap_node(&offsets, index, node.id)),
+                    Some(node.position),
+                );
+            }
+            let element = exported
+                .mesh
+                .elements
+                .iter()
+                .find(|element| element.id == element_id)
+                .unwrap();
+            assert_eq!(element.element_type, element_type);
+            assert_eq!(
+                element.nodes,
+                original.elements[0]
+                    .nodes
+                    .iter()
+                    .map(|&id| remap_node(&offsets, index, id))
+                    .collect::<Vec<_>>(),
+            );
+            assert!(
+                exported
+                    .mesh
+                    .node_sets
+                    .iter()
+                    .any(|set| set.name == format!("{prefix}_FIX") && set.nodes == [node_id])
+            );
+            assert!(
+                exported
+                    .mesh
+                    .element_sets
+                    .iter()
+                    .any(|set| set.name == group && set.elements == [element_id])
+            );
+            assert_eq!(
+                exported.sections[index].element_set_name.as_deref(),
+                Some(group)
+            );
+            if index < 2 {
+                let surface = exported
+                    .mesh
+                    .surface_sets
+                    .iter()
+                    .find(|set| set.name == format!("{prefix}_SIDE"))
+                    .unwrap();
+                let expected = ElementFaceRef::new(element_id, LocalFaceId(1));
+                assert_eq!(surface.surfaces, [expected]);
+                let picked = exported.mesh.surface_set_targets(surface);
+                assert_eq!(exported.mesh.surface_refs_from_targets(&picked), [expected]);
+            }
+        }
+        assert!(
+            exported
+                .sections
+                .iter()
+                .all(|section| section.material_name == "STEEL")
+        );
+        assert_eq!(exported.sections[0].kind, SectionKind::Solid);
+        assert_eq!(
+            exported.sections[1].kind,
+            SectionKind::ShellWithIntegration {
+                thickness: 0.25,
+                integration_points: 3
+            }
+        );
+
+        let beam_axis = |kind| {
+            let SectionKind::BeamWithProperties {
+                axis,
+                area,
+                iyy,
+                izz,
+                torsion,
+            } = kind
+            else {
+                panic!("expected a beam section");
+            };
+            assert_eq!([area, iyy, izz, torsion], [2.0, 3.0, 4.0, 5.0]);
+            Vec3::from_array(axis)
+        };
+        assert!(beam_axis(exported.sections[2].kind).distance(Vec3::X) < 1.0e-6);
+
+        let beam_path = directory.path().join("beam-only.msh");
+        let save_beam = |model: &FemModel, mesh_index, setup: &AnalysisSetup| {
+            write_msh_file_with_setup(&beam_path, model, mesh_index, setup).unwrap();
+            crate::load_mesh_project(&beam_path).unwrap()
+        };
+        let beam = save_beam(&model, 2, &setup);
+        assert!(beam_axis(beam.sections[0].kind).distance(Vec3::X) < 1.0e-6);
+        let reopened = FemModel::single_mesh("Reopened beam", beam.mesh);
+        let reopened_setup = AnalysisSetup {
+            materials: beam.materials,
+            sections: beam.sections,
+            ..AnalysisSetup::default()
+        };
+        let saved_again = save_beam(&reopened, 0, &reopened_setup);
+        assert!(beam_axis(saved_again.sections[0].kind).distance(Vec3::X) < 1.0e-6);
+
+        assert!(model.reset_part_pose(2));
+        let beam = save_beam(&model, 2, &setup);
+        assert_eq!(beam_axis(beam.sections[0].kind), Vec3::Y);
+    }
+
+    #[test]
     fn assembly_export_round_trips_groups_contact_and_mpc() {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

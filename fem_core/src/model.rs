@@ -1,4 +1,4 @@
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -28,6 +28,7 @@ pub struct Part {
     pub original_node_positions: Vec<Vec3>,
 
     original_precise_node_positions: Arc<HashMap<NodeId, DVec3>>,
+    rotation: DQuat,
 }
 
 impl Part {
@@ -38,6 +39,7 @@ impl Part {
             mesh_index,
             original_node_positions: mesh.nodes.iter().map(|node| node.position).collect(),
             original_precise_node_positions: Arc::clone(&mesh.precise_node_positions),
+            rotation: DQuat::IDENTITY,
         }
     }
 }
@@ -1120,6 +1122,14 @@ impl FemModel {
         self.meshes.get(mesh_index)?.bounds()
     }
 
+    /// Rotation from the mesh's imported pose into its current assembly pose.
+    pub fn mesh_rotation(&self, mesh_index: usize) -> DQuat {
+        self.parts
+            .iter()
+            .find(|part| part.mesh_index == mesh_index)
+            .map_or(DQuat::IDENTITY, |part| part.rotation)
+    }
+
     /// Translates one part by mutating its live node coordinates.
     ///
     /// Keeping transformed coordinates in the mesh itself ensures every
@@ -1148,10 +1158,10 @@ impl FemModel {
             return false;
         }
 
-        let Some(mesh_index) = self.parts.get(part_index).map(|part| part.mesh_index) else {
+        let Some(part) = self.parts.get_mut(part_index) else {
             return false;
         };
-        let Some(mesh) = self.meshes.get_mut(mesh_index) else {
+        let Some(mesh) = self.meshes.get_mut(part.mesh_index) else {
             return false;
         };
         let Some(centroid) = mesh.centroid(|node| mesh.precise_node_position(node)) else {
@@ -1159,12 +1169,13 @@ impl FemModel {
         };
         let rotation = rotation.as_dquat().normalize();
         mesh.transform_node_positions(|position| centroid + rotation * (position - centroid));
+        part.rotation = (rotation * part.rotation).normalize();
         true
     }
 
     /// Restores one part to the coordinates it had when imported.
     pub fn reset_part_pose(&mut self, part_index: usize) -> bool {
-        let Some(part) = self.parts.get(part_index) else {
+        let Some(part) = self.parts.get_mut(part_index) else {
             return false;
         };
         let Some(mesh) = self.meshes.get_mut(part.mesh_index) else {
@@ -1182,6 +1193,7 @@ impl FemModel {
             node.position = original;
         }
         mesh.precise_node_positions = Arc::clone(&part.original_precise_node_positions);
+        part.rotation = DQuat::IDENTITY;
         mesh.rebuild_topology_cache();
         true
     }

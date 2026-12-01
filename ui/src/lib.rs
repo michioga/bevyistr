@@ -39,6 +39,7 @@ mod widget_test_input;
 mod output_ui;
 mod output_interval;
 mod selection_ui;
+mod beam_axes;
 #[cfg(test)]
 mod selection_performance_tests;
 pub mod slider;
@@ -203,6 +204,7 @@ impl Plugin for UiPlugin {
         output_ui::register(app);
         solver_menu::register(app);
         popup_trigger::register(app);
+        beam_axes::register(app);
         app.init_gizmo_group::<AssemblyClearanceGizmos>();
         {
             let mut configs = app.world_mut().resource_mut::<GizmoConfigStore>();

@@ -7,6 +7,10 @@ pub struct Hovered;
 #[derive(Component)]
 pub struct Selected;
 
+/// A rendered surface or edge that can be picked as a line element.
+#[derive(Component)]
+pub struct RenderedLineElement(pub FemEntityRef);
+
 #[derive(Component)]
 pub struct Selectable {
     pub target: FemEntityRef,
