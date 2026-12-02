@@ -81,8 +81,6 @@ enum AssemblyToolChoice {
 }
 
 impl AssemblyToolChoice {
-    const ALL: [Self; 3] = [Self::Select, Self::Move, Self::Rotate];
-
     fn label(self) -> &'static str {
         match self {
             Self::Select => "Select",
@@ -116,7 +114,7 @@ impl AssemblyToolChoice {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct AssemblyToolButton {
     choice: AssemblyToolChoice,
 }
@@ -241,39 +239,35 @@ pub(crate) fn rebuild_assembly_parts(
         }
     }
 
-    commands.entity(container).with_children(|list| {
-        for (part_index, (name, nodes, elements)) in signature.iter().enumerate() {
-            let label = format!(
-                "[{}] {}   {} N / {} E",
-                part_index + 1,
-                name,
-                nodes,
-                elements
-            );
-            list.spawn((
-                InteractionButton,
+    for (part_index, (name, nodes, elements)) in signature.iter().enumerate() {
+        let label = format!(
+            "[{}] {}   {} N / {} E",
+            part_index + 1,
+            name,
+            nodes,
+            elements
+        );
+        commands
+            .spawn_scene(bsn! {
+                InteractionButton
                 Node {
                     width: percent(100.0),
                     padding: UiRect::axes(px(8.0), px(5.0)),
                     border: UiRect::all(px(1.0)),
                     border_radius: BorderRadius::all(px(4.0)),
-                    ..default()
-                },
-                BackgroundColor(BUTTON_NORMAL),
-                BorderColor::all(PANEL_BORDER),
-                AssemblyPartButton { part_index },
-                Name::new(format!("AssemblyPartButton_{part_index}")),
-            ))
-            .with_child((
-                Text::new(label),
-                TextFont {
-                    font_size: FontSize::Px(10.5),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-            ));
-        }
-    });
+                }
+                BackgroundColor(BUTTON_NORMAL)
+                BorderColor::all(PANEL_BORDER)
+                ~{AssemblyPartButton { part_index }}
+                Name::new(format!("AssemblyPartButton_{part_index}"))
+                Children [
+                    Text::new(label)
+                    TextFont { font_size: FontSize::Px(10.5) }
+                    TextColor(TEXT_MAIN)
+                ]
+            })
+            .insert(ChildOf(container));
+    }
 }
 
 pub(crate) fn assembly_part_button_system(

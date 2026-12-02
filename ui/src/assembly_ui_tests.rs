@@ -1,11 +1,17 @@
-use crate::{ButtonInteraction, InteractionButton};
 use super::*;
+use crate::{ButtonInteraction, InteractionButton};
+use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 
 fn assembly_app() -> App {
     let mut model = FemModel::single_mesh("Selected", fem_core::FemMesh::demo_hex8());
     model.add_mesh("Unchanged", fem_core::FemMesh::demo_hex8());
     model.translate_part(1, Vec3::X * 6.0);
     let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ScenePlugin,
+    ));
     app.insert_resource(model)
         .insert_resource(SidebarPage::Model)
         .init_resource::<AssemblyEditorState>()
@@ -24,6 +30,8 @@ fn assembly_app() -> App {
         .add_systems(
             Update,
             (
+                rebuild_assembly_parts,
+                assembly_part_button_system,
                 assembly_tool_button_system,
                 update_assembly_nudge_visibility,
                 assembly_transform_button_system,
@@ -50,7 +58,9 @@ fn press(app: &mut App, name: &str) {
         .entity_mut(entity)
         .insert(ButtonInteraction::Pressed);
     app.update();
-    app.world_mut().entity_mut(entity).insert(ButtonInteraction::None);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(ButtonInteraction::None);
 }
 
 fn positions(app: &App, mesh: usize) -> Vec<Vec3> {
@@ -412,6 +422,32 @@ fn position_workflow_stays_contiguous_and_clearance_follows_it() {
         !texts
             .iter(app.world())
             .any(|text| text.0.contains("Edit in viewport"))
+    );
+}
+
+#[test]
+fn rebuilt_part_rows_keep_order_and_select_the_matching_part() {
+    let mut app = assembly_app();
+    let parts = named_entity(&mut app, "AssemblyPartsContainer");
+    let first = named_entity(&mut app, "AssemblyPartButton_0");
+    let second = named_entity(&mut app, "AssemblyPartButton_1");
+    let children = app.world().get::<Children>(parts).unwrap();
+    assert_eq!(&children[..], &[first, second]);
+    assert!(app.world().get::<bevy::ui::ScrollPosition>(parts).is_some());
+
+    let label = app.world().get::<Children>(second).unwrap()[0];
+    assert_eq!(
+        app.world().get::<Text>(label).unwrap().0,
+        "[2] Unchanged   8 N / 1 E"
+    );
+    press(&mut app, "AssemblyPartButton_1");
+    assert_eq!(
+        app.world().resource::<AssemblyEditorState>().selected_part,
+        Some(1)
+    );
+    assert_eq!(
+        *app.world().get::<BorderColor>(second).unwrap(),
+        BorderColor::all(ACTIVE_BORDER)
     );
 }
 
