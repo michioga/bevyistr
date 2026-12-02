@@ -3,96 +3,98 @@ use crate::InteractionButton;
 use crate::{
     layout::{SidebarPage, SidebarPageContent, UiInputCapture},
     measurement::editable_value,
+    ui_font::button_text_scene,
 };
 use bevy::{
-    input_focus::InputFocus,
+    input_focus::{InputFocus, tab_navigation::TabIndex},
     prelude::*,
-    text::EditableText,
-    ui_widgets::{Activate, Button as WidgetButton, SelectAllOnFocus},
+    scene::Scene,
+    text::{EditableText, EditableTextFilter},
+    ui_widgets::{Activate, Button as WidgetButton, SelectAllOnFocus, TextInput},
 };
 use fem_core::{AnalysisSetup, AnalysisType, OutputTarget, UiKeyboardState};
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 struct Toggle(OutputTarget);
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct Label(OutputTarget);
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
+#[require(UiInputCapture = UiInputCapture)]
 pub(crate) struct Interval(OutputTarget);
 #[derive(Component)]
 pub(crate) struct Hint;
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    parent.spawn(label("SAVE RESULTS | next analysis"));
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(interval_label("SAVE RESULTS | next analysis"))
+        .insert(ChildOf(panel));
     for target in [OutputTarget::Res, OutputTarget::Vis] {
-        parent
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: px(5),
-                min_height: px(28),
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn((
-                    InteractionButton,
-                    WidgetButton,
-                    bevy::input_focus::tab_navigation::TabIndex(0),
-                    Toggle(target),
-                    Node {
-                        width: px(90),
-                        height: px(26),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.14, 0.30, 0.37)),
-                ))
-                .observe(toggle)
-                .with_child((label(""), Label(target)));
-                row.spawn(label("Every"));
-                row.spawn((
-                    Interval(target),
-                    UiInputCapture,
-                    SelectAllOnFocus,
-                    Node {
-                        flex_grow: 1.0,
-                        min_width: px(40),
-                        height: px(26),
-                        padding: UiRect::all(px(4)),
-                        border: UiRect::all(px(1)),
-                        ..default()
-                    },
-                    bevy::ui_widgets::TextInput,
-                    EditableText {
-                        allow_newlines: false,
-                        max_characters: Some(10),
-                        ..EditableText::new("1")
-                    },
-                    bevy::text::EditableTextFilter::new(|c| c.is_ascii_digit()),
-                    TextFont {
-                        font_size: FontSize::Px(10.0),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    BorderColor::all(Color::srgb(0.34, 0.40, 0.44)),
-                    BackgroundColor(Color::srgb(0.075, 0.09, 0.10)),
-                ));
-                row.spawn(label("steps"));
-            });
+        commands
+            .spawn_scene(interval_row(target))
+            .insert(ChildOf(panel));
     }
-    parent.spawn((label(""), Hint));
+    commands
+        .spawn_scene(interval_label(""))
+        .insert((ChildOf(panel), Hint));
 }
 
-fn label(value: &str) -> impl Bundle {
-    (
-        Text::new(value),
-        bevy::picking::Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-    )
+fn interval_row(target: OutputTarget) -> impl Scene {
+    let editable = EditableText {
+        max_characters: Some(10),
+        ..EditableText::new("1")
+    };
+    bsn! {
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: px(5),
+            min_height: px(28),
+        }
+        Children [
+            InteractionButton
+            ~{WidgetButton}
+            ~{TabIndex(0)}
+            ~{Toggle(target)}
+            Node {
+                width: px(90),
+                height: px(26),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+            }
+            BackgroundColor(Color::srgb(0.14, 0.30, 0.37))
+            on(toggle)
+            Children [
+                @interval_label("")
+                ~{Label(target)}
+            ]
+            --
+            @interval_label("Every")
+            --
+            ~{Interval(target)}
+            ~{SelectAllOnFocus}
+            Node {
+                flex_grow: 1.0,
+                min_width: px(40),
+                height: px(26),
+                padding: UiRect::all(px(4)),
+                border: UiRect::all(px(1)),
+            }
+            ~{TextInput}
+            ~{editable}
+            ~{EditableTextFilter::new(|c| c.is_ascii_digit())}
+            TextFont { font_size: FontSize::Px(10.0) }
+            TextColor(Color::WHITE)
+            BorderColor::all(Color::srgb(0.34, 0.40, 0.44))
+            BackgroundColor(Color::srgb(0.075, 0.09, 0.10))
+            --
+            @interval_label("steps")
+        ]
+    }
+}
+
+fn interval_label(value: &'static str) -> impl Scene {
+    button_text_scene(value, 10.0, Color::WHITE)
 }
 
 fn toggle(

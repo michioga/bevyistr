@@ -1,8 +1,14 @@
 use super::*;
 use crate::layout::{UndoInProgress, UndoStack, push_undo_before_setup_change, undo_redo_system};
+use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 
 fn app() -> App {
     let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ScenePlugin,
+    ));
     app.init_resource::<AnalysisSetup>()
         .init_resource::<InputFocus>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -98,6 +104,18 @@ fn exact_interval_enter_escape_validation_and_undo() {
         .press(KeyCode::KeyY);
     app.update();
     assert_eq!(app.world().resource::<AnalysisSetup>().output, edited);
+
+    let vtk_input = type_value(&mut app, OutputTarget::Vis, "9");
+    assert!(app.world().entity(vtk_input).contains::<UiInputCapture>());
+    key(&mut app, KeyCode::Enter);
+    let setup = app.world().resource::<AnalysisSetup>();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intervals.cnt");
+    hecmw::cnt_writer::write_cnt_file(&path, setup).unwrap();
+    let reloaded = hecmw::load_cnt_file(&path, &fem_core::FemMesh::demo_hex8(), 0).unwrap();
+    assert!(reloaded.import_issues.is_empty());
+    assert_eq!(reloaded.output.write_res.frequency, 5);
+    assert_eq!(reloaded.output.write_vis.frequency, 9);
 }
 
 #[test]

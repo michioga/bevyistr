@@ -1,7 +1,7 @@
 //! Draft-based multi-select popup for project output controls, not contours.
-use bevy::ui_widgets::ScrollArea;
 use crate::InteractionButton;
 use crate::layout::{SidebarPage, SidebarPageContent, UiInputCapture};
+use crate::ui_font::button_text_scene;
 use bevy::{
     input_focus::{
         FocusCause, InputFocus,
@@ -9,16 +9,16 @@ use bevy::{
     },
     picking::hover::Hovered,
     prelude::*,
-    ui::{InteractionDisabled, ScrollPosition},
+    ui::InteractionDisabled,
     ui_widgets::{
         Activate, Button as WidgetButton, MenuAction, MenuButton, MenuEvent, MenuFocusState,
-        MenuItem, MenuPopup,
+        MenuItem, MenuPopup, ScrollArea,
         popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide},
     },
 };
 use fem_core::{AnalysisSetup, OUTPUT_QUANTITIES, OutputControl, OutputSettings, OutputTarget};
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 struct OutputMenu(OutputTarget);
 #[derive(Component)]
 struct OutputLabel(OutputTarget);
@@ -29,15 +29,15 @@ struct Draft {
     original: OutputSettings,
     control: OutputControl,
 }
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 struct Choice {
     keyword: &'static str,
     value: Option<bool>,
     popup: Entity,
 }
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 struct Apply(Entity);
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct OutputItem;
 
 fn text(value: impl Into<String>) -> impl Bundle {
@@ -54,36 +54,56 @@ fn text(value: impl Into<String>) -> impl Bundle {
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
     crate::output_interval::spawn(parent);
-    parent.spawn(text("OUTPUT FIELDS | next analysis"));
+    let panel = parent.target_entity();
+    parent
+        .commands()
+        .spawn_scene(button_text_scene(
+            "OUTPUT FIELDS | next analysis",
+            11.0,
+            Color::WHITE,
+        ))
+        .insert(ChildOf(panel));
     for target in [OutputTarget::Res, OutputTarget::Vis] {
         parent
-            .spawn((
-                OutputMenu(target),
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-            ))
-            .observe(menu_event)
+            .commands()
+            .spawn_scene(bsn! {
+                ~{OutputMenu(target)}
+                Node { flex_direction: FlexDirection::Column }
+                on(menu_event)
+            })
+            .insert(ChildOf(panel))
             .with_children(|menu| {
-                menu.spawn((
-                    InteractionButton,
-                    // WidgetButton emits Activate for this menu trigger.
-                    WidgetButton,
-                    MenuButton,
-                    TabIndex(0),
-                    crate::popup_trigger::node(),
-                    crate::popup_trigger::bundle(),
-                    BackgroundColor(Color::srgb(0.14, 0.30, 0.37)),
-                ))
-                .with_children(|button| crate::popup_trigger::content(button,
-                    (text(format!("{} fields...", target.label())), OutputLabel(target)),
-                    "Click to edit output fields. Apply commits; Esc cancels."));
+                let parent = menu.target_entity();
+                menu.commands()
+                    .spawn_scene(bsn! {
+                        InteractionButton
+                        ~{WidgetButton}
+                        ~{MenuButton}
+                        ~{TabIndex(0)}
+                        ~{crate::popup_trigger::node()}
+                        BackgroundColor(Color::srgb(0.14, 0.30, 0.37))
+                    })
+                    .insert((ChildOf(parent), crate::popup_trigger::bundle()))
+                    .with_children(|button| {
+                        crate::popup_trigger::content(
+                            button,
+                            (
+                                text(format!("{} fields...", target.label())),
+                                OutputLabel(target),
+                            ),
+                            "Click to edit output fields. Apply commits; Esc cancels.",
+                        );
+                    });
             });
     }
-    parent.spawn(text(
-        "DISP + NMISES: basics. Output is separate from Results / Contour.",
-    ));
+    parent
+        .commands()
+        .spawn_scene(button_text_scene(
+            "DISP + NMISES: basics. Output is separate from Results / Contour.",
+            11.0,
+            Color::WHITE,
+        ))
+        .insert(ChildOf(panel));
 }
 
 fn menu_event(
@@ -135,103 +155,172 @@ fn menu_event(
                 }
                 return;
             }
-            let target = menu.0;
-            let control = setup.output.get(target).clone();
-            let editable = control.editable(target);
             let nav = if let MenuAction::Open(nav) = event.action {
                 nav
             } else {
                 NavAction::First
             };
-            let popup = commands
-                .spawn((
-                    ChildOf(anchor),
-                    Draft {
-                        page: *page,
-                        target,
-                        original: setup.output.clone(),
-                        control: control.clone(),
-                    },
-                    MenuPopup::default(),
-                    MenuFocusState::Opening(nav),
-                    GlobalZIndex(200),
-                    OverrideClip,
-                    UiInputCapture,
-                    ScrollArea,
-                    ScrollPosition::default(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: px(410),
-                        max_width: Val::Vw(90.0),
-                        max_height: Val::Vh(55.0),
-                        flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        padding: UiRect::all(px(6)),
-                        row_gap: px(4),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.07, 0.10, 0.12)),
-                    Popover {
-                        positions: vec![
-                            PopoverPlacement {
-                                side: PopoverSide::Bottom,
-                                align: PopoverAlign::Start,
-                                gap: 4.0,
-                            },
-                            PopoverPlacement {
-                                side: PopoverSide::Top,
-                                align: PopoverAlign::Start,
-                                gap: 4.0,
-                            },
-                        ],
-                        window_margin: 10.0,
-                    },
-                ))
-                .id();
-            commands.entity(popup).with_children(|p| {
-                p.spawn(text(format!("{} | {}", setup.output.label(target), if editable {
-                    "Choose fields, then Apply. Esc cancels."
-                } else { "Imported advanced controls: read-only" })));
-                if editable {
-                    p.spawn(text("Default = solver default, not OFF. Available fields depend on analysis / elements."));
-                    // Apply at the top stays reachable without scrolling through the list.
-                    p.spawn((MenuItem, OutputItem, Apply(popup), Hovered::default(), TabIndex(0),
-                        Node { min_height: px(28), flex_shrink: 0.0, padding: UiRect::all(px(5)), ..default() },
-                        BackgroundColor(Color::srgb(0.12, 0.35, 0.23))))
-                        .observe(apply).observe(crate::popup_keyboard::handle).with_child(text("Apply output fields"));
-                    for &(keyword, label) in OUTPUT_QUANTITIES {
-                        p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center,
-                            min_height: px(34), flex_shrink: 0.0, column_gap: px(3), ..default() })
-                            .with_children(|row| {
-                                row.spawn((text(format!("{keyword}\n{label}")), Node { flex_grow: 1.0, flex_basis: px(180), ..default() }));
-                                for (value, label) in [(None, "Default"), (Some(true), "ON"), (Some(false), "OFF")] {
-                                    let mut button = row.spawn((MenuItem, OutputItem, Choice { keyword, value, popup },
-                                        Hovered::default(), TabIndex(0),
-                                        Node { width: px(if value.is_none() { 52 } else { 34 }), min_height: px(27),
-                                            flex_shrink: 0.0, padding: UiRect::all(px(4)), ..default() },
-                                        BackgroundColor(Color::srgb(0.1, 0.14, 0.17))));
-                                    // Preserve imported OFF, but don't author OFF for the two basics.
-                                    if matches!(keyword, "DISP" | "NMISES") && value == Some(false) {
-                                        button.insert(InteractionDisabled);
-                                    }
-                                    button.observe(choose).observe(crate::popup_keyboard::handle).with_child(text(label));
-                                }
-                            });
-                    }
-                } else {
-                    p.spawn(text("GROUP / ACTION or extended syntax is preserved on export. Edit those cards in the CNT file."));
-                    for card in &control.cards {
-                        p.spawn(text(format!("{}\n{}", card.header, card.lines.join("\n"))));
-                    }
-                    p.spawn((MenuItem, OutputItem, TabIndex(0), Hovered::default(),
-                        BackgroundColor(Color::srgb(0.12, 0.35, 0.23)),
-                        Node { min_height: px(28), flex_shrink: 0.0, ..default() }))
-                        .observe(crate::popup_keyboard::handle)
-                        .with_child(text("Close (unchanged)"));
-                }
-            });
+            spawn_popup(&mut commands, anchor, *page, menu.0, &setup.output, nav);
         }
     }
+}
+
+fn spawn_popup(
+    commands: &mut Commands,
+    anchor: Entity,
+    page: SidebarPage,
+    target: OutputTarget,
+    output: &OutputSettings,
+    nav: NavAction,
+) {
+    let control = output.get(target);
+    let editable = control.editable(target);
+    let popup = commands
+        .spawn_scene(bsn! {
+            ~{MenuPopup::default()}
+            ~{MenuFocusState::Opening(nav)}
+            ~{GlobalZIndex(200)}
+            ~{OverrideClip}
+            ~{ScrollArea}
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(410),
+                max_width: Val::Vw(90.0),
+                max_height: Val::Vh(55.0),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                padding: UiRect::all(px(6)),
+                row_gap: px(4),
+            }
+            BackgroundColor(Color::srgb(0.07, 0.10, 0.12))
+        })
+        .insert((
+            ChildOf(anchor),
+            Draft {
+                page,
+                target,
+                original: output.clone(),
+                control: control.clone(),
+            },
+            UiInputCapture,
+            Popover {
+                positions: vec![
+                    PopoverPlacement {
+                        side: PopoverSide::Bottom,
+                        align: PopoverAlign::Start,
+                        gap: 4.0,
+                    },
+                    PopoverPlacement {
+                        side: PopoverSide::Top,
+                        align: PopoverAlign::Start,
+                        gap: 4.0,
+                    },
+                ],
+                window_margin: 10.0,
+            },
+        ))
+        .id();
+    commands.entity(popup).with_children(|content| {
+        let caption = if editable {
+            "Choose fields, then Apply. Esc cancels."
+        } else {
+            "Imported advanced controls: read-only"
+        };
+        content.spawn(text(format!("{} | {caption}", output.label(target))));
+        if editable {
+            content.spawn(text("Default = solver default, not OFF. Available fields depend on analysis / elements."));
+            content.commands()
+                .spawn_scene(bsn! {
+                    ~{MenuItem}
+                    OutputItem
+                    ~{Apply(popup)}
+                    ~{Hovered::default()}
+                    ~{TabIndex(0)}
+                    Node { min_height: px(28), flex_shrink: 0.0, padding: UiRect::all(px(5)) }
+                    BackgroundColor(Color::srgb(0.12, 0.35, 0.23))
+                    on(apply)
+                    on(crate::popup_keyboard::handle)
+                    Children [ @button_text_scene("Apply output fields", 11.0, Color::WHITE) ]
+                })
+                .insert(ChildOf(popup));
+            for &(keyword, label) in OUTPUT_QUANTITIES {
+                spawn_quantity_row(content, popup, keyword, label);
+            }
+        } else {
+            content.spawn(text("GROUP / ACTION or extended syntax is preserved on export. Edit those cards in the CNT file."));
+            for card in &control.cards {
+                content.spawn(text(format!("{}\n{}", card.header, card.lines.join("\n"))));
+            }
+            content.commands()
+                .spawn_scene(bsn! {
+                    ~{MenuItem}
+                    OutputItem
+                    ~{TabIndex(0)}
+                    ~{Hovered::default()}
+                    BackgroundColor(Color::srgb(0.12, 0.35, 0.23))
+                    Node { min_height: px(28), flex_shrink: 0.0 }
+                    on(crate::popup_keyboard::handle)
+                    Children [ @button_text_scene("Close (unchanged)", 11.0, Color::WHITE) ]
+                })
+                .insert(ChildOf(popup));
+        }
+    });
+}
+
+fn spawn_quantity_row(
+    content: &mut ChildSpawnerCommands,
+    popup: Entity,
+    keyword: &'static str,
+    label: &'static str,
+) {
+    content
+        .commands()
+        .spawn_scene(bsn! {
+            Node {
+                align_items: AlignItems::Center,
+                min_height: px(34),
+                flex_shrink: 0.0,
+                column_gap: px(3),
+            }
+        })
+        .insert(ChildOf(popup))
+        .with_children(|row| {
+            row.spawn((
+                text(format!("{keyword}\n{label}")),
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(180),
+                    ..default()
+                },
+            ));
+            let row_entity = row.target_entity();
+            let mut commands = row.commands();
+            for (value, label) in [(None, "Default"), (Some(true), "ON"), (Some(false), "OFF")] {
+                let width = if value.is_none() { 52 } else { 34 };
+                let mut button = commands.spawn_scene(bsn! {
+                    ~{MenuItem}
+                    OutputItem
+                    ~{Choice { keyword, value, popup }}
+                    ~{Hovered::default()}
+                    ~{TabIndex(0)}
+                    Node {
+                        width: px(width),
+                        min_height: px(27),
+                        flex_shrink: 0.0,
+                        padding: UiRect::all(px(4)),
+                    }
+                    BackgroundColor(Color::srgb(0.1, 0.14, 0.17))
+                    on(choose)
+                    on(crate::popup_keyboard::handle)
+                    Children [ @button_text_scene(label, 11.0, Color::WHITE) ]
+                });
+                button.insert(ChildOf(row_entity));
+                // Preserve imported OFF, but don't author OFF for the two basics.
+                if matches!(keyword, "DISP" | "NMISES") && value == Some(false) {
+                    button.insert(InteractionDisabled);
+                }
+            }
+        });
 }
 
 fn choose(event: On<Activate>, choices: Query<&Choice>, mut drafts: Query<&mut Draft>) {
@@ -329,10 +418,16 @@ fn sync(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 
     #[test]
     fn output_popup_keyboard_edits_stay_draft_and_escape_cancels() {
         let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
         crate::widget_test_input::enable_menu_widgets(&mut app);
         app.init_resource::<AnalysisSetup>().init_resource::<InputFocus>()
             .insert_resource(SidebarPage::Solve)
@@ -378,6 +473,11 @@ mod tests {
 
     fn assert_pointer_applies(target: OutputTarget) {
         let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
         crate::widget_test_input::enable_menu_widgets(&mut app);
         app.init_resource::<AnalysisSetup>()
             .init_resource::<InputFocus>()
@@ -465,10 +565,22 @@ mod tests {
             None
         );
         assert!(app.world().get_entity(popup).is_err());
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output.cnt");
+        let setup = app.world().resource::<AnalysisSetup>();
+        hecmw::cnt_writer::write_cnt_file(&path, setup).unwrap();
+        let reloaded = hecmw::load_cnt_file(&path, &fem_core::FemMesh::demo_hex8(), 0).unwrap();
+        assert!(reloaded.import_issues.is_empty());
+        assert_eq!(reloaded.output, setup.output);
     }
     #[test]
     fn popup_opens_multiple_choices_stay_open_and_dismissal_discards_draft() {
         let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
         crate::widget_test_input::enable_menu_widgets(&mut app);
         app.init_resource::<AnalysisSetup>()
             .init_resource::<InputFocus>()
