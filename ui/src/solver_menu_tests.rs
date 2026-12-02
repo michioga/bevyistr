@@ -1,5 +1,6 @@
 use super::*;
 use crate::layout::{UndoInProgress, UndoStack, push_undo_before_setup_change, undo_redo_system};
+use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -7,6 +8,11 @@ use bevy::input::{
 
 fn app() -> App {
     let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ScenePlugin,
+    ));
     crate::widget_test_input::enable_menu_widgets(&mut app);
     app.init_resource::<AnalysisSetup>()
         .init_resource::<InputFocus>()
@@ -47,10 +53,16 @@ fn open(app: &mut App, kind: Kind) -> Entity {
     assert_eq!(app.world().get::<Pickable>(label), Some(&Pickable::IGNORE));
     crate::widget_test_input::click(app.world_mut(), button);
     app.update();
-    app.world_mut()
+    let popup = app
+        .world_mut()
         .query_filtered::<Entity, With<Popup>>()
         .single(app.world())
-        .unwrap()
+        .unwrap();
+    let entity = app.world().entity(popup);
+    assert!(entity.contains::<ScrollArea>());
+    assert!(entity.contains::<bevy::ui::ScrollPosition>());
+    assert!(entity.contains::<UiInputCapture>());
+    popup
 }
 fn item(app: &mut App, choice: Choice) -> Entity {
     app.world_mut()
@@ -291,9 +303,14 @@ fn pointer_selection_preserves_numbers_exports_and_supports_undo_redo() {
 fn keyboard_escape_cancels_and_enter_selects_analysis() {
     let mut app = app();
     let original = app.world().resource::<AnalysisSetup>().solver.clone();
+    let selector = button(&mut app, Kind::Analysis);
     let popup = open(&mut app, Kind::Analysis);
     key(&mut app, KeyCode::Escape, Key::Escape);
     assert!(app.world().get_entity(popup).is_err());
+    assert_eq!(
+        app.world().resource::<InputFocus>().get(),
+        Some(selector)
+    );
     assert_eq!(app.world().resource::<AnalysisSetup>().solver, original);
     assert!(app.world().resource::<UndoStack>().undo.is_empty());
     open(&mut app, Kind::Analysis);

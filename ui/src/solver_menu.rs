@@ -1,5 +1,4 @@
 //! Discrete solver choices: click to commit, native menu dismissal to cancel.
-use bevy::ui_widgets::ScrollArea;
 use crate::InteractionButton;
 use crate::layout::{SidebarPage, UiInputCapture};
 use bevy::{
@@ -9,10 +8,10 @@ use bevy::{
     },
     picking::{Pickable, hover::Hovered},
     prelude::*,
-    ui::{ScrollPosition, Selected},
+    ui::Selected,
     ui_widgets::{
-        ActiveDescendant, Button as WidgetButton, ListItem, MenuAction, MenuButton,
-        MenuEvent, MenuFocusState, MenuPopup, ValueChange,
+        ActiveDescendant, Button as WidgetButton, ListItem, MenuAction, MenuButton, MenuEvent,
+        MenuFocusState, MenuPopup, ScrollArea, ValueChange,
         popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide},
     },
 };
@@ -35,7 +34,7 @@ enum Kind {
 }
 #[derive(Component)]
 struct Label(Kind);
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct Selector;
 #[derive(Component)]
 struct SolverChoices;
@@ -212,6 +211,7 @@ fn text(value: impl Into<String>) -> impl Bundle {
 }
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
+    let panel = parent.target_entity();
     for kind in [
         Kind::Analysis,
         Kind::Method,
@@ -224,28 +224,34 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
         Kind::ContactAlgorithm,
     ] {
         parent
-            .spawn((
-                kind,
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-            ))
-            .observe(menu_event)
+            .commands()
+            .spawn_scene(bsn! {
+                ~{kind}
+                Node { flex_direction: FlexDirection::Column }
+                on(menu_event)
+            })
+            .insert(ChildOf(panel))
             .with_children(|anchor| {
+                let parent = anchor.target_entity();
                 anchor
-                    .spawn((
-                        InteractionButton,
-                        WidgetButton,
-                        MenuButton,
-                        Selector,
-                        TabIndex(0),
-                        crate::popup_trigger::node(),
-                        crate::popup_trigger::bundle(),
-                        BackgroundColor(Color::srgb(0.14, 0.30, 0.37)),
-                    ))
-                    .with_children(|button| crate::popup_trigger::content(button,
-                        (text(kind.title()), Label(kind)), "Click to choose a value. Enter opens; Esc closes."));
+                    .commands()
+                    .spawn_scene(bsn! {
+                        InteractionButton
+                        ~{WidgetButton}
+                        ~{MenuButton}
+                        Selector
+                        ~{TabIndex(0)}
+                        ~{crate::popup_trigger::node()}
+                        BackgroundColor(Color::srgb(0.14, 0.30, 0.37))
+                    })
+                    .insert((ChildOf(parent), crate::popup_trigger::bundle()))
+                    .with_children(|button| {
+                        crate::popup_trigger::content(
+                            button,
+                            (text(kind.title()), Label(kind)),
+                            "Click to choose a value. Enter opens; Esc closes.",
+                        );
+                    });
             });
     }
     parent.spawn(text(
@@ -303,84 +309,99 @@ fn menu_event(
             } else {
                 NavAction::First
             };
-            commands
-                .spawn((
-                    ChildOf(anchor),
-                    Popup {
-                        original: setup.solver.clone(),
-                    },
-                    MenuPopup::default(),
-                    MenuFocusState::Opening(nav),
-                    GlobalZIndex(200),
-                    OverrideClip,
-                    UiInputCapture,
-                    ScrollArea,
-                    ScrollPosition::default(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: px(310),
-                        max_width: Val::Vw(90.0),
-                        max_height: Val::Vh(50.0),
-                        flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        padding: UiRect::all(px(5)),
-                        row_gap: px(3),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.07, 0.10, 0.12)),
-                    Popover {
-                        positions: vec![
-                            PopoverPlacement {
-                                side: PopoverSide::Bottom,
-                                align: PopoverAlign::Start,
-                                gap: 4.0,
-                            },
-                            PopoverPlacement {
-                                side: PopoverSide::Top,
-                                align: PopoverAlign::Start,
-                                gap: 4.0,
-                            },
-                        ],
-                        window_margin: 10.0,
-                    },
-                ))
-                .with_children(|popup| {
-                    popup.spawn(text(format!(
-                        "{} | click to apply; Esc cancels",
-                        kind.title()
-                    )));
-                    crate::popup_select::list(popup, nav, |list| {
-                        kind.choices().into_iter().map(|choice| {
-                            let selected = choice.selected(&setup.solver);
-                            let mut row = list.spawn((
-                                ListItem,
-                                choice,
-                                Hovered::default(),
-                                Node {
-                                    min_height: px(40),
-                                    flex_shrink: 0.0,
-                                    padding: UiRect::all(px(5)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.10, 0.14, 0.17)),
-                            ));
-                            if selected {
-                                row.insert(Selected);
-                            }
-                            row.with_child(text(format!(
-                                "{} {}\n{}",
-                                if selected { "[x]" } else { "[ ]" },
-                                choice.label(),
-                                choice.keyword()
-                            )))
-                            .id()
-                        }).collect()
-                    })
-                    .insert(SolverChoices)
-                    .observe(choose);
-                });
+            spawn_popup(&mut commands, anchor, *kind, nav, &setup.solver);
         }
     }
+}
+
+fn spawn_popup(
+    commands: &mut Commands,
+    anchor: Entity,
+    kind: Kind,
+    nav: NavAction,
+    settings: &SolverSettings,
+) {
+    commands
+        .spawn_scene(bsn! {
+            ~{MenuPopup::default()}
+            ~{MenuFocusState::Opening(nav)}
+            ~{GlobalZIndex(200)}
+            ~{OverrideClip}
+            ~{ScrollArea}
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(310),
+                max_width: Val::Vw(90.0),
+                max_height: Val::Vh(50.0),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                padding: UiRect::all(px(5)),
+                row_gap: px(3),
+            }
+            BackgroundColor(Color::srgb(0.07, 0.10, 0.12))
+        })
+        .insert((
+            ChildOf(anchor),
+            Popup {
+                original: settings.clone(),
+            },
+            UiInputCapture,
+            Popover {
+                positions: vec![
+                    PopoverPlacement {
+                        side: PopoverSide::Bottom,
+                        align: PopoverAlign::Start,
+                        gap: 4.0,
+                    },
+                    PopoverPlacement {
+                        side: PopoverSide::Top,
+                        align: PopoverAlign::Start,
+                        gap: 4.0,
+                    },
+                ],
+                window_margin: 10.0,
+            },
+        ))
+        .with_children(|popup| {
+            popup.spawn(text(format!(
+                "{} | click to apply; Esc cancels",
+                kind.title()
+            )));
+            crate::popup_select::list(popup, nav, |list| {
+                let list_entity = list.target_entity();
+                let mut commands = list.commands();
+                kind.choices()
+                    .into_iter()
+                    .map(|choice| {
+                        let selected = choice.selected(settings);
+                        let mut row = commands.spawn_scene(bsn! {
+                            ~{ListItem}
+                            ~{choice}
+                            ~{Hovered::default()}
+                            Node {
+                                min_height: px(40),
+                                flex_shrink: 0.0,
+                                padding: UiRect::all(px(5)),
+                            }
+                            BackgroundColor(Color::srgb(0.10, 0.14, 0.17))
+                        });
+                        row.insert(ChildOf(list_entity));
+                        if selected {
+                            row.insert(Selected);
+                        }
+                        row.with_child(text(format!(
+                            "{} {}\n{}",
+                            if selected { "[x]" } else { "[ ]" },
+                            choice.label(),
+                            choice.keyword()
+                        )))
+                        .id()
+                    })
+                    .collect()
+            })
+            .insert(SolverChoices)
+            .observe(choose);
+        });
 }
 
 fn choose(
