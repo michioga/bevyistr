@@ -7,8 +7,9 @@ use crate::layout::UiInputCapture;
 use crate::measurement::editable_value;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
+use bevy::scene::Scene;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
-use bevy::ui_widgets::SelectAllOnFocus;
+use bevy::ui_widgets::{SelectAllOnFocus, TextInput};
 use fem_core::{
     AnalysisType, ContactAlgorithm, DynamicStep, LinearSolverMethod, NonlinearStep, SolverSettings,
     StepGroup, UiKeyboardState,
@@ -126,7 +127,7 @@ impl SolverField {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum SolverControlGroup {
     Linear,
     Field(SolverField),
@@ -138,7 +139,8 @@ pub(crate) enum SolverControlGroup {
     NonlinearSteps,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
+#[require(UiInputCapture = UiInputCapture)]
 pub(crate) struct SolverValueInput(SolverField);
 
 #[derive(Component)]
@@ -158,239 +160,224 @@ enum ParsedSolverValue {
 }
 
 pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(4.0),
-                ..default()
-            },
+    use SolverField::*;
+
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(solver_group(
             SolverControlGroup::Linear,
-        ))
-        .with_children(|group| {
-            solver_hint(group, "LINEAR ITERATION | !SOLVER");
-            for (label, field, name) in [
-                ("Max iterations", SolverField::MaxIterations, "SolverMaxIterationsInput"),
+            "LINEAR ITERATION | !SOLVER",
+            [
+                ("Max iterations", MaxIterations, "SolverMaxIterationsInput"),
                 (
                     "Relative residual",
-                    SolverField::ConvergenceTolerance,
+                    ConvergenceTolerance,
                     "SolverConvergenceToleranceInput",
                 ),
                 (
                     "Precond. iterations",
-                    SolverField::PreconditionerIterations,
+                    PreconditionerIterations,
                     "SolverPreconditionerIterationsInput",
                 ),
-                ("GMRES subspaces", SolverField::GmresSubspaces, "SolverGmresSubspacesInput"),
-                ("Ordering colors", SolverField::OrderingColors, "SolverOrderingColorsInput"),
-                ("Precond. reuse", SolverField::PreconditionerReuse, "SolverPreconditionerReuseInput"),
-                ("Diagonal scale", SolverField::DiagonalScale, "SolverDiagonalScaleInput"),
-                ("SSOR relaxation", SolverField::SsorRelaxation, "SolverSsorRelaxationInput"),
-            ] {
-                solver_value_row(group, label, field, name);
-            }
-            solver_hint(group, "Blank optional fields use FrontISTR defaults.");
-        });
-    parent.spawn((Node::default(), SolverControlGroup::DirectHint)).with_children(|group| {
-        solver_hint(group, "Direct method: linear iteration controls are not used. Availability depends on the FrontISTR build.");
-    });
-    parent
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(4.0),
-                ..default()
-            },
-            SolverControlGroup::Nonlinear,
-        ))
-        .with_children(|group| {
-            solver_hint(group, "NONLINEAR STEP | !STEP (fixed increment)");
-            solver_value_row(
-                group,
-                "Substeps",
-                SolverField::Substeps,
-                "SolverSubstepsInput",
-            );
-            solver_value_row(
-                group,
-                "Newton max iter.",
-                SolverField::NonlinearMaxIterations,
-                "SolverNonlinearIterationsInput",
-            );
-            solver_value_row(
-                group,
-                "Residual tol.",
-                SolverField::NonlinearConvergenceTolerance,
-                "SolverNonlinearToleranceInput",
-            );
-            solver_hint(
-                group,
-                "Independent of linear tolerance. Other nonlinear criteria use FrontISTR defaults.",
-            );
-        });
-    solver_value_row(
-        parent,
-        "Contact AUGITER",
-        SolverField::ContactAugmentationIterations,
-        "ContactAugmentationIterationsInput",
-    );
-    parent.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(4.0), ..default() }, SolverControlGroup::Eigen))
-        .with_children(|group| {
-            solver_hint(group, "EIGENVALUE | !EIGEN (Lanczos)");
-            for (label, field, name) in [
-                ("Requested modes", SolverField::EigenModes, "EigenModesInput"),
-                ("Tolerance", SolverField::EigenTolerance, "EigenToleranceInput"),
-                ("Max iterations", SolverField::EigenMaxIterations, "EigenIterationsInput"),
-                ("Shift (sigma)", SolverField::EigenShift, "EigenShiftInput"),
-            ] { solver_value_row(group, label, field, name); }
-            solver_hint(group, "Max iterations must exceed modes; allow ample margin. Shift is a solver parameter, not Hz. Independent of linear iterations.");
-        });
-    parent
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(4.0),
-                ..default()
-            },
-            SolverControlGroup::Dynamic,
-        ))
-        .with_children(|group| {
-            solver_hint(group, "TIME INTEGRATION | !DYNAMIC (Newmark)");
-            for (label, field, name) in [
                 (
-                    "Fallback substeps",
-                    SolverField::DynamicSubsteps,
-                    "DynamicSubstepsInput",
+                    "GMRES subspaces",
+                    GmresSubspaces,
+                    "SolverGmresSubspacesInput",
                 ),
+                (
+                    "Ordering colors",
+                    OrderingColors,
+                    "SolverOrderingColorsInput",
+                ),
+                (
+                    "Precond. reuse",
+                    PreconditionerReuse,
+                    "SolverPreconditionerReuseInput",
+                ),
+                ("Diagonal scale", DiagonalScale, "SolverDiagonalScaleInput"),
+                (
+                    "SSOR relaxation",
+                    SsorRelaxation,
+                    "SolverSsorRelaxationInput",
+                ),
+            ],
+            Some("Blank optional fields use FrontISTR defaults."),
+        ))
+        .insert(ChildOf(panel));
+
+    let direct_hint = "Direct method: linear iteration controls are not used. Availability depends on the FrontISTR build.";
+    commands
+        .spawn_scene(bsn! {
+            Node
+            Children [ @solver_hint(direct_hint, 9.5) ]
+        })
+        .insert((ChildOf(panel), SolverControlGroup::DirectHint));
+
+    commands
+        .spawn_scene(solver_group(
+            SolverControlGroup::Nonlinear,
+            "NONLINEAR STEP | !STEP (fixed increment)",
+            [
+                ("Substeps", Substeps, "SolverSubstepsInput"),
+                (
+                    "Newton max iter.",
+                    NonlinearMaxIterations,
+                    "SolverNonlinearIterationsInput",
+                ),
+                (
+                    "Residual tol.",
+                    NonlinearConvergenceTolerance,
+                    "SolverNonlinearToleranceInput",
+                ),
+            ],
+            Some(
+                "Independent of linear tolerance. Other nonlinear criteria use FrontISTR defaults.",
+            ),
+        ))
+        .insert(ChildOf(panel));
+
+    commands
+        .spawn_scene(solver_value_row(
+            "Contact AUGITER",
+            ContactAugmentationIterations,
+            "ContactAugmentationIterationsInput",
+        ))
+        .insert(ChildOf(panel));
+
+    commands
+        .spawn_scene(solver_group(
+            SolverControlGroup::Eigen,
+            "EIGENVALUE | !EIGEN (Lanczos)",
+            [
+                ("Requested modes", EigenModes, "EigenModesInput"),
+                ("Tolerance", EigenTolerance, "EigenToleranceInput"),
+                ("Max iterations", EigenMaxIterations, "EigenIterationsInput"),
+                ("Shift (sigma)", EigenShift, "EigenShiftInput"),
+            ],
+            Some("Max iterations must exceed modes; allow ample margin. Shift is a solver parameter, not Hz. Independent of linear iterations."),
+        ))
+        .insert(ChildOf(panel));
+
+    commands
+        .spawn_scene(solver_group(
+            SolverControlGroup::Dynamic,
+            "TIME INTEGRATION | !DYNAMIC (Newmark)",
+            [
+                ("Fallback substeps", DynamicSubsteps, "DynamicSubstepsInput"),
                 (
                     "Increment (t_delta)",
-                    SolverField::DynamicIncrement,
+                    DynamicIncrement,
                     "DynamicIncrementInput",
                 ),
-                (
-                    "Newmark gamma",
-                    SolverField::NewmarkGamma,
-                    "DynamicGammaInput",
-                ),
-                ("Newmark beta", SolverField::NewmarkBeta, "DynamicBetaInput"),
-            ] {
-                solver_value_row(group, label, field, name);
-            }
-        });
-    parent.spawn((
-        Text::default(),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        SolverControlGroup::DynamicStep,
-    ));
-    parent.spawn((
-        Text::default(),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        SolverControlGroup::NonlinearSteps,
-    ));
-    parent.spawn((
-        Text::new("Enter applies an exact value; Esc restores"),
-        TextFont {
-            font_size: FontSize::Px(9.0),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        SolverInputStatus,
-    ));
-}
-
-fn solver_hint(parent: &mut ChildSpawnerCommands, label: &str) {
-    parent.spawn((
-        Text::new(label),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-    ));
-}
-
-fn solver_value_row(
-    parent: &mut ChildSpawnerCommands,
-    label: &'static str,
-    field: SolverField,
-    name: &'static str,
-) {
-    parent
-        .spawn((
-            Node {
-                width: percent(100.0),
-                height: px(25.0),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: px(5.0),
-                ..default()
-            },
-            SolverControlGroup::Field(field),
+                ("Newmark gamma", NewmarkGamma, "DynamicGammaInput"),
+                ("Newmark beta", NewmarkBeta, "DynamicBetaInput"),
+            ],
+            None,
         ))
-        .with_children(|row| {
-            row.spawn((
-                Text::new(label),
-                Node {
-                    width: px(112.0),
-                    ..default()
-                },
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-            ));
-            row.spawn((
-                Node {
-                    flex_grow: 1.0,
-                    min_width: px(70.0),
-                    height: px(25.0),
-                    padding: UiRect::axes(px(5.0), px(2.0)),
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(3.0)),
-                    ..default()
-                },
-                bevy::ui_widgets::TextInput,
-                EditableText {
-                    visible_width: Some(12.0),
-                    max_characters: Some(32),
-                    allow_newlines: false,
-                    ..EditableText::new("0")
-                },
-                EditableTextFilter::new(move |character| {
-                    character.is_ascii_digit()
-                        || (!field.integer() && matches!(character, '+' | '-' | '.' | 'e' | 'E'))
-                }),
-                TextLayout {
-                    justify: Justify::End,
-                    ..TextLayout::no_wrap()
-                },
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-                TextCursorStyle {
-                    color: INPUT_FOCUS_BORDER,
-                    selected_text_color: Some(Color::srgb(0.02, 0.04, 0.05)),
-                    ..default()
-                },
-                SelectAllOnFocus,
-                BackgroundColor(INPUT_BG),
-                BorderColor::all(INPUT_BORDER),
-                UiInputCapture,
-                SolverValueInput(field),
-                Name::new(name),
-            ));
-        });
+        .insert(ChildOf(panel));
+
+    for group in [
+        SolverControlGroup::DynamicStep,
+        SolverControlGroup::NonlinearSteps,
+    ] {
+        commands
+            .spawn_scene(solver_hint("", 9.5))
+            .insert((ChildOf(panel), group));
+    }
+    commands
+        .spawn_scene(solver_hint(
+            "Enter applies an exact value; Esc restores",
+            9.0,
+        ))
+        .insert((ChildOf(panel), SolverInputStatus));
+}
+
+fn solver_group(
+    group: SolverControlGroup,
+    heading: &'static str,
+    fields: impl IntoIterator<Item = (&'static str, SolverField, &'static str)>,
+    hint: Option<&'static str>,
+) -> impl Scene {
+    let rows = fields
+        .into_iter()
+        .map(|(label, field, name)| solver_value_row(label, field, name))
+        .collect::<Vec<_>>();
+    let hint = hint.map(|text| bsn_list! { @solver_hint(text, 9.5) });
+
+    bsn! {
+        ~{group}
+        Node { flex_direction: FlexDirection::Column, row_gap: px(4.0) }
+        Children [
+            @solver_hint(heading, 9.5)
+            --
+            { rows }
+            --
+            { hint }
+        ]
+    }
+}
+
+fn solver_hint(label: &'static str, font_size: f32) -> impl Scene {
+    bsn! {
+        Text::new(label)
+        TextFont { font_size: FontSize::Px(font_size) }
+        TextColor(TEXT_MUTED)
+    }
+}
+
+fn solver_value_row(label: &'static str, field: SolverField, name: &'static str) -> impl Scene {
+    let editable = EditableText {
+        visible_width: Some(12.0),
+        max_characters: Some(32),
+        allow_newlines: false,
+        ..EditableText::new("0")
+    };
+    let filter = EditableTextFilter::new(move |character| {
+        character.is_ascii_digit()
+            || (!field.integer() && matches!(character, '+' | '-' | '.' | 'e' | 'E'))
+    });
+    let cursor = TextCursorStyle {
+        color: INPUT_FOCUS_BORDER,
+        selected_text_color: Some(Color::srgb(0.02, 0.04, 0.05)),
+        ..default()
+    };
+    bsn! {
+        ~{SolverControlGroup::Field(field)}
+        Node {
+            width: percent(100.0),
+            height: px(25.0),
+            align_items: AlignItems::Center,
+            column_gap: px(5.0),
+        }
+        Children [
+            Text::new(label)
+            Node { width: px(112.0) }
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(TEXT_MAIN)
+            --
+            Node {
+                flex_grow: 1.0,
+                min_width: px(70.0),
+                height: px(25.0),
+                padding: UiRect::axes(px(5.0), px(2.0)),
+                border: UiRect::all(px(1.0)),
+                border_radius: BorderRadius::all(px(3.0)),
+            }
+            ~{TextInput}
+            ~{editable}
+            ~{filter}
+            ~{TextLayout { justify: Justify::End, ..TextLayout::no_wrap() }}
+            TextFont { font_size: FontSize::Px(10.0) }
+            TextColor(TEXT_MAIN)
+            ~{cursor}
+            ~{SelectAllOnFocus}
+            BackgroundColor(INPUT_BG)
+            BorderColor::all(INPUT_BORDER)
+            ~{SolverValueInput(field)}
+            Name::new(name)
+        ]
+    }
 }
 
 pub(crate) fn solver_numeric_input_system(
@@ -770,6 +757,7 @@ fn apply_solver_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 
     #[test]
     fn solver_value_parser_enforces_integer_and_positive_domains() {
@@ -813,13 +801,20 @@ mod tests {
         setup.solver.analysis_type = AnalysisType::NlStatic;
         setup.solver.solver_method = LinearSolverMethod::Gmres;
         let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
         app.insert_resource(setup)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<InputFocus>()
             .init_resource::<UiKeyboardState>()
             .init_resource::<SolverEditorState>()
             .add_systems(Startup, |mut commands: Commands| {
-                commands.spawn(Node::default()).with_children(spawn_solver_exact_editor);
+                commands
+                    .spawn(Node::default())
+                    .with_children(spawn_solver_exact_editor);
             })
             .add_systems(Update, solver_numeric_input_system);
         app.update();
@@ -836,18 +831,39 @@ mod tests {
             (SolverField::DiagonalScale, "1.2345678901234567"),
         ] {
             if field == SolverField::DiagonalScale {
-                app.world_mut().resource_mut::<fem_core::AnalysisSetup>().solver.preconditioner = 3;
+                app.world_mut()
+                    .resource_mut::<fem_core::AnalysisSetup>()
+                    .solver
+                    .preconditioner = 3;
             }
-            let input = app.world_mut().query::<(Entity, &SolverValueInput)>().iter(app.world())
-                .find(|(_, input)| input.0 == field).unwrap().0;
-            app.world_mut().get_mut::<EditableText>(input).unwrap().editor_mut().set_text(typed);
-            app.world_mut().resource_mut::<InputFocus>()
+            let input = app
+                .world_mut()
+                .query::<(Entity, &SolverValueInput)>()
+                .iter(app.world())
+                .find(|(_, input)| input.0 == field)
+                .unwrap()
+                .0;
+            let input_entity = app.world().entity(input);
+            assert!(input_entity.contains::<TextInput>());
+            assert!(input_entity.contains::<SelectAllOnFocus>());
+            assert!(input_entity.contains::<UiInputCapture>());
+            assert!(input_entity.contains::<EditableTextFilter>());
+            app.world_mut()
+                .get_mut::<EditableText>(input)
+                .unwrap()
+                .editor_mut()
+                .set_text(typed);
+            app.world_mut()
+                .resource_mut::<InputFocus>()
                 .set(input, bevy::input_focus::FocusCause::Navigated);
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keys.reset_all();
             keys.press(KeyCode::Enter);
             app.update();
-            assert!(app.world().resource::<InputFocus>().get().is_none(), "{field:?}");
+            assert!(
+                app.world().resource::<InputFocus>().get().is_none(),
+                "{field:?}"
+            );
         }
 
         let setup = app.world().resource::<fem_core::AnalysisSetup>();

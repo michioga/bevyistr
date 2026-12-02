@@ -1,9 +1,15 @@
 use super::*;
 use crate::layout::{UndoInProgress, UndoStack, push_undo_before_setup_change, undo_redo_system};
+use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 use fem_core::{AnalysisSetup, AnalysisType};
 
 fn app() -> App {
     let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ScenePlugin,
+    ));
     let mut setup = AnalysisSetup::default();
     setup.solver.analysis_type = AnalysisType::Eigen;
     app.insert_resource(setup)

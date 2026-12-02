@@ -21,4 +21,5 @@
 - Modelのファイル欄で、Open Model、Add Part、Open Projectとステータス・案内文を `bsn!` に移行した。STEPメッシュ設定は既存のBevy数値入力を使う。
 - Modelの部品一覧、Select／Move／Rotate、軸ごとの移動・回転ボタンと配置リセットを `bsn!` に移行した。ステップ幅は既存のスライダーを使う。
 - SolveのOpen SetupとExport、設定の概要、読み込み時の警告と詳細、Solver Settingsの枠と説明を `bsn!` に移行した。
-- Solveの設定入力・実行操作とResultsを段階的に移行し、既存の入力検証・実行・結果表示を同じ操作シナリオで確認する。
+- Solveの数値入力欄と関連する説明を `bsn!` に移行した。桁を保った入力、Enterでの確定、Escでの復元、解析タイプ別の表示を維持する。
+- Solveの選択メニューと実行操作、Resultsを段階的に移行し、既存の入力検証・実行・結果表示を同じ操作シナリオで確認する。
