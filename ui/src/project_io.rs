@@ -15,9 +15,12 @@ pub(crate) use step_mesh::SaveStepMeshControls;
 pub(crate) use step_mesh::{StepMeshSettings, save_step_mesh_button_system};
 
 use crate::{
-    ButtonInteraction, InteractionButton, solver_runner::FrontistrRunState, step_import::StepWidget,
+    ButtonInteraction, InteractionButton,
+    solver_runner::FrontistrRunState,
+    step_import::StepWidget,
+    ui_font::{ButtonIcon, button_icon_scene, button_text_scene},
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, scene::Scene};
 use camera::OrbitCamera;
 use fem_core::{FemModel, FemModelVersion, MeshLoadRequest, MeshLoadStatus};
 use import::OpenProjectButton;
@@ -32,10 +35,10 @@ const BUTTON_NORMAL: Color = Color::srgba(0.10, 0.12, 0.14, 0.94);
 const BUTTON_HOVERED: Color = Color::srgba(0.18, 0.22, 0.24, 0.96);
 const BUTTON_PRESSED: Color = Color::srgb(0.22, 0.55, 0.66);
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenMeshButton;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct AddMeshButton;
 
 #[derive(Component)]
@@ -48,127 +51,102 @@ pub(crate) struct ExportStatusText;
 pub(crate) struct MeshStatsText;
 
 pub(crate) fn spawn_model_file_ui(parent: &mut ChildSpawnerCommands) {
+    let panel = parent.target_entity();
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: px(8.0),
-            ..default()
-        },))
-        .with_children(|row| {
-            row.spawn((
-                InteractionButton,
-                Node {
-                    padding: UiRect::axes(px(14.0), px(5.0)),
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(5.0)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                BackgroundColor(BUTTON_NORMAL),
-                BorderColor::all(PANEL_BORDER),
-                OpenMeshButton,
-                Name::new("OpenMeshButton"),
-            ))
-            .with_children(|button| {
-                crate::ui_font::button_label(
-                    button,
-                    crate::ui_font::ButtonIcon::Open,
-                    "Open Model...",
-                    12.0,
-                    TEXT_MAIN,
-                );
-            });
-
-            row.spawn((
-                InteractionButton,
-                Node {
-                    padding: UiRect::axes(px(14.0), px(5.0)),
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(5.0)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                BackgroundColor(BUTTON_NORMAL),
-                BorderColor::all(PANEL_BORDER),
-                AddMeshButton,
-                Name::new("AddMeshButton"),
-            ))
-            .with_children(|button| {
-                crate::ui_font::button_label(
-                    button,
-                    crate::ui_font::ButtonIcon::Add,
-                    "Add Part...",
-                    12.0,
-                    TEXT_MAIN,
-                );
-            });
-        });
+        .commands()
+        .spawn_scene(bsn! {
+            Node { align_items: AlignItems::Center, column_gap: px(8.0) }
+            Children [
+                @file_button("Open Model...", ButtonIcon::Open, false)
+                OpenMeshButton
+                Name::new("OpenMeshButton")
+                --
+                @file_button("Add Part...", ButtonIcon::Add, false)
+                AddMeshButton
+                Name::new("AddMeshButton")
+            ]
+        })
+        .insert(ChildOf(panel));
 
     spawn_step_mesh_ui(parent);
 
-    parent.spawn((
-        Text::new("No mesh loaded"),
-        TextFont {
-            font_size: FontSize::Px(11.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        MeshStatsText,
-        StepWidget::CommittedStats,
-        Node::default(),
-    ));
-
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
+        .commands()
+        .spawn_scene(bsn! {
+            Text::new("No mesh loaded")
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(TEXT_MUTED)
+            Node
+        })
+        .insert((ChildOf(panel), MeshStatsText, StepWidget::CommittedStats));
+
+    let help = concat!(
+        "Open Model replaces the current model.\n",
+        "Add Part adds to the assembly.\n",
+        "Both accept STEP and mesh files.\n",
+        "STEP meshing requires Gmsh.\n",
+        "Open Project loads .msh + .cnt.",
+    );
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            Node { align_items: AlignItems::Center, column_gap: px(8.0) }
+            Children [
+                @file_button("Open Project (hecmw_ctrl.dat)", ButtonIcon::Open, true)
+                OpenProjectButton
+                Name::new("OpenProjectButton")
+            ]
+        })
+        .insert(ChildOf(panel));
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            Text::new(help)
+            TextFont { font_size: FontSize::Px(10.0) }
+            TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
+        })
+        .insert(ChildOf(panel));
+}
+
+fn file_button(label: &'static str, icon: ButtonIcon, project_style: bool) -> impl Scene {
+    let (padding, flex_grow, background, border, text, font_size) = if project_style {
+        (
+            UiRect::axes(px(8.0), px(4.0)),
+            1.0_f32,
+            Color::srgb(0.10, 0.30, 0.18),
+            Color::srgb(0.15, 0.46, 0.26),
+            Color::srgb(0.75, 0.97, 0.80),
+            10.5,
+        )
+    } else {
+        (
+            UiRect::axes(px(14.0), px(5.0)),
+            0.0_f32,
+            BUTTON_NORMAL,
+            PANEL_BORDER,
+            TEXT_MAIN,
+            12.0,
+        )
+    };
+
+    bsn! {
+        InteractionButton
+        Node {
+            padding,
+            flex_grow,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(5.0)),
+            justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            column_gap: px(8.0),
-            ..default()
-        },))
-        .with_children(|row| {
-            row.spawn((
-                InteractionButton,
-                Node {
-                    flex_grow: 1.0,
-                    padding: UiRect::axes(px(8.0), px(4.0)),
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(5.0)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                BackgroundColor(Color::srgb(0.10, 0.30, 0.18)),
-                BorderColor::all(Color::srgb(0.15, 0.46, 0.26)),
-                OpenProjectButton,
-                Name::new("OpenProjectButton"),
-            ))
-            .with_children(|button| {
-                crate::ui_font::button_label(
-                    button,
-                    crate::ui_font::ButtonIcon::Open,
-                    "Open Project (hecmw_ctrl.dat)",
-                    10.5,
-                    Color::srgb(0.75, 0.97, 0.80),
-                );
-            });
-        });
-    parent.spawn((
-        Text::new(concat!(
-            "Open Model replaces the current model.\n",
-            "Add Part adds to the assembly.\n",
-            "Both accept STEP and mesh files.\n",
-            "STEP meshing requires Gmsh.\n",
-            "Open Project loads .msh + .cnt.",
-        )),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80)),
-    ));
+        }
+        BackgroundColor(background)
+        BorderColor::all(border)
+        Children [
+            @button_icon_scene(icon, font_size, text)
+            --
+            @button_text_scene(label, font_size, text)
+        ]
+    }
 }
 
 /// Explicit camera-fit request, kept separate from [`FemModelVersion`] so
@@ -509,4 +487,104 @@ fn compact_path(path: &Path) -> String {
         .and_then(|name| name.to_str())
         .map(str::to_string)
         .unwrap_or_else(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::{
+        asset::{AssetApp, AssetPlugin},
+        feathers::{controls::UnitsRegistry, theme::UiTheme},
+        input_focus::InputFocus,
+        picking::Pickable,
+        scene::ScenePlugin,
+    };
+
+    #[test]
+    fn model_file_controls_keep_their_order_and_action_components() {
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ))
+        .init_asset::<Font>()
+        .init_asset::<Image>()
+        .init_resource::<UnitsRegistry>()
+        .init_resource::<UiTheme>()
+        .init_resource::<InputFocus>()
+        .init_resource::<FemModelVersion>()
+        .init_resource::<MeshLoadStatus>()
+        .init_resource::<VisualizationSettings>()
+        .add_systems(Update, update_mesh_stats_text)
+        .add_systems(Startup, |mut commands: Commands| {
+            commands
+                .spawn(Node::default())
+                .with_children(spawn_model_file_ui);
+        });
+        app.update();
+
+        let world = app.world_mut();
+        let open = world
+            .query_filtered::<Entity, With<OpenMeshButton>>()
+            .single(world)
+            .unwrap();
+        let add = world
+            .query_filtered::<Entity, With<AddMeshButton>>()
+            .single(world)
+            .unwrap();
+        let project = world
+            .query_filtered::<Entity, With<OpenProjectButton>>()
+            .single(world)
+            .unwrap();
+        let stats = world
+            .query_filtered::<Entity, With<MeshStatsText>>()
+            .single(world)
+            .unwrap();
+        let open_row = world.get::<ChildOf>(open).unwrap().parent();
+        let project_row = world.get::<ChildOf>(project).unwrap().parent();
+        let panel = world.get::<ChildOf>(open_row).unwrap().parent();
+
+        assert_eq!(&world.get::<Children>(open_row).unwrap()[..], &[open, add]);
+        let rows = world.get::<Children>(panel).unwrap();
+        assert_eq!(rows[0], open_row);
+        let step_hint = world.get::<Children>(rows[1]).unwrap()[0];
+        let step_hint = world.get::<Text>(step_hint).unwrap();
+        assert!(step_hint.0.starts_with("STEP max size"));
+        assert_eq!(rows[rows.len() - 3], stats);
+        assert_eq!(world.get::<Text>(stats).unwrap().0, "Mesh: demo pending");
+        assert_eq!(rows[rows.len() - 2], project_row);
+        assert!(
+            world
+                .get::<Text>(rows[rows.len() - 1])
+                .unwrap()
+                .0
+                .starts_with("Open Model")
+        );
+        assert!(matches!(
+            world.get::<StepWidget>(stats),
+            Some(StepWidget::CommittedStats)
+        ));
+
+        for (button, icon, label) in [
+            (open, ButtonIcon::Open, "Open Model..."),
+            (add, ButtonIcon::Add, "Add Part..."),
+            (project, ButtonIcon::Open, "Open Project (hecmw_ctrl.dat)"),
+        ] {
+            assert!(world.get::<InteractionButton>(button).is_some());
+            assert_eq!(
+                world.get::<ButtonInteraction>(button),
+                Some(&ButtonInteraction::None)
+            );
+            let children = world.get::<Children>(button).unwrap();
+            assert_eq!(children.len(), 2);
+            assert_eq!(world.get::<Text>(children[0]).unwrap().0, icon.glyph());
+            assert_eq!(world.get::<Text>(children[1]).unwrap().0, label);
+            for &child in children {
+                let pickable = world.get::<Pickable>(child).unwrap();
+                assert!(!pickable.is_hoverable);
+                assert!(!pickable.should_block_lower);
+            }
+        }
+    }
 }

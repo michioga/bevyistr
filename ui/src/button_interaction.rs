@@ -10,7 +10,7 @@ use bevy::{
     ui::InteractionDisabled,
 };
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 #[require(Node, Hovered, ButtonInteraction)]
 pub(crate) struct InteractionButton;
 

@@ -1,4 +1,7 @@
-use bevy::{asset::uuid_handle, picking::Pickable, prelude::*};
+use bevy::{asset::uuid_handle, picking::Pickable, prelude::*, scene::Scene};
+
+const BUTTON_ICON_WIDTH: f32 = 14.0;
+const BUTTON_ICON_MARGIN: f32 = 4.0;
 
 const BOLD: Handle<Font> = uuid_handle!("9d44aee2-54fc-4746-921d-3724bf4713ef");
 const REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/UDEVGothic35NF-Regular.ttf");
@@ -86,6 +89,30 @@ impl ButtonIcon {
     }
 }
 
+pub(crate) fn button_icon_scene(icon: ButtonIcon, font_size: f32, color: Color) -> impl Scene {
+    bsn! {
+        Text::new(icon.glyph())
+        TextFont { font_size: FontSize::Px(font_size) }
+        TextLayout::justify(Justify::Center)
+        TextColor(color)
+        Pickable::IGNORE
+        Node {
+            width: px(BUTTON_ICON_WIDTH),
+            flex_shrink: 0.0,
+            margin: UiRect::right(px(BUTTON_ICON_MARGIN)),
+        }
+    }
+}
+
+pub(crate) fn button_text_scene(label: &'static str, font_size: f32, color: Color) -> impl Scene {
+    bsn! {
+        Text::new(label)
+        TextFont { font_size: FontSize::Px(font_size) }
+        TextColor(color)
+        Pickable::IGNORE
+    }
+}
+
 pub(crate) fn button_label(
     button: &mut ChildSpawnerCommands,
     icon: ButtonIcon,
@@ -104,9 +131,9 @@ pub(crate) fn button_label(
             TextColor(color),
             Pickable::IGNORE,
             Node {
-                width: px(14),
+                width: px(BUTTON_ICON_WIDTH),
                 flex_shrink: 0.0,
-                margin: UiRect::right(px(4)),
+                margin: UiRect::right(px(BUTTON_ICON_MARGIN)),
                 ..default()
             },
         ))

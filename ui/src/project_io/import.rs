@@ -20,7 +20,7 @@ use std::{
 
 /// Opens `hecmw_ctrl.dat`, reads mesh/cnt stems, and loads both files in
 /// one click — the "Open Project" shortcut.
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenProjectButton;
 
 #[derive(Component)]
