@@ -1,9 +1,9 @@
 //! Result-driven popup menu, following the supplied bevy_menu example.
-use bevy::ui_widgets::ScrollArea;
 #[cfg(test)]
 use crate::ButtonInteraction;
 use crate::InteractionButton;
 use crate::layout::{SidebarPage, UiInputCapture};
+use crate::ui_font::button_text_scene;
 use bevy::{
     input_focus::{
         FocusCause, InputFocus,
@@ -11,19 +11,19 @@ use bevy::{
     },
     picking::hover::Hovered,
     prelude::*,
-    ui::{InteractionDisabled, ScrollPosition, Selected},
+    ui::{InteractionDisabled, Selected},
     ui_widgets::{
         Activate, ActiveDescendant, Button as WidgetButton, ListItem, MenuAction, MenuButton,
-        MenuEvent, MenuFocusState, MenuPopup, ValueChange,
+        MenuEvent, MenuFocusState, MenuPopup, ScrollArea, ValueChange,
         popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide},
     },
 };
 use fem_core::{ActiveResult, FemResultSet, ResultField};
 use visualization::{ContourSettings, VisualizationSettings};
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct FieldMenu;
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct FieldButton;
 #[derive(Component)]
 struct FieldChoices;
@@ -32,15 +32,15 @@ enum FieldLabel {
     Button,
     Current,
 }
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct FieldPopup;
 #[derive(Component, Clone)]
 struct Choice {
     name: String,
 }
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct DeformationButton;
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct DeformationLabel;
 #[derive(Component)]
 pub(crate) struct DeformationScaleSection;
@@ -61,13 +61,24 @@ fn text(label: impl Into<String>) -> impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin};
+
+    fn menu_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
+        crate::widget_test_input::enable_menu_widgets(&mut app);
+        app
+    }
 
     #[test]
     fn changing_velocity_fields_never_requests_the_open_results_dialog() {
-        use crate::result_open::{OpenResultRequested, ResultOpenState, request_result_open, open_result_button_system};
+        use crate::result_open::{self, OpenResultRequested, ResultOpenState, open_result_button_system};
         use crate::results_ui::{OpenResultButton, ResultLoadError};
-        let mut app = App::new();
-        crate::widget_test_input::enable_menu_widgets(&mut app);
+        let mut app = menu_app();
         app.init_resource::<FemResultSet>()
             .init_resource::<VisualizationSettings>()
             .init_resource::<crate::results_ui::PlaybackState>()
@@ -78,18 +89,20 @@ mod tests {
             .init_resource::<InputFocus>()
             .insert_resource(SidebarPage::Results)
             .add_systems(Startup, |mut commands: Commands| {
-                commands.spawn(Node::default()).with_children(spawn);
+                commands.spawn(Node::default()).with_children(|panel| {
+                    result_open::spawn(panel);
+                    spawn(panel);
+                });
             })
             .add_systems(Update, (sync, open_result_button_system).chain());
         crate::widget_test_input::enable_keyboard(&mut app);
-        let open = app.world_mut().spawn((InteractionButton, WidgetButton, OpenResultButton, BackgroundColor::default()))
-            .observe(request_result_open).id();
         app.world_mut().resource_mut::<FemResultSet>().by_mesh = vec![vec![fem_core::StepResult {
             fields: ["VELOCITY", "VELOCITY[1]", "VELOCITY[2]"].map(|name| ResultField::NodeScalar {
                 name: name.into(), values: vec![0.], min: 0., max: 0.,
             }).to_vec(), ..default()
         }]];
         app.update();
+        let open = app.world_mut().query_filtered::<Entity, With<OpenResultButton>>().single(app.world()).unwrap();
         let button = app.world_mut().query_filtered::<Entity, With<FieldButton>>().single(app.world()).unwrap();
         for name in ["VELOCITY", "VELOCITY[1]", "VELOCITY[2]", "VELOCITY[1]"] {
             crate::widget_test_input::click(app.world_mut(), button);
@@ -127,8 +140,7 @@ mod tests {
 
     #[test]
     fn result_popup_keyboard_navigation_selects_and_escape_preserves_field() {
-        let mut app = App::new();
-        crate::widget_test_input::enable_menu_widgets(&mut app);
+        let mut app = menu_app();
         app.init_resource::<FemResultSet>().init_resource::<VisualizationSettings>()
             .init_resource::<crate::results_ui::PlaybackState>().init_resource::<InputFocus>()
             .insert_resource(SidebarPage::Results)
@@ -166,8 +178,7 @@ mod tests {
 
     #[test]
     fn popup_lists_loaded_fields_and_activation_changes_only_the_color_field() {
-        let mut app = App::new();
-        crate::widget_test_input::enable_menu_widgets(&mut app);
+        let mut app = menu_app();
         app.init_resource::<FemResultSet>()
             .init_resource::<VisualizationSettings>()
             .init_resource::<crate::results_ui::PlaybackState>()
@@ -422,60 +433,83 @@ mod tests {
         );
     }
 }
-fn button_node() -> Node {
-    Node {
-        width: percent(100),
-        min_height: px(28),
-        padding: UiRect::all(px(5)),
-        align_items: AlignItems::Center,
-        border_radius: BorderRadius::all(px(4)),
-        ..default()
-    }
-}
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    parent.spawn(text("CONTOUR | fields in the loaded result"));
+    let panel = parent.target_entity();
     parent
-        .spawn((
-            FieldMenu,
-            Node {
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
+        .commands()
+        .spawn_scene(button_text_scene(
+            "CONTOUR | fields in the loaded result",
+            11.0,
+            Color::WHITE,
         ))
-        .observe(menu_event)
+        .insert(ChildOf(panel));
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            FieldMenu
+            Node { flex_direction: FlexDirection::Column }
+            on(menu_event)
+        })
+        .insert(ChildOf(panel))
         .with_children(|anchor| {
+            let parent = anchor.target_entity();
             anchor
-                .spawn((
-                    InteractionButton,
-                    // The UI marker alone does not emit Activate in Bevy 0.19.
-                    WidgetButton,
-                    MenuButton,
-                    FieldButton,
-                    TabIndex(0),
-                    crate::popup_trigger::node(),
-                    crate::popup_trigger::bundle(),
-                    BackgroundColor(Color::srgb(0.14, 0.30, 0.37)),
-                ))
-                .with_children(|button| crate::popup_trigger::content(button,
-                    (text("Display field: none"), FieldLabel::Button),
-                    "Click to choose a contour field. Enter opens; Esc closes."));
+                .commands()
+                .spawn_scene(bsn! {
+                    InteractionButton
+                    ~{WidgetButton}
+                    ~{MenuButton}
+                    FieldButton
+                    ~{TabIndex(0)}
+                    ~{crate::popup_trigger::node()}
+                    BackgroundColor(Color::srgb(0.14, 0.30, 0.37))
+                })
+                .insert((ChildOf(parent), crate::popup_trigger::bundle()))
+                .with_children(|button| {
+                    crate::popup_trigger::content(
+                        button,
+                        (text("Display field: none"), FieldLabel::Button),
+                        "Click to choose a contour field. Enter opens; Esc closes.",
+                    );
+                });
         });
-    parent.spawn((text("Contour: no result"), FieldLabel::Current));
-    parent.spawn(text(
-        "Hover for values; click to pin a node/element (pause playback first). Deformation changes shape independently.",
-    ));
+    parent
+        .commands()
+        .spawn_scene(button_text_scene("Contour: no result", 11.0, Color::WHITE))
+        .insert((ChildOf(panel), FieldLabel::Current));
+    parent
+        .commands()
+        .spawn_scene(button_text_scene(
+            "Hover for values; click to pin a node/element (pause playback first). Deformation changes shape independently.",
+            11.0,
+            Color::WHITE,
+        ))
+        .insert(ChildOf(panel));
+
     crate::result_range_ui::spawn(parent);
     crate::result_probe_pin::spawn(parent);
+
     parent
-        .spawn((
-            InteractionButton,
-            WidgetButton,
-            DeformationButton,
-            button_node(),
-            BackgroundColor(Color::srgb(0.14, 0.30, 0.37)),
-        ))
-        .observe(toggle_deformation)
-        .with_child((text("Deformation: ON"), DeformationLabel));
+        .commands()
+        .spawn_scene(bsn! {
+            InteractionButton
+            ~{WidgetButton}
+            DeformationButton
+            Node {
+                width: percent(100),
+                min_height: px(28),
+                padding: UiRect::all(px(5)),
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(px(4)),
+            }
+            BackgroundColor(Color::srgb(0.14, 0.30, 0.37))
+            on(toggle_deformation)
+            Children [
+                @button_text_scene("Deformation: ON", 11.0, Color::WHITE)
+                DeformationLabel
+            ]
+        })
+        .insert(ChildOf(panel));
 }
 
 fn fields(results: &FemResultSet) -> Vec<(String, String)> {
@@ -538,80 +572,96 @@ fn menu_event(
             } else {
                 NavAction::First
             };
-            commands
-                .spawn((
-                    ChildOf(anchor),
-                    FieldPopup,
-                    MenuPopup::default(),
-                    MenuFocusState::Opening(nav),
-                    GlobalZIndex(200),
-                    OverrideClip,
-                    UiInputCapture,
-                    ScrollArea,
-                    ScrollPosition::default(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: px(300),
-                        max_width: Val::Vw(90.0),
-                        max_height: Val::Vh(45.0),
-                        flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        padding: UiRect::all(px(4)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.07, 0.10, 0.12)),
-                    Popover {
-                        positions: vec![
-                            PopoverPlacement {
-                                side: PopoverSide::Bottom,
-                                align: PopoverAlign::Start,
-                                gap: 4.0,
-                            },
-                            PopoverPlacement {
-                                side: PopoverSide::Top,
-                                align: PopoverAlign::Start,
-                                gap: 4.0,
-                            },
-                        ],
-                        window_margin: 10.0,
-                    },
-                ))
-                .with_children(|popup| {
-                    popup.spawn(text(format!(
-                        "{} fields in this result frame",
-                        choices.len()
-                    )));
-                    popup.spawn(text("Click a field to change the contour. Esc cancels."));
-                    crate::popup_select::list(popup, nav, |list| {
-                        choices.into_iter().map(|(name, label)| {
-                            let selected = results
-                                .active
-                                .as_ref()
-                                .is_some_and(|a| a.field_name == name);
-                            let label = format!("{} {label}", if selected { "[x]" } else { "[ ]" });
-                            let mut row = list.spawn((
-                                ListItem,
-                                Choice { name },
-                                Hovered::default(),
-                                Node {
-                                    min_height: px(26),
-                                    flex_shrink: 0.0,
-                                    padding: UiRect::all(px(5)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.1, 0.14, 0.17)),
-                            ));
-                            if selected {
-                                row.insert(Selected);
-                            }
-                            row.with_child(text(label)).id()
-                        }).collect()
-                    })
-                    .insert(FieldChoices)
-                    .observe(choose_field);
-                });
+            let selected = results
+                .active
+                .as_ref()
+                .map(|active| active.field_name.as_str());
+            spawn_field_popup(&mut commands, anchor, nav, choices, selected);
         }
     }
+}
+
+fn spawn_field_popup(
+    commands: &mut Commands,
+    anchor: Entity,
+    nav: NavAction,
+    choices: Vec<(String, String)>,
+    selected_field: Option<&str>,
+) {
+    commands
+        .spawn_scene(bsn! {
+            FieldPopup
+            ~{MenuPopup::default()}
+            ~{MenuFocusState::Opening(nav)}
+            ~{GlobalZIndex(200)}
+            ~{OverrideClip}
+            ~{ScrollArea}
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(300),
+                max_width: Val::Vw(90.0),
+                max_height: Val::Vh(45.0),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                padding: UiRect::all(px(4)),
+            }
+            BackgroundColor(Color::srgb(0.07, 0.10, 0.12))
+        })
+        .insert((
+            ChildOf(anchor),
+            UiInputCapture,
+            Popover {
+                positions: vec![
+                    PopoverPlacement {
+                        side: PopoverSide::Bottom,
+                        align: PopoverAlign::Start,
+                        gap: 4.0,
+                    },
+                    PopoverPlacement {
+                        side: PopoverSide::Top,
+                        align: PopoverAlign::Start,
+                        gap: 4.0,
+                    },
+                ],
+                window_margin: 10.0,
+            },
+        ))
+        .with_children(|popup| {
+            popup.spawn(text(format!(
+                "{} fields in this result frame",
+                choices.len()
+            )));
+            popup.spawn(text("Click a field to change the contour. Esc cancels."));
+            crate::popup_select::list(popup, nav, |list| {
+                let list_entity = list.target_entity();
+                let mut commands = list.commands();
+                choices
+                    .into_iter()
+                    .map(|(name, label)| {
+                        let selected = selected_field == Some(name.as_str());
+                        let label = format!("{} {label}", if selected { "[x]" } else { "[ ]" });
+                        let mut row = commands.spawn_scene(bsn! {
+                            ~{ListItem}
+                            ~{Choice { name }}
+                            ~{Hovered::default()}
+                            Node {
+                                min_height: px(26),
+                                flex_shrink: 0.0,
+                                padding: UiRect::all(px(5)),
+                            }
+                            BackgroundColor(Color::srgb(0.1, 0.14, 0.17))
+                        });
+                        row.insert(ChildOf(list_entity));
+                        if selected {
+                            row.insert(Selected);
+                        }
+                        row.with_child(text(label)).id()
+                    })
+                    .collect()
+            })
+            .insert(FieldChoices)
+            .observe(choose_field);
+        });
 }
 
 fn select(name: &str, results: &mut FemResultSet, settings: &mut VisualizationSettings) -> bool {

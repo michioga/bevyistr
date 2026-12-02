@@ -1,14 +1,16 @@
 //! Explicit view-only color range choice, independent of deformation.
-use crate::InteractionButton;
+use crate::{InteractionButton, ui_font::button_text_scene};
 use bevy::{
+    input_focus::tab_navigation::TabIndex,
     prelude::*,
+    scene::Scene,
     ui::InteractionDisabled,
     ui_widgets::{Activate, Button as WidgetButton},
 };
 use fem_core::FemResultSet;
 use visualization::ContourRangeMode;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 struct RangeButton(ContourRangeMode);
 
 pub(crate) fn register(app: &mut App) {
@@ -17,52 +19,54 @@ pub(crate) fn register(app: &mut App) {
 }
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    let text = |value: &str| {
-        (
-            Text::new(value),
-            Pickable::IGNORE,
-            TextFont {
-                font_size: FontSize::Px(11.0),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-        )
-    };
-    parent.spawn(text("COLOR RANGE | loaded frames"));
-    parent
-        .spawn(Node {
-            width: percent(100),
-            column_gap: px(4),
-            ..default()
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(button_text_scene(
+            "COLOR RANGE | loaded frames",
+            11.0,
+            Color::WHITE,
+        ))
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(bsn! {
+            Node { width: percent(100), column_gap: px(4) }
+            Children [
+                @range_button(ContourRangeMode::CurrentFrame, "Current frame")
+                --
+                @range_button(ContourRangeMode::AllFrames, "Shared scale")
+            ]
         })
-        .with_children(|row| {
-            for (mode, label) in [
-                (ContourRangeMode::CurrentFrame, "Current frame"),
-                (ContourRangeMode::AllFrames, "Shared scale"),
-            ] {
-                row.spawn((
-                    InteractionButton,
-                    WidgetButton,
-                    RangeButton(mode),
-                    bevy::input_focus::tab_navigation::TabIndex(0),
-                    Node {
-                        flex_grow: 1.0,
-                        flex_basis: px(0),
-                        min_height: px(28),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(4)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.10, 0.14, 0.17)),
-                    BorderColor::all(Color::srgb(0.35, 0.55, 0.62)),
-                ))
-                .observe(choose)
-                .with_child(text(label));
-            }
-        });
-    parent.spawn(text("Shared scale keeps colors comparable during playback."));
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(button_text_scene(
+            "Shared scale keeps colors comparable during playback.",
+            11.0,
+            Color::WHITE,
+        ))
+        .insert(ChildOf(panel));
+}
+
+fn range_button(mode: ContourRangeMode, label: &'static str) -> impl Scene {
+    bsn! {
+        InteractionButton
+        ~{WidgetButton}
+        ~{RangeButton(mode)}
+        ~{TabIndex(0)}
+        Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(28),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(4)),
+        }
+        BackgroundColor(Color::srgb(0.10, 0.14, 0.17))
+        BorderColor::all(Color::srgb(0.35, 0.55, 0.62))
+        on(choose)
+        Children [ @button_text_scene(label, 11.0, Color::WHITE) ]
+    }
 }
 
 fn choose(
@@ -104,10 +108,16 @@ fn sync(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin};
     #[test]
     fn range_choice_changes_only_view_policy_and_is_disabled_without_a_field() {
         let mut app = App::new();
-        app.add_plugins(bevy::ui_widgets::ButtonPlugin)
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+            bevy::ui_widgets::ButtonPlugin,
+        ))
             .init_resource::<FemResultSet>()
             .add_systems(Startup, |mut commands: Commands| {
                 commands.spawn(Node::default()).with_children(spawn);
@@ -139,6 +149,18 @@ mod tests {
         assert_eq!(
             *app.world().resource::<ContourRangeMode>(),
             ContourRangeMode::AllFrames
+        );
+        let current = app
+            .world_mut()
+            .query::<(Entity, &RangeButton)>()
+            .iter(app.world())
+            .find(|(_, b)| b.0 == ContourRangeMode::CurrentFrame)
+            .unwrap()
+            .0;
+        crate::widget_test_input::click(app.world_mut(), current);
+        assert_eq!(
+            *app.world().resource::<ContourRangeMode>(),
+            ContourRangeMode::CurrentFrame
         );
         assert_eq!(
             app.world()
