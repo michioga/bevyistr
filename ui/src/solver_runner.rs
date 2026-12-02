@@ -11,7 +11,8 @@ use crate::solver_process::{
     ProcessOutputStream, RuntimeEnvironment, SolverLaunchMode, SolverProcessConfig,
     SolverProcessEvent, SolverProcessHandle, spawn_solver_process,
 };
-use bevy::prelude::*;
+use crate::ui_font::{ButtonIcon, button_icon_scene, button_text_scene};
+use bevy::{prelude::*, scene::Scene};
 use fem_core::{AnalysisSetup, FemModel, MeshLoadStatus};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -537,7 +538,7 @@ impl FrontistrRunState {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct SelectFrontistrExecutableButton;
 
 #[derive(Component, Debug, Clone, Copy)]
@@ -546,28 +547,28 @@ pub(crate) struct SolverLaunchModeButton(pub(crate) SolverLaunchMode);
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct MpiRankAdjustButton(pub(crate) i16);
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct MpiRankText;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct MpiRankControls;
 
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct OpenMpThreadAdjustButton(pub(crate) i16);
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenMpThreadText;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenMpThreadControls;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct RunFrontistrButton;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct StopFrontistrButton;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct FrontistrExecutableText;
 
 #[derive(Component)]
@@ -580,8 +581,10 @@ pub(crate) struct FrontistrStatusText;
 pub(crate) struct FrontistrLogText;
 
 pub(crate) fn spawn_solver_execution_ui(parent: &mut ChildSpawnerCommands) {
+    let section = parent.target_entity();
     parent
-        .spawn((
+        .commands()
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5.0),
@@ -589,330 +592,216 @@ pub(crate) fn spawn_solver_execution_ui(parent: &mut ChildSpawnerCommands) {
                 padding: UiRect::all(px(6.0)),
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(0.20, 0.48, 0.34, 0.62)),
-            SidebarPageContent::page(SidebarPage::Solve),
-            Name::new("FrontistrExecutionPanel"),
-        ))
-        .with_children(|panel| {
-            panel.spawn((
-                Text::new("FRONTISTR EXECUTION"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.55, 0.88, 0.68, 0.94)),
-            ));
-
-            panel
-                .spawn((
-                    InteractionButton,
-                    Node {
-                        height: px(26.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(px(1.0)),
-                        border_radius: BorderRadius::all(px(5.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    SelectFrontistrExecutableButton,
-                    Name::new("SelectFrontistrExecutableButton"),
-                ))
-                .with_children(|button| {
-                    crate::ui_font::button_label(
-                        button,
-                        crate::ui_font::ButtonIcon::Open,
-                        "Change fistr1 executable...",
-                        10.5,
-                        TEXT_MAIN,
-                    );
-                });
-
-            panel.spawn((
-                Text::new(
+            }
+            BorderColor::all(Color::srgba(0.20, 0.48, 0.34, 0.62))
+            Name::new("FrontistrExecutionPanel")
+            Children [
+                @execution_text("FRONTISTR EXECUTION", 9.5, Color::srgba(0.55, 0.88, 0.68, 0.94))
+                --
+                @execution_icon_button(ButtonIcon::Open, "Change fistr1 executable...", 10.5, TEXT_MAIN)
+                Node { height: px(26.0) }
+                BackgroundColor(BUTTON_NORMAL)
+                BorderColor::all(PANEL_BORDER)
+                SelectFrontistrExecutableButton
+                Name::new("SelectFrontistrExecutableButton")
+                --
+                @execution_text(
                     "Executable: fistr1 (PATH)\nRuntime: detecting environment...\nLaunch: Direct (1 process)",
-                ),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-                FrontistrExecutableText,
-            ));
-
-            panel
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(5.0),
-                    ..default()
-                },))
-                .with_children(|row| {
-                    for mode in [SolverLaunchMode::Direct, SolverLaunchMode::Mpi] {
-                        row.spawn((
-                            InteractionButton,
-                            Node {
-                                flex_grow: 1.0,
-                                height: px(24.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(px(1.0)),
-                                border_radius: BorderRadius::all(px(4.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            SolverLaunchModeButton(mode),
-                            Name::new(format!("SolverLaunchMode_{}", mode.label())),
-                        ))
-                        .with_child((
-                            Text::new(mode.label()),
-                            TextFont {
-                                font_size: FontSize::Px(10.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_MAIN),
-                        ));
-                    }
-                });
-
-            panel
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(5.0),
-                        ..default()
-                    },
-                    MpiRankControls,
-                    Name::new("MpiRankControls"),
-                ))
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new("MPI ranks"),
-                        Node {
-                            flex_grow: 1.0,
-                            ..default()
-                        },
-                        TextFont {
-                            font_size: FontSize::Px(10.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_MUTED),
-                    ));
-                    for (delta, label) in [(-1, "-"), (1, "+")] {
-                        if delta > 0 {
-                            row.spawn((
-                                Text::new("4"),
-                                Node {
-                                    width: px(48.0),
-                                    height: px(24.0),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(px(1.0)),
-                                    border_radius: BorderRadius::all(px(4.0)),
-                                    ..default()
-                                },
-                                BorderColor::all(PANEL_BORDER),
-                                TextFont {
-                                    font_size: FontSize::Px(10.5),
-                                    ..default()
-                                },
-                                TextColor(TEXT_MAIN),
-                                MpiRankText,
-                            ));
-                        }
-                        row.spawn((
-                            InteractionButton,
-                            Node {
-                                width: px(34.0),
-                                height: px(24.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(px(1.0)),
-                                border_radius: BorderRadius::all(px(4.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            MpiRankAdjustButton(delta),
-                            Name::new(if delta < 0 {
-                                "DecreaseMpiRanks"
-                            } else {
-                                "IncreaseMpiRanks"
-                            }),
-                        ))
-                        .with_child((
-                            Text::new(label),
-                            TextFont {
-                                font_size: FontSize::Px(12.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_MAIN),
-                        ));
-                    }
-                });
-
+                    9.5,
+                    TEXT_MUTED,
+                )
+                FrontistrExecutableText
+                --
+                Node { column_gap: px(5.0) }
+                Children [
+                    @launch_mode_button(SolverLaunchMode::Direct)
+                    --
+                    @launch_mode_button(SolverLaunchMode::Mpi)
+                ]
+                --
+                @mpi_rank_row()
+            ]
+        })
+        .insert((ChildOf(section), SidebarPageContent::page(SidebarPage::Solve)))
+        .with_children(|panel| {
+            let parent = panel.target_entity();
             mpi_tools_ui::spawn(panel);
-
-            panel
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(5.0),
-                        ..default()
-                    },
-                    OpenMpThreadControls,
-                    Name::new("OpenMpThreadControls"),
+            let mut commands = panel.commands();
+            commands
+                .spawn_scene(openmp_row())
+                .insert(ChildOf(parent));
+            commands
+                .spawn_scene(execution_text("Execution preferences are saved automatically.", 9.0, TEXT_MUTED))
+                .insert((ChildOf(parent), AppSettingsText));
+            commands
+                .spawn_scene(execution_text("Project: choose output folder on first Run", 9.5, TEXT_MUTED))
+                .insert((ChildOf(parent), FrontistrProjectText));
+            commands
+                .spawn_scene(run_action_row())
+                .insert(ChildOf(parent));
+            commands
+                .spawn_scene(execution_text(
+                    "Status: Idle\nPress Run FrontISTR to choose an output folder and start.",
+                    10.0,
+                    TEXT_MAIN,
                 ))
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new("OpenMP threads (-t)"),
-                        Node { flex_grow: 1.0, ..default() },
-                        TextFont { font_size: FontSize::Px(10.0), ..default() },
-                        TextColor(TEXT_MUTED),
-                    ));
-                    row.spawn((
-                        Text::new("1"),
-                        Node {
-                            width: px(48.0), height: px(24.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(px(1.0)),
-                            border_radius: BorderRadius::all(px(4.0)), ..default()
-                        },
-                        BorderColor::all(PANEL_BORDER),
-                        TextFont { font_size: FontSize::Px(10.5), ..default() },
-                        TextColor(TEXT_MAIN), OpenMpThreadText,
-                    ));
-                    for (delta, label) in [(-1, "-"), (1, "+")] {
-                        row.spawn((
-                            InteractionButton,
-                            Node {
-                                width: px(34.0), height: px(24.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(px(1.0)),
-                                border_radius: BorderRadius::all(px(4.0)), ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL), BorderColor::all(PANEL_BORDER),
-                            OpenMpThreadAdjustButton(delta),
-                        )).with_child((
-                            Text::new(label), TextFont { font_size: FontSize::Px(12.0), ..default() },
-                            TextColor(TEXT_MAIN),
-                        ));
-                    }
-                });
-
-            panel.spawn((
-                Text::new("Execution preferences are saved automatically."),
-                TextFont { font_size: FontSize::Px(9.0), ..default() },
-                TextColor(TEXT_MUTED),
-                AppSettingsText,
-            ));
-            panel.spawn((
-                Text::new("Project: choose output folder on first Run"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-                FrontistrProjectText,
-            ));
-
-            panel
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(6.0),
-                    ..default()
-                },))
-                .with_children(|row| {
-                    row.spawn((
-                        InteractionButton,
-                        Node {
-                            flex_grow: 1.0,
-                            height: px(28.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(px(1.0)),
-                            border_radius: BorderRadius::all(px(5.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BUTTON_DISABLED),
-                        BorderColor::all(Color::srgb(0.15, 0.50, 0.28)),
-                        RunFrontistrButton,
-                        Name::new("RunFrontistrButton"),
-                    ))
-                    .with_children(|button| {
-                        crate::ui_font::button_label(
-                            button,
-                            crate::ui_font::ButtonIcon::Run,
-                            "Run FrontISTR",
-                            11.0,
-                            Color::srgb(0.75, 0.97, 0.80),
-                        );
-                    });
-
-                    row.spawn((
-                        InteractionButton,
-                        Node {
-                            width: px(72.0),
-                            height: px(28.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(px(1.0)),
-                            border_radius: BorderRadius::all(px(5.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BUTTON_DISABLED),
-                        BorderColor::all(Color::srgb(0.48, 0.18, 0.18)),
-                        StopFrontistrButton,
-                        Name::new("StopFrontistrButton"),
-                    ))
-                    .with_children(|button| {
-                        crate::ui_font::button_label(
-                            button,
-                            crate::ui_font::ButtonIcon::Stop,
-                            "Stop",
-                            11.0,
-                            Color::srgb(0.98, 0.76, 0.76),
-                        );
-                    });
-                });
-
-            panel.spawn((
-                Text::new("Status: Idle\nPress Run FrontISTR to choose an output folder and start."),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-                FrontistrStatusText,
-            ));
+                .insert((ChildOf(parent), FrontistrStatusText));
             crate::solve_results_ui::spawn_results_handoff(panel);
-            panel.spawn((
-                Text::new(
+            let mut commands = panel.commands();
+            commands
+                .spawn_scene(execution_text(
                     "Run writes inputs to the output folder, then starts analysis. MPI partitions first. Output appears below and is also saved to a log file. Stop cancels analysis.",
-                ),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
-            panel.spawn((
-                Text::new("Solver output appears here."),
-                TextFont {
-                    font_size: FontSize::Px(9.0),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.58, 0.72, 0.62, 0.88)),
-                FrontistrLogText,
-            ));
+                    9.5,
+                    TEXT_MUTED,
+                ))
+                .insert(ChildOf(parent));
+            commands
+                .spawn_scene(execution_text("Solver output appears here.", 9.0, Color::srgba(0.58, 0.72, 0.62, 0.88)))
+                .insert((ChildOf(parent), FrontistrLogText));
         });
+}
+
+fn execution_text(label: &'static str, size: f32, color: Color) -> impl Scene {
+    bsn! {
+        Text::new(label)
+        TextFont { font_size: FontSize::Px(size) }
+        TextColor(color)
+    }
+}
+
+fn execution_icon_button(
+    icon: ButtonIcon,
+    label: &'static str,
+    size: f32,
+    color: Color,
+) -> impl Scene {
+    bsn! {
+        InteractionButton
+        Node {
+            height: px(28.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(5.0)),
+        }
+        Children [
+            @button_icon_scene(icon, size, color)
+            --
+            @button_text_scene(label, size, color)
+        ]
+    }
+}
+
+fn execution_small_button(label: &'static str, size: f32) -> impl Scene {
+    bsn! {
+        InteractionButton
+        Node {
+            height: px(24.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(4.0)),
+        }
+        BackgroundColor(BUTTON_NORMAL)
+        BorderColor::all(PANEL_BORDER)
+        Children [ @execution_text(label, size, TEXT_MAIN) ]
+    }
+}
+
+fn launch_mode_button(mode: SolverLaunchMode) -> impl Scene {
+    bsn! {
+        @execution_small_button(mode.label(), 10.0)
+        Node { flex_grow: 1.0 }
+        ~{SolverLaunchModeButton(mode)}
+        Name::new(format!("SolverLaunchMode_{}", mode.label()))
+    }
+}
+
+fn count_text(count: &'static str) -> impl Scene {
+    bsn! {
+        @execution_text(count, 10.5, TEXT_MAIN)
+        Node {
+            width: px(48.0),
+            height: px(24.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(4.0)),
+        }
+        BorderColor::all(PANEL_BORDER)
+    }
+}
+
+fn count_button(label: &'static str) -> impl Scene {
+    bsn! {
+        @execution_small_button(label, 12.0)
+        Node { width: px(34.0) }
+    }
+}
+
+fn mpi_rank_row() -> impl Scene {
+    bsn! {
+        Node { align_items: AlignItems::Center, column_gap: px(5.0) }
+        MpiRankControls
+        Name::new("MpiRankControls")
+        Children [
+            @execution_text("MPI ranks", 10.0, TEXT_MUTED)
+            Node { flex_grow: 1.0 }
+            --
+            @count_button("-")
+            ~{MpiRankAdjustButton(-1)}
+            Name::new("DecreaseMpiRanks")
+            --
+            @count_text("4")
+            MpiRankText
+            --
+            @count_button("+")
+            ~{MpiRankAdjustButton(1)}
+            Name::new("IncreaseMpiRanks")
+        ]
+    }
+}
+
+fn openmp_row() -> impl Scene {
+    bsn! {
+        Node { align_items: AlignItems::Center, column_gap: px(5.0) }
+        OpenMpThreadControls
+        Name::new("OpenMpThreadControls")
+        Children [
+            @execution_text("OpenMP threads (-t)", 10.0, TEXT_MUTED)
+            Node { flex_grow: 1.0 }
+            --
+            @count_text("1")
+            OpenMpThreadText
+            --
+            @count_button("-")
+            ~{OpenMpThreadAdjustButton(-1)}
+            --
+            @count_button("+")
+            ~{OpenMpThreadAdjustButton(1)}
+        ]
+    }
+}
+
+fn run_action_row() -> impl Scene {
+    bsn! {
+        Node { column_gap: px(6.0) }
+        Children [
+            @execution_icon_button(ButtonIcon::Run, "Run FrontISTR", 11.0, Color::srgb(0.75, 0.97, 0.80))
+            Node { flex_grow: 1.0 }
+            BackgroundColor(BUTTON_DISABLED)
+            BorderColor::all(Color::srgb(0.15, 0.50, 0.28))
+            RunFrontistrButton
+            Name::new("RunFrontistrButton")
+            --
+            @execution_icon_button(ButtonIcon::Stop, "Stop", 11.0, Color::srgb(0.98, 0.76, 0.76))
+            Node { width: px(72.0) }
+            BackgroundColor(BUTTON_DISABLED)
+            BorderColor::all(Color::srgb(0.48, 0.18, 0.18))
+            StopFrontistrButton
+            Name::new("StopFrontistrButton")
+        ]
+    }
 }
 
 pub(crate) fn select_frontistr_executable_system(

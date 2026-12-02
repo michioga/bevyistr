@@ -1,5 +1,6 @@
 use crate::ButtonInteraction;
 use super::*;
+use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 
 #[path = "solve_results_tests.rs"]
 mod solve_results_tests;
@@ -298,9 +299,16 @@ fn execution_controls_switch_modes_and_freeze_during_a_run() {
             .with_children(spawn_solver_execution_ui);
     }
     let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ScenePlugin,
+    ));
+    app.init_resource::<AnalysisSetup>();
     app.insert_resource(FrontistrRunState {
         launch_mode: SolverLaunchMode::Direct,
         mpi_ranks: 2,
+        openmp_threads: 1,
         ..default()
     });
     app.add_systems(Startup, spawn_panel);
@@ -310,6 +318,10 @@ fn execution_controls_switch_modes_and_freeze_during_a_run() {
             solver_launch_mode_button_system,
             mpi_rank_adjust_button_system,
             update_mpi_rank_controls_system,
+            openmp_thread_adjust_button_system,
+            update_openmp_thread_controls_system,
+            run_frontistr_button_system,
+            stop_frontistr_button_system,
             update_frontistr_run_ui_system,
         )
             .chain(),
@@ -331,7 +343,9 @@ fn execution_controls_switch_modes_and_freeze_during_a_run() {
         .find(|(_, mode)| mode.0 == SolverLaunchMode::Mpi)
         .unwrap()
         .0;
-    *app.world_mut().get_mut::<ButtonInteraction>(mpi_button).unwrap() = ButtonInteraction::Pressed;
+    *app.world_mut()
+        .get_mut::<ButtonInteraction>(mpi_button)
+        .unwrap() = ButtonInteraction::Pressed;
     app.update();
     assert_eq!(
         app.world().get::<Node>(controls).unwrap().display,
@@ -344,9 +358,48 @@ fn execution_controls_switch_modes_and_freeze_during_a_run() {
         .find(|(_, delta)| delta.0 == 1)
         .unwrap()
         .0;
-    *app.world_mut().get_mut::<ButtonInteraction>(increment).unwrap() = ButtonInteraction::Pressed;
+    *app.world_mut()
+        .get_mut::<ButtonInteraction>(increment)
+        .unwrap() = ButtonInteraction::Pressed;
     app.update();
     assert_eq!(app.world().resource::<FrontistrRunState>().mpi_ranks, 3);
+
+    let thread_increment = app
+        .world_mut()
+        .query::<(Entity, &OpenMpThreadAdjustButton)>()
+        .iter(app.world())
+        .find(|(_, delta)| delta.0 == 1)
+        .unwrap()
+        .0;
+    app.world_mut()
+        .entity_mut(thread_increment)
+        .insert(ButtonInteraction::Pressed);
+    app.update();
+    assert_eq!(
+        app.world().resource::<FrontistrRunState>().openmp_threads,
+        2
+    );
+    let run = app
+        .world_mut()
+        .query_filtered::<Entity, With<RunFrontistrButton>>()
+        .single(app.world())
+        .unwrap();
+    let stop = app
+        .world_mut()
+        .query_filtered::<Entity, With<StopFrontistrButton>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(run).unwrap().0,
+        RUN_NORMAL
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(stop).unwrap().0,
+        BUTTON_DISABLED
+    );
+    app.world_mut()
+        .entity_mut(thread_increment)
+        .insert(ButtonInteraction::None);
 
     app.world_mut().resource_mut::<FrontistrRunState>().phase = SolverRunPhase::Running;
     let direct = app
@@ -356,12 +409,31 @@ fn execution_controls_switch_modes_and_freeze_during_a_run() {
         .find(|(_, mode)| mode.0 == SolverLaunchMode::Direct)
         .unwrap()
         .0;
-    *app.world_mut().get_mut::<ButtonInteraction>(direct).unwrap() = ButtonInteraction::Pressed;
-    *app.world_mut().get_mut::<ButtonInteraction>(increment).unwrap() = ButtonInteraction::None;
+    *app.world_mut()
+        .get_mut::<ButtonInteraction>(direct)
+        .unwrap() = ButtonInteraction::Pressed;
+    *app.world_mut()
+        .get_mut::<ButtonInteraction>(increment)
+        .unwrap() = ButtonInteraction::None;
     app.update();
-    *app.world_mut().get_mut::<ButtonInteraction>(increment).unwrap() = ButtonInteraction::Pressed;
+    *app.world_mut()
+        .get_mut::<ButtonInteraction>(increment)
+        .unwrap() = ButtonInteraction::Pressed;
     app.update();
+    app.world_mut()
+        .entity_mut(thread_increment)
+        .insert(ButtonInteraction::Pressed);
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(run).unwrap().0,
+        BUTTON_DISABLED
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(stop).unwrap().0,
+        STOP_NORMAL
+    );
     let state = app.world().resource::<FrontistrRunState>();
     assert_eq!(state.launch_mode, SolverLaunchMode::Mpi);
     assert_eq!(state.mpi_ranks, 3);
+    assert_eq!(state.openmp_threads, 2);
 }

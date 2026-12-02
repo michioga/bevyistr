@@ -8,6 +8,7 @@ use crate::{
     slider::{SliderId, SliderState, SliderTrack},
     solver_runner::FrontistrRunState,
 };
+use crate::ui_font::{ButtonIcon, button_icon_scene, button_text_scene};
 use bevy::prelude::*;
 use fem_core::{FemModel, FemModelVersion, FemResultSet, NodeId, StepResult};
 use std::sync::{
@@ -42,45 +43,42 @@ impl SolveResultsState {
         }
     }
 }
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenRunResultsButton;
 #[derive(Component)]
 pub(crate) struct RunResultsText;
 
 pub(crate) fn spawn_results_handoff(panel: &mut ChildSpawnerCommands) {
+    let parent = panel.target_entity();
     panel
-        .spawn((
-            InteractionButton,
-            OpenRunResultsButton,
+        .commands()
+        .spawn_scene(bsn! {
+            InteractionButton
+            OpenRunResultsButton
             Node {
                 height: px(28.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.10, 0.12, 0.14)),
-            BorderColor::all(Color::srgb(0.2, 0.5, 0.4)),
-        ))
-        .with_children(|button| {
-            crate::ui_font::button_label(
-                button,
-                crate::ui_font::ButtonIcon::Open,
-                "Open analysis results again",
-                11.0,
-                Color::WHITE,
-            );
-        });
-    panel.spawn((
-        Text::new("Results open automatically after a successful analysis; this reopens them."),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(Color::srgb(0.65, 0.75, 0.70)),
-        RunResultsText,
-    ));
+            }
+            BackgroundColor(Color::srgb(0.10, 0.12, 0.14))
+            BorderColor::all(Color::srgb(0.2, 0.5, 0.4))
+            Children [
+                @button_icon_scene(ButtonIcon::Open, 11.0, Color::WHITE)
+                --
+                @button_text_scene("Open analysis results again", 11.0, Color::WHITE)
+            ]
+        })
+        .insert(ChildOf(parent));
+    panel
+        .commands()
+        .spawn_scene(bsn! {
+            Text::new("Results open automatically after a successful analysis; this reopens them.")
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(Color::srgb(0.65, 0.75, 0.70))
+        })
+        .insert((ChildOf(parent), RunResultsText));
 }
 
 fn queue_results_load(

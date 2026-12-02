@@ -26,19 +26,19 @@ impl Tool {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct MpiToolButton {
     tool: Tool,
     reset: bool,
 }
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct MpiTools;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct MpiToolPath(Tool);
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct MpiPartitionSummary;
 
 #[derive(Component, Clone, Copy)]
@@ -60,160 +60,112 @@ impl PartitionAction {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct PartitionActionLabel;
 
 pub(super) fn spawn(parent: &mut ChildSpawnerCommands) {
+    let panel = parent.target_entity();
+    let axes = (0..(u16::BITS as usize - 1))
+        .map(|index| partition_button(PartitionAction::CycleAxis(index), ""))
+        .collect::<Vec<_>>();
     parent
-        .spawn((
-            Node {
-                display: Display::None,
-                flex_direction: FlexDirection::Column,
-                row_gap: px(4),
-                ..default()
-            },
-            MpiTools,
-        ))
-        .with_children(|section| {
-            for (tool, label) in [
-                (Tool::Partitioner, "Choose hecmw_part1..."),
-                (Tool::Launcher, "Choose mpiexec / mpirun..."),
-            ] {
-                section
-                    .spawn(Node {
-                        column_gap: px(4),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        button(
-                            row,
-                            MpiToolButton { tool, reset: false },
-                            crate::ui_font::ButtonIcon::Open,
-                            label,
-                        );
-                        button(
-                            row,
-                            MpiToolButton { tool, reset: true },
-                            crate::ui_font::ButtonIcon::Refresh,
-                            "Auto",
-                        );
-                    });
-                section.spawn((
-                    Text::default(),
-                    TextFont {
-                        font_size: FontSize::Px(9.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MUTED),
-                    MpiToolPath(tool),
-                ));
-            }
-            section.spawn((
-                Text::new("PARTITION METHOD"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
-            section
-                .spawn(Node {
-                    column_gap: px(4),
-                    ..default()
-                })
-                .with_children(|row| {
-                    for (action, label) in [
-                        (PartitionAction::Pmetis, "PMETIS"),
-                        (PartitionAction::Kmetis, "KMETIS"),
-                        (PartitionAction::Rcb, "RCB"),
-                    ] {
-                        partition_button(row, action, label);
-                    }
-                });
-            section.spawn((
-                Text::default(),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-                MpiPartitionSummary,
-            ));
-            section
-                .spawn(Node {
-                    column_gap: px(4),
-                    row_gap: px(4),
-                    flex_wrap: FlexWrap::Wrap,
-                    ..default()
-                })
-                .with_children(|row| {
-                    for index in 0..(u16::BITS as usize - 1) {
-                        partition_button(row, PartitionAction::CycleAxis(index), "");
-                    }
-                });
-        });
+        .commands()
+        .spawn_scene(bsn! {
+            Node { display: Display::None, flex_direction: FlexDirection::Column, row_gap: px(4) }
+            MpiTools
+            Children [
+                @tool_row(Tool::Partitioner, "Choose hecmw_part1...")
+                --
+                @execution_text("", 9.5, TEXT_MUTED)
+                ~{MpiToolPath(Tool::Partitioner)}
+                --
+                @tool_row(Tool::Launcher, "Choose mpiexec / mpirun...")
+                --
+                @execution_text("", 9.5, TEXT_MUTED)
+                ~{MpiToolPath(Tool::Launcher)}
+                --
+                @execution_text("PARTITION METHOD", 9.5, TEXT_MUTED)
+                --
+                Node { column_gap: px(4) }
+                Children [
+                    @partition_button(PartitionAction::Pmetis, "PMETIS")
+                    --
+                    @partition_button(PartitionAction::Kmetis, "KMETIS")
+                    --
+                    @partition_button(PartitionAction::Rcb, "RCB")
+                ]
+                --
+                @execution_text("", 9.5, TEXT_MUTED)
+                MpiPartitionSummary
+                --
+                Node { column_gap: px(4), row_gap: px(4), flex_wrap: FlexWrap::Wrap }
+                Children [ { axes } ]
+            ]
+        })
+        .insert(ChildOf(panel));
 }
 
-fn button(
-    parent: &mut ChildSpawnerCommands,
-    action: impl Component,
-    icon: crate::ui_font::ButtonIcon,
-    label: &str,
-) {
-    parent
-        .spawn((
-            InteractionButton,
-            Node {
-                flex_grow: 1.0,
-                height: px(24),
-                padding: UiRect::axes(px(4), px(0)),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(4)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            action,
-        ))
-        .with_children(|button| {
-            crate::ui_font::button_label(button, icon, label, 10.0, TEXT_MAIN);
-        });
+fn tool_row(tool: Tool, label: &'static str) -> impl Scene {
+    bsn! {
+        Node { column_gap: px(4) }
+        Children [
+            @tool_button(ButtonIcon::Open, label)
+            ~{MpiToolButton { tool, reset: false }}
+            --
+            @tool_button(ButtonIcon::Refresh, "Auto")
+            ~{MpiToolButton { tool, reset: true }}
+        ]
+    }
 }
 
-fn partition_button(parent: &mut ChildSpawnerCommands, action: PartitionAction, label: &str) {
-    parent
-        .spawn((
-            InteractionButton,
-            Node {
-                display: if matches!(action, PartitionAction::CycleAxis(_)) {
-                    Display::None
-                } else {
-                    Display::Flex
-                },
-                min_width: px(36),
-                flex_grow: 1.0,
-                height: px(24),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(4)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            action,
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(10.0),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-            PartitionActionLabel,
-        ));
+fn tool_button(icon: ButtonIcon, label: &'static str) -> impl Scene {
+    bsn! {
+        InteractionButton
+        Node {
+            flex_grow: 1.0,
+            height: px(24),
+            padding: UiRect::axes(px(4), px(0)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(4)),
+        }
+        BackgroundColor(BUTTON_NORMAL)
+        BorderColor::all(PANEL_BORDER)
+        Children [
+            @button_icon_scene(icon, 10.0, TEXT_MAIN)
+            --
+            @button_text_scene(label, 10.0, TEXT_MAIN)
+        ]
+    }
+}
+
+fn partition_button(action: PartitionAction, label: &'static str) -> impl Scene {
+    let display = if matches!(action, PartitionAction::CycleAxis(_)) {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    bsn! {
+        InteractionButton
+        Node {
+            display,
+            min_width: px(36),
+            flex_grow: 1.0,
+            height: px(24),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(4)),
+        }
+        BackgroundColor(BUTTON_NORMAL)
+        BorderColor::all(PANEL_BORDER)
+        ~{action}
+        Children [
+            @execution_text(label, 10.0, TEXT_MAIN)
+            PartitionActionLabel
+        ]
+    }
 }
 
 pub(crate) fn update_mpi_tools(
@@ -390,6 +342,7 @@ pub(crate) fn update_mpi_partition(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin};
 
     fn press_partition_button(app: &mut App, matches: impl Fn(PartitionAction) -> bool) {
         let button = app
@@ -411,6 +364,11 @@ mod tests {
     #[test]
     fn partition_controls_preserve_imported_options_and_write_all_three_methods() {
         let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hecmw_part_ctrl.dat");
         std::fs::write(&path, "!PARTITION, TYPE=NODE-BASED, METHOD=KMETIS, DOMAIN=8, DEPTH=2, UCD=cavityflow.inp, CONTACT=DISTRIBUTE, CONTACT_OWNER=SLAVE\n").unwrap();
