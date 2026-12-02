@@ -259,7 +259,7 @@ fn full_res_button_expands_step_zero_preview_and_enables_playback() {
 }
 
 #[test]
-fn full_series_button_also_expands_multipart_pvtu_preview() {
+fn full_series_button_expands_vtu_and_multipart_pvtu_previews() {
     let directory = tempfile::tempdir().unwrap();
     let piece = concat!(
         r#"<VTKFile><UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">"#,
@@ -272,47 +272,62 @@ fn full_series_button_also_expands_multipart_pvtu_preview() {
         std::fs::write(directory.path().join(name), piece).unwrap();
     }
     let wrapper = r#"<VTKFile><PUnstructuredGrid><Piece Source="a.vtu"/><Piece Source="b.vtu"/></PUnstructuredGrid></VTKFile>"#;
-    for step in (0..=10000).step_by(100) {
-        std::fs::write(directory.path().join(format!("cavity.{step:04}.pvtu")), wrapper).unwrap();
+    for (extension, data, pieces) in [("vtu", piece, 1), ("pvtu", wrapper, 2)] {
+        for step in (0..=10000).step_by(100) {
+            std::fs::write(
+                directory
+                    .path()
+                    .join(format!("cavity.{step:04}.{extension}")),
+                data,
+            )
+            .unwrap();
+        }
+        let path = directory.path().join(format!("cavity.4000.{extension}"));
+        let input = ResultInput::Vtk {
+            path: path.clone(),
+            frames: FrameSelection::Selected,
+        };
+        check_preview_expands(path, input, pieces, 40);
     }
-    let path = directory.path().join("cavity.4000.pvtu");
-    let input = ResultInput::Vtk {
-        path: path.clone(),
-        frames: FrameSelection::Selected,
-    };
-    check_preview_expands(path, input, 2, 40);
 }
 
 fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index: usize) {
     use crate::playback_controls::{self, Action};
-    use bevy::ui::InteractionDisabled;
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin, ui::InteractionDisabled};
 
     let mut app = App::new();
-    app.add_plugins(bevy::ui_widgets::ButtonPlugin)
-        .init_resource::<ResultOpenState>()
-        .init_resource::<ResultRequests>()
-        .init_resource::<ResultLoadError>()
-        .init_resource::<ResultGeometry>()
-        .init_resource::<FemResultSet>()
-        .init_resource::<visualization::VisualizationSettings>()
-        .init_resource::<PlaybackState>()
-        .init_resource::<crate::project_io::CameraFitRequest>()
-        .insert_resource(SidebarPage::Results)
-        .add_systems(Startup, |mut commands: Commands| {
-            commands
-                .spawn(Node::default())
-                .with_children(playback_controls::spawn);
-        })
-        .add_systems(
-            Update,
-            (
-                poll_result_open,
-                sync_load_full_series,
-                crate::results_ui::apply_slider_to_results,
-                playback_controls::sync,
-            )
-                .chain(),
-        );
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ScenePlugin,
+        bevy::ui_widgets::ButtonPlugin,
+    ))
+    .init_resource::<ResultOpenState>()
+    .init_resource::<ResultRequests>()
+    .init_resource::<ResultLoadError>()
+    .init_resource::<ResultGeometry>()
+    .init_resource::<FemResultSet>()
+    .init_resource::<visualization::VisualizationSettings>()
+    .init_resource::<PlaybackState>()
+    .init_resource::<crate::project_io::CameraFitRequest>()
+    .insert_resource(SidebarPage::Results)
+    .add_systems(Startup, |mut commands: Commands| {
+        commands.spawn(Node::default()).with_children(|panel| {
+            spawn(panel);
+            playback_controls::spawn(panel);
+        });
+    })
+    .add_systems(
+        Update,
+        (
+            poll_result_open,
+            sync_load_full_series,
+            crate::results_ui::apply_slider_to_results,
+            crate::results_ui::update_result_stats_text,
+            playback_controls::sync,
+        )
+            .chain(),
+    );
     app.world_mut().spawn((
         SliderTrack,
         SliderState {
@@ -323,29 +338,60 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
             dragging: false,
         },
     ));
-    let button = app
-        .world_mut()
-        .spawn((Node::default(), bevy::ui_widgets::Button, LoadFullSeriesButton))
-        .observe(load_full_series)
-        .id();
     app.update();
-    assert_eq!(app.world().get::<Node>(button).unwrap().display, Display::None);
+    let world = app.world_mut();
+    let button = world
+        .query_filtered::<Entity, With<LoadFullSeriesButton>>()
+        .single(world)
+        .unwrap();
+    let open = world
+        .query_filtered::<Entity, With<OpenResultButton>>()
+        .single(world)
+        .unwrap();
+    let stats = world
+        .query_filtered::<Entity, With<ResultStatsText>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(world.get::<Text>(stats).unwrap().0, "Result: none loaded");
+
+    crate::widget_test_input::click(app.world_mut(), open);
+    assert!(app.world().entity(open).contains::<OpenResultRequested>());
+    app.world_mut()
+        .entity_mut(open)
+        .remove::<OpenResultRequested>();
+    assert_eq!(
+        app.world().get::<Node>(button).unwrap().display,
+        Display::None
+    );
 
     let preview = ResultLoadTask::spawn(input).unwrap();
-    app.world_mut().resource_scope(|world, mut requests: Mut<ResultRequests>| {
-        world.resource_mut::<ResultOpenState>().begin(
-            path,
-            preview,
-            Some(FrameSelection::Selected),
-            &mut requests,
-        );
-    });
+    app.world_mut()
+        .resource_scope(|world, mut requests: Mut<ResultRequests>| {
+            world.resource_mut::<ResultOpenState>().begin(
+                path,
+                preview,
+                Some(FrameSelection::Selected),
+                &mut requests,
+            );
+        });
+    crate::widget_test_input::click(app.world_mut(), open);
+    assert!(!app.world().entity(open).contains::<OpenResultRequested>());
     finish_reading(&mut app);
-    assert_eq!(app.world().get::<Node>(button).unwrap().display, Display::Flex);
+    let summary = &app.world().get::<Text>(stats).unwrap().0;
+    assert!(summary.contains("Frame 1/1"));
+    assert!(summary.contains("Selected frame only."));
+    assert_eq!(
+        app.world().get::<Node>(button).unwrap().display,
+        Display::Flex
+    );
     let play = {
         let world = app.world_mut();
         let mut buttons = world.query::<(Entity, &Action)>();
-        buttons.iter(world).find(|(_, action)| **action == Action::PlayPause).unwrap().0
+        buttons
+            .iter(world)
+            .find(|(_, action)| **action == Action::PlayPause)
+            .unwrap()
+            .0
     };
     assert!(app.world().get::<InteractionDisabled>(play).is_some());
 
@@ -355,18 +401,32 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
         .as_mut()
         .unwrap()
         .field_name = "PRESSURE".into();
-    let fit = app.world().resource::<crate::project_io::CameraFitRequest>().revision;
+    let fit = app
+        .world()
+        .resource::<crate::project_io::CameraFitRequest>()
+        .revision;
     crate::widget_test_input::click(app.world_mut(), button);
     assert!(app.world().resource::<ResultOpenState>().pending.is_some());
     finish_reading(&mut app);
-    assert_eq!(app.world().get::<Node>(button).unwrap().display, Display::None);
+    assert_eq!(
+        app.world().get::<Node>(button).unwrap().display,
+        Display::None
+    );
     assert!(app.world().get::<InteractionDisabled>(play).is_none());
     let results = app.world().resource::<FemResultSet>();
     assert_eq!(results.by_mesh.len(), pieces);
     assert!(results.by_mesh.iter().all(|frames| frames.len() == 101));
     assert_eq!(results.active.as_ref().unwrap().step_index, index);
+    let summary = &app.world().get::<Text>(stats).unwrap().0;
+    assert!(summary.contains(&format!("Frame {}/101", index + 1)));
+    assert!(!summary.contains("Selected frame only."));
     assert_eq!(results.active.as_ref().unwrap().field_name, "PRESSURE");
-    assert_eq!(app.world().resource::<crate::project_io::CameraFitRequest>().revision, fit);
+    assert_eq!(
+        app.world()
+            .resource::<crate::project_io::CameraFitRequest>()
+            .revision,
+        fit
+    );
     crate::widget_test_input::click(app.world_mut(), play);
     assert!(app.world().resource::<PlaybackState>().playing);
 }

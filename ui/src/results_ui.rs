@@ -6,7 +6,7 @@ use fem_core::FemResultSet;
 #[cfg(test)]
 use visualization::ContourSettings;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenResultButton;
 
 #[derive(Component)]

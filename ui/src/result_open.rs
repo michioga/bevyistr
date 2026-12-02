@@ -1,14 +1,19 @@
 //! Guided, transactional result opening. File parsing runs off the UI thread.
-use crate::ButtonInteraction;
+use crate::{ButtonInteraction, InteractionButton};
 use crate::{
-    layout::SidebarPage,
+    layout::{BUTTON_NORMAL, PANEL_BORDER, SidebarPage, TEXT_MAIN, TEXT_MUTED},
     result_loading::{MeshInput, ResultInput, ResultLoadTask},
     result_requests::{ResultRequestId, ResultRequests},
-    results_ui::{OpenResultButton, PlaybackState, ResultLoadError},
+    results_ui::{OpenResultButton, PlaybackState, ResultLoadError, ResultStatsText},
     slider::{SliderId, SliderState, SliderTrack},
+    ui_font::{ButtonIcon, button_icon_scene, button_text_scene},
 };
-use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
+use bevy::{
+    input_focus::tab_navigation::TabIndex,
+    prelude::*,
+    scene::Scene,
+    ui_widgets::{Activate, Button as WidgetButton},
+};
 use fem_core::{FemModel, FemResultSet, ResultGeometry};
 use hecmw::result_series::{FrameSelection, detect_result_series, selected_step_number};
 use std::path::{Path, PathBuf};
@@ -56,8 +61,73 @@ impl ResultOpenState {
 #[derive(Component)]
 pub(crate) struct OpenResultRequested;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct LoadFullSeriesButton;
+
+pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(bsn! {
+            Node
+            Children [
+                @result_file_button("Open Results...")
+                Node { flex_grow: 1.0 }
+                OpenResultButton
+                Name::new("OpenResultButton")
+                on(request_result_open)
+            ]
+        })
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(bsn! {
+            Text::new(concat!(
+                "VTU / PVTU: open directly, including geometry.\n",
+                "RES: choose its mesh when prompted.\n",
+                "Your editable model is preserved."
+            ))
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(bsn! {
+            Text::new("Result: none loaded")
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert((ChildOf(panel), ResultStatsText));
+    commands
+        .spawn_scene(bsn! {
+            @result_file_button(LOAD_FULL_SERIES_LABEL)
+            Node { display: Display::None, width: percent(100) }
+            LoadFullSeriesButton
+            on(load_full_series)
+        })
+        .insert(ChildOf(panel));
+}
+
+fn result_file_button(label: &'static str) -> impl Scene {
+    bsn! {
+        InteractionButton
+        ~{WidgetButton}
+        ~{TabIndex(0)}
+        Node {
+            height: px(28.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(5.0)),
+        }
+        BackgroundColor(BUTTON_NORMAL)
+        BorderColor::all(PANEL_BORDER)
+        Children [
+            @button_icon_scene(ButtonIcon::Open, 12.0, TEXT_MAIN)
+            --
+            @button_text_scene(label, 12.0, TEXT_MAIN)
+        ]
+    }
+}
 
 pub(crate) fn sync_load_full_series(
     state: Res<ResultOpenState>,

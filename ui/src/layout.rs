@@ -8,9 +8,7 @@ use crate::materials_ui::{spawn_material_color_controls, spawn_materials_ui};
 use crate::measurement::MeasurementBoxState;
 use crate::mpc_ui::spawn_mpc_ui;
 use crate::project_io::spawn_model_file_ui;
-use crate::results_ui::{
-    OpenResultButton, ResultSliderSection, ResultStatsText,
-};
+use crate::results_ui::ResultSliderSection;
 use crate::selection_ui::{
     DEFAULT_SMOOTH_ANGLE_DEG, SelectionContextText, SelectionLevelButton, SelectionOperationHint,
     SelectionToolbar, SurfaceAngleControls, SurfaceSelectionControls, SurfaceSelectionHint,
@@ -27,10 +25,10 @@ use fem_core::{SelectionLevel, UiPointerState, ViewportTool};
 use visualization::{VisualizationMode, VisualizationSettings};
 
 const PANEL_BG: Color = Color::srgba(0.035, 0.04, 0.045, 0.88);
-const PANEL_BORDER: Color = Color::srgba(0.34, 0.40, 0.44, 0.72);
-const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
-const TEXT_MUTED: Color = Color::srgb(0.58, 0.66, 0.70);
-const BUTTON_NORMAL: Color = Color::srgba(0.10, 0.12, 0.14, 0.94);
+pub(crate) const PANEL_BORDER: Color = Color::srgba(0.34, 0.40, 0.44, 0.72);
+pub(crate) const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
+pub(crate) const TEXT_MUTED: Color = Color::srgb(0.58, 0.66, 0.70);
+pub(crate) const BUTTON_NORMAL: Color = Color::srgba(0.10, 0.12, 0.14, 0.94);
 const BUTTON_HOVERED: Color = Color::srgba(0.18, 0.22, 0.24, 0.96);
 const BUTTON_ACTIVE: Color = Color::srgb(0.18, 0.45, 0.55);
 const BUTTON_PRESSED: Color = Color::srgb(0.22, 0.55, 0.66);
@@ -364,82 +362,7 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                 |panel| {
                     // ── § Post-process ───────────────────────────────────────────
                     section(panel, "POST-PROCESS", |sec| {
-                        sec.spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            ..default()
-                        },))
-                            .with_children(|row| {
-                                row.spawn((
-                                    InteractionButton,
-                                    Node {
-                                        flex_grow: 1.0,
-                                        height: px(28.0),
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        border: UiRect::all(px(1.0)),
-                                        border_radius: BorderRadius::all(px(5.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(BUTTON_NORMAL),
-                                    BorderColor::all(PANEL_BORDER),
-                                    OpenResultButton,
-                                    bevy::ui_widgets::Button,
-                                    bevy::input_focus::tab_navigation::TabIndex(0),
-                                    Name::new("OpenResultButton"),
-                                ))
-                                .observe(crate::result_open::request_result_open)
-                                .with_children(|button| {
-                                    crate::ui_font::button_label(
-                                        button,
-                                        crate::ui_font::ButtonIcon::Open,
-                                        "Open Results...",
-                                        12.0,
-                                        TEXT_MAIN,
-                                    );
-                                });
-                            });
-                        sec.spawn((
-                            Text::new("VTU / PVTU: open directly, including geometry.\nRES: choose its mesh when prompted.\nYour editable model is preserved."),
-                            TextFont {font_size:FontSize::Px(10.5),..default()},
-                            TextColor(TEXT_MUTED),
-                        ));
-                        sec.spawn((
-                            Text::new("Result: none loaded"),
-                            TextFont {
-                                font_size: FontSize::Px(11.5),
-                                ..default()
-                            },
-                            TextColor(TEXT_MUTED),
-                            ResultStatsText,
-                        ));
-                        sec.spawn((
-                            InteractionButton,
-                            Node {
-                                display: Display::None,
-                                width: percent(100),
-                                height: px(28.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(px(1.0)),
-                                border_radius: BorderRadius::all(px(5.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            crate::result_open::LoadFullSeriesButton,
-                            bevy::ui_widgets::Button,
-                            bevy::input_focus::tab_navigation::TabIndex(0),
-                        ))
-                        .observe(crate::result_open::load_full_series)
-                        .with_children(|button| {
-                            crate::ui_font::button_label(
-                                button,
-                                crate::ui_font::ButtonIcon::Open,
-                                crate::result_open::LOAD_FULL_SERIES_LABEL,
-                                12.0,
-                                TEXT_MAIN,
-                            );
-                        });
+                        crate::result_open::spawn(sec);
                         crate::result_menu::spawn(sec);
                         crate::result_section_ui::spawn(sec);
                         sec.spawn((
