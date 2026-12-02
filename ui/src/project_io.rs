@@ -41,7 +41,7 @@ pub(crate) struct OpenMeshButton;
 #[derive(Component, FromTemplate)]
 pub(crate) struct AddMeshButton;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct ExportButton;
 
 #[derive(Component)]

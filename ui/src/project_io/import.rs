@@ -23,7 +23,7 @@ use std::{
 #[derive(Component, FromTemplate)]
 pub(crate) struct OpenProjectButton;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct OpenSetupButton;
 
 /// Initial input requested by the application's command line.

@@ -3,7 +3,8 @@ use crate::layout::{SidebarPage, SidebarPageContent};
 use crate::project_io::{ExportButton, ExportStatusText, OpenSetupButton};
 use crate::solver_editor::spawn_solver_exact_editor;
 use crate::solver_runner::spawn_solver_execution_ui;
-use bevy::{prelude::*, text::LineBreak};
+use crate::ui_font::{ButtonIcon, button_icon_scene, button_text_scene};
+use bevy::{prelude::*, scene::Scene, text::LineBreak};
 
 const PANEL_BORDER: Color = Color::srgba(0.34, 0.40, 0.44, 0.72);
 const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
@@ -13,7 +14,7 @@ const BUTTON_NORMAL: Color = Color::srgba(0.10, 0.12, 0.14, 0.94);
 #[derive(Component)]
 pub(crate) struct AnalysisSetupStatsText;
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct SetupImportDetails;
 
 #[derive(Component)]
@@ -22,20 +23,16 @@ pub(crate) struct SetupImportWarningText;
 /// Fixed, cross-page notice: opening a project must not hide import blockers
 /// until the user happens to visit Solve or tries to run it.
 pub(crate) fn spawn_import_warning(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(Color::srgb(1.0, 0.72, 0.35)),
-        Node {
-            display: Display::None,
-            margin: UiRect::axes(px(10.0), px(4.0)),
-            ..default()
-        },
-        SetupImportWarningText,
-    ));
+    let sidebar = parent.target_entity();
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            Text::new("")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(Color::srgb(1.0, 0.72, 0.35))
+            Node { display: Display::None, margin: UiRect::axes(px(10.0), px(4.0)) }
+        })
+        .insert((ChildOf(sidebar), SetupImportWarningText));
 }
 
 pub(crate) fn update_import_warning(
@@ -71,92 +68,47 @@ pub(crate) fn update_import_warning(
 }
 
 pub(crate) fn spawn_solve_ui(parent: &mut ChildSpawnerCommands) {
+    let section = parent.target_entity();
+    let solve_page = SidebarPageContent::page(SidebarPage::Solve);
     parent
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: px(6.0),
-                ..default()
-            },
-            SidebarPageContent::page(SidebarPage::Solve),
-        ))
-        .with_children(|row| {
-            row.spawn((
-                InteractionButton,
-                Node {
-                    flex_grow: 1.0,
-                    height: px(28.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(5.0)),
-                    ..default()
-                },
-                BackgroundColor(BUTTON_NORMAL),
-                BorderColor::all(PANEL_BORDER),
-                OpenSetupButton,
-                Name::new("OpenSetupButton"),
-            ))
-            .with_children(|button| {
-                crate::ui_font::button_label(
-                    button,
-                    crate::ui_font::ButtonIcon::Open,
-                    "Open Setup",
-                    11.0,
-                    TEXT_MAIN,
-                );
-            });
-
-            row.spawn((
-                InteractionButton,
-                Node {
-                    flex_grow: 1.0,
-                    height: px(28.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(px(1.0)),
-                    border_radius: BorderRadius::all(px(5.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgb(0.10, 0.32, 0.18)),
-                BorderColor::all(Color::srgb(0.15, 0.50, 0.28)),
-                ExportButton,
-                Name::new("ExportButton"),
-            ))
-            .with_children(|button| {
-                crate::ui_font::button_label(
-                    button,
-                    crate::ui_font::ButtonIcon::Save,
-                    "Export",
-                    11.0,
-                    Color::srgb(0.75, 0.97, 0.80),
-                );
-            });
-        });
-
-    parent.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        ExportStatusText,
-        SidebarPageContent::page(SidebarPage::Solve),
-    ));
-    parent.spawn((
-        Text::new("Setup: none loaded"),
-        TextFont {
-            font_size: FontSize::Px(11.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        AnalysisSetupStatsText,
-        SidebarPageContent::page(SidebarPage::Solve),
-    ));
+        .commands()
+        .spawn_scene(bsn! {
+            Node { column_gap: px(6.0) }
+            Children [
+                @setup_button("Open Setup", ButtonIcon::Open, TEXT_MAIN)
+                BackgroundColor(BUTTON_NORMAL)
+                BorderColor::all(PANEL_BORDER)
+                OpenSetupButton
+                Name::new("OpenSetupButton")
+                --
+                @setup_button("Export", ButtonIcon::Save, Color::srgb(0.75, 0.97, 0.80))
+                BackgroundColor(Color::srgb(0.10, 0.32, 0.18))
+                BorderColor::all(Color::srgb(0.15, 0.50, 0.28))
+                ExportButton
+                Name::new("ExportButton")
+            ]
+        })
+        .insert((ChildOf(section), solve_page));
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            Text::new("")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert((ChildOf(section), solve_page, ExportStatusText));
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            Text::new("Setup: none loaded")
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert((ChildOf(section), solve_page, AnalysisSetupStatsText));
 
     parent
-        .spawn((
+        .commands()
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4.0),
@@ -164,51 +116,67 @@ pub(crate) fn spawn_solve_ui(parent: &mut ChildSpawnerCommands) {
                 padding: UiRect::all(px(6.0)),
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(0.30, 0.36, 0.55, 0.50)),
-            SidebarPageContent::page(SidebarPage::Solve),
-            Name::new("SolverPanel"),
-        ))
+            }
+            BorderColor::all(Color::srgba(0.30, 0.36, 0.55, 0.50))
+            Name::new("SolverPanel")
+            Children [
+                Text::new("Solver Settings")
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(Color::srgba(0.55, 0.65, 0.90, 0.90))
+            ]
+        })
+        .insert((ChildOf(section), solve_page))
         .with_children(|solver| {
-            solver.spawn((
-                Text::new("Solver Settings"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.55, 0.65, 0.90, 0.90)),
-            ));
-
             crate::solver_menu::spawn(solver);
-
             spawn_solver_exact_editor(solver);
-            solver.spawn((
-                Text::new("Settings written to !SOLUTION / !SOLVER in .cnt"),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80)),
-            ));
+
+            let panel = solver.target_entity();
+            solver
+                .commands()
+                .spawn_scene(bsn! {
+                    Text::new("Settings written to !SOLUTION / !SOLVER in .cnt")
+                    TextFont { font_size: FontSize::Px(10.0) }
+                    TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
+                })
+                .insert(ChildOf(panel));
         });
 
     crate::output_ui::spawn(parent);
     spawn_solver_execution_ui(parent);
 
     parent
-        .spawn((
-            Node { flex_direction: FlexDirection::Column, ..default() },
-            SidebarPageContent::page(SidebarPage::Solve),
-        ))
-        .with_child((
-            Text::new(""),
-            TextFont { font_size: FontSize::Px(10.5), ..default() },
-            TextLayout { linebreak: LineBreak::WordOrCharacter, ..default() },
-            TextColor(TEXT_MUTED),
-            Node { display: Display::None, ..default() },
-            SetupImportDetails,
-        ));
+        .commands()
+        .spawn_scene(bsn! {
+            Node { flex_direction: FlexDirection::Column }
+            Children [
+                Text::new("")
+                TextFont { font_size: FontSize::Px(10.5) }
+                TextLayout { linebreak: LineBreak::WordOrCharacter }
+                TextColor(TEXT_MUTED)
+                Node { display: Display::None }
+                SetupImportDetails
+            ]
+        })
+        .insert((ChildOf(section), solve_page));
+}
+
+fn setup_button(label: &'static str, icon: ButtonIcon, color: Color) -> impl Scene {
+    bsn! {
+        InteractionButton
+        Node {
+            flex_grow: 1.0,
+            height: px(28.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(5.0)),
+        }
+        Children [
+            @button_icon_scene(icon, 11.0, color)
+            --
+            @button_text_scene(label, 11.0, color)
+        ]
+    }
 }
 
 pub(crate) fn update_analysis_setup_stats_text(
@@ -257,29 +225,71 @@ pub(crate) fn update_analysis_setup_stats_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        ButtonInteraction, layout::update_sidebar_page_visibility,
+        project_io::export_button_system, solver_runner::FrontistrRunState,
+        step_import::StepImport,
+    };
+    use bevy::{asset::AssetPlugin, scene::ScenePlugin};
+    use fem_core::{FemMesh, FemModel, MeshLoadStatus};
 
     #[test]
     fn import_warning_is_visible_and_details_survive_solver_edits() {
         let mut app = App::new();
-        app.init_resource::<fem_core::AnalysisSetup>()
-            .init_resource::<SidebarPage>();
-        app.add_systems(
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ))
+        .init_resource::<fem_core::AnalysisSetup>()
+        .init_resource::<StepImport>()
+        .init_resource::<MeshLoadStatus>()
+        .init_resource::<FrontistrRunState>()
+        .insert_resource(SidebarPage::Model)
+        .insert_resource(FemModel::single_mesh("Demo", FemMesh::demo_hex8()))
+        .add_systems(Startup, |mut commands: Commands| {
+            commands.spawn(Node::default()).with_children(|sidebar| {
+                spawn_import_warning(sidebar);
+                spawn_solve_ui(sidebar);
+            });
+        })
+        .add_systems(
             Update,
-            (update_import_warning, update_analysis_setup_stats_text),
+            (
+                update_sidebar_page_visibility,
+                update_import_warning,
+                update_analysis_setup_stats_text,
+                export_button_system,
+            ),
         );
-        let notice = app
-            .world_mut()
-            .spawn((Text::new(""), Node::default(), SetupImportWarningText))
-            .id();
-        let details = app
-            .world_mut()
-            .spawn((Text::new(""), Node::default(), SetupImportDetails))
-            .id();
         app.update();
-        assert_eq!(
-            app.world().get::<Node>(notice).unwrap().display,
-            Display::None
-        );
+        let world = app.world_mut();
+        let notice = world
+            .query_filtered::<Entity, With<SetupImportWarningText>>()
+            .single(world)
+            .unwrap();
+        let details = world
+            .query_filtered::<Entity, With<SetupImportDetails>>()
+            .single(world)
+            .unwrap();
+        let open = world
+            .query_filtered::<Entity, With<OpenSetupButton>>()
+            .single(world)
+            .unwrap();
+        let export = world
+            .query_filtered::<Entity, With<ExportButton>>()
+            .single(world)
+            .unwrap();
+        let export_status = world
+            .query_filtered::<Entity, With<ExportStatusText>>()
+            .single(world)
+            .unwrap();
+        let row = world.get::<ChildOf>(open).unwrap().parent();
+
+        assert_eq!(&world.get::<Children>(row).unwrap()[..], &[open, export]);
+        assert_eq!(world.get::<Node>(row).unwrap().display, Display::None);
+        assert_eq!(world.get::<Node>(notice).unwrap().display, Display::None);
+        assert_eq!(world.get::<Node>(details).unwrap().display, Display::None);
         app.world_mut()
             .resource_mut::<fem_core::AnalysisSetup>()
             .import_issues
@@ -322,6 +332,28 @@ mod tests {
                 .0
                 .contains("Details at the bottom of Solve")
         );
+        assert_eq!(app.world().get::<Node>(row).unwrap().display, Display::Flex);
+        app.world_mut()
+            .entity_mut(export)
+            .insert(ButtonInteraction::Pressed);
+        app.update();
+        assert!(
+            app.world()
+                .get::<Text>(export_status)
+                .unwrap()
+                .0
+                .contains("Setup compatibility")
+        );
+        assert!(
+            !app.world()
+                .get::<Text>(export_status)
+                .unwrap()
+                .0
+                .contains("OK ")
+        );
+        app.world_mut()
+            .entity_mut(export)
+            .insert(ButtonInteraction::None);
         assert_eq!(
             app.world()
                 .resource::<fem_core::AnalysisSetup>()
