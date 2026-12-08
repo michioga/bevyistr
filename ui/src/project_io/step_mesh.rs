@@ -1,6 +1,7 @@
 //! STEP meshing controls and standalone FrontISTR mesh export.
 
 use super::{BUTTON_HOVERED, BUTTON_NORMAL, BUTTON_PRESSED, PANEL_BORDER, TEXT_MAIN, TEXT_MUTED};
+use crate::layout::ChildSceneExt;
 use crate::{
     ButtonInteraction, InteractionButton,
     assembly::AssemblyEditorState,
@@ -86,20 +87,18 @@ fn update_step_curve_resolution(
 
 pub(super) fn spawn_step_mesh_ui(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn(Node {
-            align_items: AlignItems::Center,
-            column_gap: px(6),
-            ..default()
+        .spawn_scene(bsn! {
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: px(6),
+            }
         })
         .with_children(|row| {
-            row.spawn((
-                Text::new("STEP max size (mm)\n0 = automatic limit"),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
+            row.spawn_scene(bsn! {
+                Text::new("STEP max size (mm)\n0 = automatic limit")
+                TextFont { font_size: FontSize::Px(10.0) }
+                TextColor(TEXT_MUTED)
+            });
             let row_entity = row.target_entity();
             row.commands()
                 .queue_spawn_scene(bsn! {
@@ -119,20 +118,18 @@ pub(super) fn spawn_step_mesh_ui(parent: &mut ChildSpawnerCommands) {
         });
 
     parent
-        .spawn(Node {
-            align_items: AlignItems::Center,
-            column_gap: px(6),
-            ..default()
+        .spawn_scene(bsn! {
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: px(6),
+            }
         })
         .with_children(|row| {
-            row.spawn((
-                Text::new("STEP curve resolution\nElements per full turn\n0 = off / 20 = default"),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
+            row.spawn_scene(bsn! {
+                Text::new("STEP curve resolution\nElements per full turn\n0 = off / 20 = default")
+                TextFont { font_size: FontSize::Px(10.0) }
+                TextColor(TEXT_MUTED)
+            });
             let row_entity = row.target_entity();
             row.commands()
                 .queue_spawn_scene(bsn! {
@@ -153,30 +150,28 @@ pub(super) fn spawn_step_mesh_ui(parent: &mut ChildSpawnerCommands) {
     spawn_step_import_ui(parent);
 
     parent
-        .spawn((
-            SaveStepMeshControls,
+        .spawn_scene(bsn! {
             Node {
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
                 row_gap: px(3),
-                ..default()
-            },
-        ))
+            }
+        })
+        .insert(SaveStepMeshControls)
         .with_children(|controls| {
             controls
-                .spawn((
-                    InteractionButton,
-                    SaveStepMeshButton,
+                .spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         padding: UiRect::axes(px(8), px(4)),
                         border: UiRect::all(px(1)),
                         border_radius: BorderRadius::all(px(5)),
                         justify_content: JustifyContent::Center,
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                ))
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                })
+                .insert(SaveStepMeshButton)
                 .with_children(|button| {
                     crate::ui_font::button_label(
                         button,
@@ -186,15 +181,13 @@ pub(super) fn spawn_step_mesh_ui(parent: &mut ChildSpawnerCommands) {
                         TEXT_MAIN,
                     );
                 });
-            controls.spawn((
-                SaveStepMeshStatus,
-                Text::default(),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
+            controls
+                .spawn_scene(bsn! {
+                    Text::new("")
+                    TextFont { font_size: FontSize::Px(10.0) }
+                    TextColor(TEXT_MUTED)
+                })
+                .insert(SaveStepMeshStatus);
         });
 }
 

@@ -3,6 +3,7 @@
 //! Text is a draft until Enter; changing the material, model, or page abandons
 //! that draft. Values are in the model's unit system, never implicitly converted.
 
+use crate::layout::ChildSceneExt;
 use crate::layout::{SidebarPage, UiInputCapture};
 use crate::materials_ui::SelectedMaterialForSection;
 use crate::measurement::editable_value;
@@ -107,31 +108,29 @@ pub(crate) struct MaterialEditorState {
 
 pub(crate) fn spawn_material_exact_editor(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5.0),
-                ..default()
-            },
-            Name::new("MaterialExactEditor"),
-        ))
+            }
+            Name::new("MaterialExactEditor")
+        })
         .with_children(|editor| {
-            editor.spawn((
-                Text::new("Select or add a material"),
-                TextFont { font_size: FontSize::Px(10.0), ..default() },
-                TextColor(TEXT_MAIN),
-                MaterialEditorHeading,
-            ));
+            editor.spawn_scene(bsn! {
+                Text::new("Select or add a material")
+                TextFont { font_size: FontSize::Px(10.0), }
+                TextColor(TEXT_MAIN)
+            })
+            .insert(MaterialEditorHeading);
             editor
-                .spawn((
+                .spawn_scene(bsn! {
                     Node {
                         display: Display::None,
                         flex_direction: FlexDirection::Column,
                         row_gap: px(5.0),
-                        ..default()
-                    },
-                    MaterialFields,
-                ))
+                    }
+                })
+                .insert(MaterialFields)
                 .with_children(|fields| {
                     for field in MaterialField::ALL {
                         material_value_row(fields, field);
@@ -140,58 +139,53 @@ pub(crate) fn spawn_material_exact_editor(parent: &mut ChildSpawnerCommands) {
                         (false, "Isotropic elastic | model units\nE: force/length^2; nu: dimensionless; rho: mass/length^3"),
                         (true, "Incompressible Newtonian | model units\nmu: mass/(length*time); rho: mass/length^3"),
                     ] {
-                        fields.spawn((
-                            MaterialRow::Units { fluid },
-                            Text::new(label),
-                            TextFont { font_size: FontSize::Px(9.0), ..default() },
-                            TextColor(TEXT_MUTED),
-                        ));
+                        fields.spawn_scene(bsn! {
+                            Text::new(label)
+                            TextFont { font_size: FontSize::Px(9.0), }
+                            TextColor(TEXT_MUTED)
+                        })
+                        .insert(MaterialRow::Units { fluid });
                     }
-                    fields.spawn((
-                        MaterialRow::Plasticity,
-                        Node { display: Display::None, ..default() },
-                        Text::default(),
-                        TextFont { font_size: FontSize::Px(9.5), ..default() },
-                        TextColor(TEXT_MAIN),
-                    ));
+                    fields.spawn_scene(bsn! {
+                        Node { display: Display::None, }
+                        Text::new("")
+                        TextFont { font_size: FontSize::Px(9.5), }
+                        TextColor(TEXT_MAIN)
+                    })
+                    .insert(MaterialRow::Plasticity);
                     crate::plasticity_editor::spawn(fields);
                 });
-            editor.spawn((
-                Text::new(""),
-                TextFont { font_size: FontSize::Px(9.5), ..default() },
-                TextColor(TEXT_MUTED),
-                MaterialEditorStatus,
-            ));
+            editor.spawn_scene(bsn! {
+                Text::new("")
+                TextFont { font_size: FontSize::Px(9.5), }
+                TextColor(TEXT_MUTED)
+            })
+            .insert(MaterialEditorStatus);
         });
 }
 
 fn material_value_row(parent: &mut ChildSpawnerCommands, field: MaterialField) {
     parent
-        .spawn((
-            MaterialRow::Field(field),
+        .spawn_scene(bsn! {
             Node {
                 width: percent(100.0),
                 height: px(27.0),
                 align_items: AlignItems::Center,
                 column_gap: px(5.0),
-                ..default()
-            },
-        ))
+            }
+        })
+        .insert(MaterialRow::Field(field))
         .with_children(|row| {
-            row.spawn((
-                Text::new(field.label()),
+            row.spawn_scene(bsn! {
+                Text::new(field.label())
                 Node {
                     width: px(110.0),
                     flex_shrink: 0.0,
-                    ..default()
-                },
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-            ));
-            row.spawn((
+                }
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(TEXT_MAIN)
+            });
+            row.spawn_scene(bsn! {
                 Node {
                     flex_grow: 1.0,
                     min_width: px(65.0),
@@ -199,8 +193,14 @@ fn material_value_row(parent: &mut ChildSpawnerCommands, field: MaterialField) {
                     padding: UiRect::axes(px(5.0), px(2.0)),
                     border: UiRect::all(px(1.0)),
                     border_radius: BorderRadius::all(px(3.0)),
-                    ..default()
-                },
+                }
+                TextFont { font_size: FontSize::Px(10.5) }
+                TextColor(TEXT_MAIN)
+                BackgroundColor(Color::srgba(0.075, 0.09, 0.10, 0.98))
+                BorderColor::all(INPUT_BORDER)
+                Name::new(format!("MaterialInput_{field:?}"))
+            })
+            .insert((
                 bevy::ui_widgets::TextInput,
                 EditableText {
                     visible_width: Some(14.0),
@@ -215,21 +215,13 @@ fn material_value_row(parent: &mut ChildSpawnerCommands, field: MaterialField) {
                     justify: Justify::End,
                     ..TextLayout::no_wrap()
                 },
-                TextFont {
-                    font_size: FontSize::Px(10.5),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
                 TextCursorStyle {
                     color: INPUT_FOCUS,
                     ..default()
                 },
                 SelectAllOnFocus,
-                BackgroundColor(Color::srgba(0.075, 0.09, 0.10, 0.98)),
-                BorderColor::all(INPUT_BORDER),
                 UiInputCapture,
                 MaterialValueInput(field),
-                Name::new(format!("MaterialInput_{field:?}")),
             ));
         });
 }

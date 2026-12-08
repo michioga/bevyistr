@@ -1,10 +1,12 @@
 //! Explicit, bounded comparison of part-local identities. Never modifies the pin.
+use crate::ui_font::{ButtonIcon, button_icon_scene, button_text_scene};
 use crate::{ButtonInteraction, InteractionButton};
 use crate::{
     layout::SidebarPage,
     result_probe_pin::{ProbePin, Target},
 };
 use bevy::{
+    input_focus::tab_navigation::TabIndex,
     prelude::*,
     ui_widgets::{Activate, Button as WidgetButton},
 };
@@ -134,15 +136,15 @@ impl Comparison {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum Action {
     Add,
     Remove(usize),
     Clear,
 }
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct Row(usize);
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct RowText(usize);
 #[derive(Component)]
 pub(crate) struct Status;
@@ -151,7 +153,11 @@ pub(crate) struct Status;
 pub(crate) struct PinGuide;
 
 pub(crate) fn spawn_pin_guide(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((Status, PinGuide, text("")));
+    let panel = parent.target_entity();
+    parent
+        .commands()
+        .spawn_scene(button_text_scene("", 10.0, Color::WHITE))
+        .insert((ChildOf(panel), Status, PinGuide));
 }
 
 fn pin_guide(comparing: bool, pinned: bool) -> &'static str {
@@ -166,46 +172,33 @@ fn pin_guide(comparing: bool, pinned: bool) -> &'static str {
     }
 }
 
-fn text(value: &str) -> impl Bundle {
-    (
-        Text::new(value),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-    )
-}
-
-fn button(parent: &mut ChildSpawnerCommands, action: Action, title: &str) {
-    use crate::ui_font::ButtonIcon;
+fn button(action: Action, title: &'static str) -> impl Scene {
     let icon = match action {
         Action::Add => ButtonIcon::Add,
         Action::Remove(_) => ButtonIcon::Cancel,
         Action::Clear => ButtonIcon::Trash,
     };
-    parent
-        .spawn((
-            InteractionButton,
-            WidgetButton,
-            action,
-            bevy::input_focus::tab_navigation::TabIndex(0),
-            Node {
-                min_height: px(26),
-                padding: UiRect::all(px(4)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(px(1)),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.10, 0.14, 0.17)),
-            BorderColor::all(Color::srgb(0.35, 0.55, 0.62)),
-        ))
-        .observe(activate)
-        .with_children(|button| {
-            crate::ui_font::button_label(button, icon, title, 10.0, Color::WHITE);
-        });
+    bsn! {
+        InteractionButton
+        ~{WidgetButton}
+        ~{action}
+        ~{TabIndex(0)}
+        Node {
+            min_height: px(26),
+            padding: UiRect::all(px(4)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+        }
+        BackgroundColor(Color::srgb(0.10, 0.14, 0.17))
+        BorderColor::all(Color::srgb(0.35, 0.55, 0.62))
+        on(activate)
+        Children [
+            @button_icon_scene(icon, 10.0, Color::WHITE)
+            --
+            @button_text_scene(title, 10.0, Color::WHITE)
+        ]
+    }
 }
 
 fn activate(
@@ -238,45 +231,41 @@ fn activate(
 }
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    button(parent, Action::Add, "Add pinned probe to comparison");
-    parent.spawn((Status, text("")));
-    for slot in 0..COLORS.len() {
-        parent
-            .spawn((
-                Row(slot),
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(button(Action::Add, "Add pinned probe to comparison"))
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(button_text_scene("", 10.0, Color::WHITE))
+        .insert((ChildOf(panel), Status));
+    for (slot, [red, green, blue, _]) in COLORS.into_iter().enumerate() {
+        commands
+            .spawn_scene(bsn! {
+                ~{Row(slot)}
                 Node {
                     display: Display::None,
                     width: percent(100),
                     align_items: AlignItems::Center,
                     column_gap: px(4),
-                    ..default()
-                },
-            ))
-            .with_children(|row| {
-                let [r, g, b, _] = COLORS[slot];
-                row.spawn((
-                    Node {
-                        width: px(8),
-                        height: px(8),
-                        flex_shrink: 0.,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb_u8(r, g, b)),
-                    Pickable::IGNORE,
-                ));
-                row.spawn((
-                    RowText(slot),
-                    text(""),
-                    Node {
-                        flex_grow: 1.,
-                        flex_basis: px(0),
-                        ..default()
-                    },
-                ));
-                button(row, Action::Remove(slot), "Remove");
-            });
+                }
+                Children [
+                    Node { width: px(8), height: px(8), flex_shrink: 0.0 }
+                    BackgroundColor(Color::srgb_u8(red, green, blue))
+                    Pickable::IGNORE
+                    --
+                    @button_text_scene("", 10.0, Color::WHITE)
+                    ~{RowText(slot)}
+                    Node { flex_grow: 1.0, flex_basis: px(0) }
+                    --
+                    @button(Action::Remove(slot), "Remove")
+                ]
+            })
+            .insert(ChildOf(panel));
     }
-    button(parent, Action::Clear, "Clear comparison");
+    commands
+        .spawn_scene(button(Action::Clear, "Clear comparison"))
+        .insert(ChildOf(panel));
 }
 
 pub(crate) fn update(
@@ -571,6 +560,7 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.add_plugins(bevy::ui_widgets::ButtonPlugin)
             .insert_resource(SidebarPage::Results)
             .insert_resource(data())

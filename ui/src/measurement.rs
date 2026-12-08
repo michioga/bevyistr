@@ -6,6 +6,7 @@
 //! The first consumer is assembly translation; later load, contact, clipping,
 //! and probe tools can reuse the same transaction surface.
 
+use crate::layout::ChildSceneExt;
 use crate::layout::UiInputCapture;
 use crate::slider::{SliderId, SliderState, SliderTrack};
 use bevy::input_focus::InputFocus;
@@ -181,7 +182,7 @@ pub(crate) struct MeasurementStatus;
 
 pub(crate) fn spawn_measurement_box(mut commands: Commands) {
     commands
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 position_type: PositionType::Absolute,
                 right: px(14.0),
@@ -192,36 +193,37 @@ pub(crate) fn spawn_measurement_box(mut commands: Commands) {
                 padding: UiRect::all(px(9.0)),
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(6.0)),
-                ..default()
-            },
-            BackgroundColor(BOX_BG),
-            BorderColor::all(BOX_BORDER),
-            GlobalZIndex(100),
-            Visibility::Hidden,
-            UiInputCapture,
-            MeasurementBoxRoot,
-            Name::new("Viewport measurement box"),
-        ))
+            }
+            BackgroundColor(BOX_BG)
+            BorderColor::all(BOX_BORDER)
+            ~{GlobalZIndex(100)}
+            ~{Visibility::Hidden}
+            Name::new("Viewport measurement box")
+        })
+        .insert((UiInputCapture, MeasurementBoxRoot))
         .with_children(|root| {
-            root.spawn((
-                Text::new("Distance X"),
-                TextFont {
-                    font_size: FontSize::Px(11.5),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-                MeasurementLabel,
-            ));
+            root.spawn_scene(bsn! {
+                Text::new("Distance X")
+                TextFont { font_size: FontSize::Px(11.5) }
+                TextColor(TEXT_MAIN)
+            })
+            .insert(MeasurementLabel);
 
-            root.spawn((
+            root.spawn_scene(bsn! {
                 Node {
                     width: percent(100.0),
                     min_height: px(30.0),
                     padding: UiRect::axes(px(8.0), px(5.0)),
                     border: UiRect::all(px(1.0)),
                     border_radius: BorderRadius::all(px(4.0)),
-                    ..default()
-                },
+                }
+                TextFont { font_size: FontSize::Px(15.0) }
+                TextColor(TEXT_MAIN)
+                BackgroundColor(INPUT_BG)
+                BorderColor::all(BOX_BORDER)
+                Name::new("Viewport measurement value")
+            })
+            .insert((
                 bevy::ui_widgets::TextInput,
                 EditableText {
                     visible_width: Some(20.0),
@@ -236,32 +238,21 @@ pub(crate) fn spawn_measurement_box(mut commands: Commands) {
                     justify: Justify::End,
                     ..TextLayout::no_wrap()
                 },
-                TextFont {
-                    font_size: FontSize::Px(15.0),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
                 TextCursorStyle {
                     color: INPUT_FOCUS_BORDER,
                     selected_text_color: Some(Color::srgb(0.02, 0.04, 0.05)),
                     ..default()
                 },
                 SelectAllOnFocus,
-                BackgroundColor(INPUT_BG),
-                BorderColor::all(BOX_BORDER),
                 MeasurementValueInput,
-                Name::new("Viewport measurement value"),
             ));
 
-            root.spawn((
-                Text::new("model units  |  click value, Enter = apply exact distance"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-                MeasurementStatus,
-            ));
+            root.spawn_scene(bsn! {
+                Text::new("model units  |  click value, Enter = apply exact distance")
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(TEXT_MUTED)
+            })
+            .insert(MeasurementStatus);
         });
 }
 

@@ -1,3 +1,4 @@
+use crate::layout::ChildSceneExt;
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
     input_focus::{
@@ -15,16 +16,14 @@ pub(crate) fn list<'a>(
     nav: NavAction,
     spawn_rows: impl FnOnce(&mut ChildSpawnerCommands) -> Vec<Entity>,
 ) -> EntityCommands<'a> {
-    let mut entity = popup.spawn((
-        ListBox,
-        TabIndex(0),
+    let mut entity = popup.spawn_scene(bsn! {
         Node {
             flex_direction: FlexDirection::Column,
             flex_shrink: 0.0,
             row_gap: px(3),
-            ..default()
-        },
-    ));
+        }
+    });
+    entity.insert((ListBox, TabIndex(0)));
     entity
         .observe(cancel)
         .observe(|event: On<ReselectListRow>, mut commands: Commands| {

@@ -1,3 +1,4 @@
+use crate::layout::ChildSceneExt;
 use crate::{ButtonInteraction, InteractionButton};
 use bevy::{
     feathers::controls::{
@@ -314,7 +315,7 @@ fn update_step_contact_size(
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum StepWidget {
     Panel,
     Track,
@@ -336,8 +337,7 @@ const DISABLED: Color = Color::srgb(0.09, 0.11, 0.14);
 
 pub(crate) fn spawn_step_import_ui(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
-            StepWidget::Panel,
+        .spawn_scene(bsn! {
             Node {
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
@@ -345,31 +345,27 @@ pub(crate) fn spawn_step_import_ui(parent: &mut ChildSpawnerCommands) {
                 padding: UiRect::all(px(6)),
                 border: UiRect::all(px(1)),
                 border_radius: BorderRadius::all(px(4)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.06, 0.10, 0.12, 0.94)),
-            BorderColor::all(Color::srgb(0.28, 0.44, 0.50)),
-        ))
+            }
+            BackgroundColor(Color::srgba(0.06, 0.10, 0.12, 0.94))
+            BorderColor::all(Color::srgb(0.28, 0.44, 0.50))
+        })
+        .insert(StepWidget::Panel)
         .with_children(|panel| {
             spawn_step_status_and_progress(panel);
             panel
-                .spawn((
-                    StepWidget::ContactControls,
+                .spawn_scene(bsn! {
                     Node {
                         align_items: AlignItems::Center,
                         column_gap: px(6),
-                        ..default()
-                    },
-                ))
+                    }
+                })
+                .insert(StepWidget::ContactControls)
                 .with_children(|row| {
-                    row.spawn((
-                        Text::new("Contact size (mm)\n0 = off"),
-                        TextFont {
-                            font_size: FontSize::Px(10.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.87, 0.94, 0.95)),
-                    ));
+                    row.spawn_scene(bsn! {
+                        Text::new("Contact size (mm)\n0 = off")
+                        TextFont { font_size: FontSize::Px(10.0) }
+                        TextColor(Color::srgb(0.87, 0.94, 0.95))
+                    });
                     let parent = row.target_entity();
                     row.commands()
                         .queue_spawn_scene(bsn! {
@@ -388,15 +384,14 @@ pub(crate) fn spawn_step_import_ui(parent: &mut ChildSpawnerCommands) {
                         .observe(update_step_contact_size);
                 });
             panel
-                .spawn((
-                    StepWidget::Actions,
+                .spawn_scene(bsn! {
                     Node {
                         column_gap: px(4),
                         row_gap: px(4),
                         flex_wrap: FlexWrap::Wrap,
-                        ..default()
-                    },
-                ))
+                    }
+                })
+                .insert(StepWidget::Actions)
                 .with_children(|row| {
                     use crate::ui_font::ButtonIcon;
                     for (action, icon, label) in [
@@ -408,17 +403,16 @@ pub(crate) fn spawn_step_import_ui(parent: &mut ChildSpawnerCommands) {
                         ),
                         (StepImportAction::Discard, ButtonIcon::Cancel, "Discard"),
                     ] {
-                        row.spawn((
-                            action,
-                            InteractionButton,
+                        row.spawn_scene(bsn! {
+                            InteractionButton
                             Node {
                                 padding: UiRect::axes(px(5), px(4)),
                                 align_items: AlignItems::Center,
                                 border_radius: BorderRadius::all(px(3)),
-                                ..default()
-                            },
-                            BackgroundColor(NORMAL),
-                        ))
+                            }
+                            BackgroundColor(NORMAL)
+                        })
+                        .insert(action)
                         .with_children(|button| {
                             crate::ui_font::button_label(
                                 button,
@@ -434,35 +428,31 @@ pub(crate) fn spawn_step_import_ui(parent: &mut ChildSpawnerCommands) {
 }
 
 fn spawn_step_status_and_progress(panel: &mut ChildSpawnerCommands) {
-    panel.spawn((
-        StepStatus,
-        Text::default(),
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.87, 0.94, 0.95)),
-    ));
     panel
-        .spawn((
-            StepWidget::Track,
+        .spawn_scene(bsn! {
+            Text::new("")
+            TextFont { font_size: FontSize::Px(11.0) }
+            TextColor(Color::srgb(0.87, 0.94, 0.95))
+        })
+        .insert(StepStatus);
+    panel
+        .spawn_scene(bsn! {
             Node {
                 height: px(7),
                 border_radius: BorderRadius::all(px(2)),
                 overflow: Overflow::clip(),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.19, 0.25, 0.29)),
-        ))
-        .with_child((
-            StepWidget::Fill,
-            Node {
-                position_type: PositionType::Absolute,
-                height: percent(100),
-                ..default()
-            },
-            BackgroundColor(ACCENT),
-        ));
+            }
+            BackgroundColor(Color::srgb(0.19, 0.25, 0.29))
+            Children [
+                ~{StepWidget::Fill}
+                Node {
+                    position_type: PositionType::Absolute,
+                    height: percent(100),
+                }
+                BackgroundColor(ACCENT)
+            ]
+        })
+        .insert(StepWidget::Track);
 }
 
 pub(crate) fn step_action_buttons(
@@ -662,6 +652,7 @@ mod tests {
         let pool = IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let progress = Arc::new(Mutex::new(StepMeshProgress::MeshingSurfaces(Some(60))));
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.insert_resource(StepImport {
             source: Some(StepSource {
                 path: "bracket.step".into(),

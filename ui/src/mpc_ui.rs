@@ -2,6 +2,7 @@
 
 use crate::{ButtonInteraction, InteractionButton};
 use crate::contact_ui::{ContactParameter, ContactParameterButton};
+use crate::layout::ChildSceneExt;
 use crate::layout::SidebarPage;
 use crate::measurement::MeasurementBoxState;
 use crate::slider::{SliderConfig, SliderId, SliderState, SliderTrack, spawn_slider};
@@ -111,11 +112,12 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
         "Select exactly one Node, then capture each side; reference = magenta (+), coupled = cyan (-)",
     );
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             mpc_action_button(
                 row,
@@ -130,21 +132,20 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
                 "CaptureMpcPairNegativeButton",
             );
         });
-    parent.spawn((
-        Text::new("Reference: not set   Coupled: not set"),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        MpcPairDraftText,
-    ));
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Text::new("Reference: not set   Coupled: not set")
+            TextFont { font_size: FontSize::Px(10.0) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(MpcPairDraftText);
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
+        })
         .with_children(|row| {
             for (dof, label, name) in [
                 (0, "XYZ", "MpcPairDofXyzButton"),
@@ -156,11 +157,12 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
             }
         });
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             mpc_action_button(row, "Clear", ClearMpcPairButton, "ClearMpcPairButton");
             mpc_action_button(
@@ -200,21 +202,20 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
         DetectRigidSpidersButton,
         "DetectRigidSpidersButton",
     );
-    parent.spawn((
-        Text::new("No MPC candidates — run Detect MPC Spiders"),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        RigidSpiderCandidateText,
-    ));
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Text::new("No MPC candidates — run Detect MPC Spiders")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(RigidSpiderCandidateText);
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             mpc_action_button(
                 row,
@@ -230,11 +231,12 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
             );
         });
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             mpc_action_button(
                 row,
@@ -256,15 +258,13 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
     mpc_divider(parent);
 
     mpc_subheading(parent, "DEFINED MPC REVIEW");
-    parent.spawn((
-        Text::new("No MPC equations defined"),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        DefinedMpcText,
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("No MPC equations defined")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(DefinedMpcText);
     mpc_action_button(
         parent,
         "Show selected in viewport",
@@ -272,11 +272,12 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
         "ShowDefinedMpcButton",
     );
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             mpc_action_button(
                 row,
@@ -298,11 +299,12 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
         "EditDefinedMpcConstantButton",
     );
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             mpc_action_button(
                 row,
@@ -344,14 +346,11 @@ pub(crate) fn spawn_mpc_ui(parent: &mut ChildSpawnerCommands) {
 }
 
 fn mpc_subheading(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90)),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(9.5) }
+        TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
+    });
 }
 
 fn mpc_action_button(
@@ -361,8 +360,8 @@ fn mpc_action_button(
     name: &'static str,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(28.0),
@@ -370,43 +369,35 @@ fn mpc_action_button(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            marker,
-            Name::new(name),
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(11.5),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(name)
+            Children [
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(11.5) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(marker);
 }
 
 fn mpc_hint(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80)),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(10.0) }
+        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
+    });
 }
 
 fn mpc_divider(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
+    parent.spawn_scene(bsn! {
         Node {
             width: percent(100.0),
             height: px(1.0),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.28, 0.34, 0.38, 0.60)),
-    ));
+        }
+        BackgroundColor(Color::srgba(0.28, 0.34, 0.38, 0.60))
+    });
 }
 
 pub(crate) fn sync_rigid_spider_search_params(

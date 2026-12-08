@@ -5,6 +5,64 @@ fn parsed(text: &str) -> CntData {
 }
 
 #[test]
+fn solver_option_rows_round_trip_with_positional_omissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("solver.cnt");
+    let mesh = FemMesh::demo_hex8();
+    let cases: [(&str, &[&str]); 5] = [
+        ("METHOD=CG, PRECOND=5", &["0,,2,10,,2"]),
+        ("METHOD=CG, PRECOND=22", &["0,,2,18,,3,80,64,0", "0,,1.1,-1,,4,0"]),
+        ("METHOD=DIRECTmf", &["0,,0,-1,128,,2,1", "0,,0.02,1e-14,0.75"]),
+        ("METHOD=CG, PRECOND=22", &[",", ",,1.2"]),
+        ("METHOD=DIRECTmf", &[",", ",,0.02"]),
+    ];
+    let columns = |row: &str| {
+        row.trim_end_matches([',', ' '])
+            .split(',')
+            .map(|field| match field.trim() {
+                "" => None,
+                value => Some(value.parse::<f64>().unwrap()),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (header, rows) in cases {
+        let input = format!(
+            "!SOLUTION, TYPE=STATIC\n!SOLVER, {header}\n100,1\n1e-6,1,0\n{}\n!END\n",
+            rows.join("\n"),
+        );
+        let imported = parsed(&input);
+        assert!(imported.import_issues.is_empty(), "{input}\n{:?}", imported.import_issues);
+        let mut setup = AnalysisSetup::default();
+        imported.merge_into(&mut setup);
+        crate::write_cnt_file(&path, &setup).unwrap();
+
+        let output = std::fs::read_to_string(&path).unwrap();
+        let (_, solver_card) = output.split_once("!SOLVER,").unwrap();
+        let mut lines = solver_card.lines();
+        let exported_header = lines.next().unwrap();
+        for parameter in header.split(", ") {
+            assert!(
+                exported_header.split(',').any(|field| field.trim() == parameter),
+                "{output}",
+            );
+        }
+        let written = lines
+            .take_while(|line| !line.trim_start().starts_with('!'))
+            .filter(|line| !line.trim().is_empty())
+            .skip(2)
+            .map(columns)
+            .collect::<Vec<_>>();
+        let expected = rows.iter().map(|row| columns(row)).collect::<Vec<_>>();
+        assert_eq!(written, expected, "{output}");
+
+        let reloaded = load_cnt_file(&path, &mesh, 0).unwrap();
+        assert!(reloaded.import_issues.is_empty(), "{output}\n{:?}", reloaded.import_issues);
+        assert_eq!(reloaded.solver.unwrap(), setup.solver, "{output}");
+    }
+}
+
+#[test]
 fn linear_and_nonlinear_values_are_independent_in_both_card_orders() {
     let step = "!STEP, SUBSTEPS=8, MAXITER=27, CONVERG=2.3456789e-4\nBOUNDARY,1\nLOAD,1\n";
     let linear = "!SOLVER, METHOD=GMRES, PRECOND=1, ITERLOG=YES, TIMELOG=YES\n!! comment\n432,1\n1.2345679e-9,1,0\n";

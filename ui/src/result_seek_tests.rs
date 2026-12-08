@@ -22,6 +22,7 @@ fn setup(count: usize, modal: bool, scale: f32) -> (App, Entity, Entity) {
     ];
     results.activate_first();
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(results)
         .init_resource::<PlaybackState>()
         .init_resource::<Time>()

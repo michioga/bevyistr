@@ -436,6 +436,66 @@ fn installed_frontistr_workflow_direct() {
 }
 
 #[test]
+#[ignore = "Requires FrontISTR 6.0 with ML and LAPACK"]
+fn installed_frontistr_advanced_solver_option_rows() {
+    use fem_core::{LinearSolverMethod, SolverOptionKind};
+
+    let input = tempfile::tempdir().unwrap();
+    write_reference_project(input.path());
+    for (method, preconditioner, kind) in [
+        (LinearSolverMethod::Cg, 5, SolverOptionKind::MlAmg),
+        (LinearSolverMethod::Cg, 22, SolverOptionKind::SaAmg),
+        (LinearSolverMethod::DirectMf, 1, SolverOptionKind::DirectMf),
+    ] {
+        let output = tempfile::tempdir().unwrap();
+        let run = installed_run(SolverLaunchMode::Direct);
+        let (mut app, button, _) = load_project(input.path(), output.path(), run);
+        let expected = {
+            let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+            let solver = &mut setup.solver;
+            solver.solver_method = method;
+            solver.preconditioner = preconditioner;
+            solver.preconditioner_log_level = Some(1);
+            let options = solver.options_mut(kind);
+            match kind {
+                SolverOptionKind::MlAmg => {
+                    options.integers[0] = Some(1);
+                    options.integers[2] = Some(1);
+                    options.integers[5] = Some(2);
+                }
+                SolverOptionKind::SaAmg => {
+                    options.integers[0] = Some(2);
+                    options.integers[3] = Some(8);
+                    options.integers[5] = Some(2);
+                    options.reals[0] = Some(0.0);
+                    options.reals[2] = Some(1.1);
+                }
+                SolverOptionKind::DirectMf => {
+                    options.integers[0] = Some(1);
+                    options.integers[2] = Some(0);
+                    options.integers[3] = Some(2);
+                    options.integers[4] = Some(64);
+                    options.reals[2] = Some(0.01);
+                }
+            }
+            options.clone()
+        };
+
+        println!("FrontISTR 6.0 with {kind:?}");
+        solve_and_check(&mut app, button, NODAL_FORCE, 60);
+        let model = app.world().resource::<FemModel>();
+        let reloaded =
+            hecmw::load_cnt_file(output.path().join("bar.cnt"), &model.meshes[0], 0).unwrap();
+        assert!(reloaded.import_issues.is_empty(), "{:?}", reloaded.import_issues);
+        let solver = reloaded.solver.unwrap();
+        assert_eq!(solver.solver_method, method);
+        assert_eq!(solver.active_option_kind(), Some(kind));
+        assert_eq!(solver.options(kind), &expected);
+        assert_eq!(solver.preconditioner_log_level, Some(1));
+    }
+}
+
+#[test]
 #[ignore = "Requires installed FrontISTR"]
 fn installed_frontistr_bicgstab_scaling() {
     let input = tempfile::tempdir().unwrap();

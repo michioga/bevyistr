@@ -1,13 +1,17 @@
 //! Snapshot-based, asynchronous CSV export. Never changes result/setup state.
-use crate::{ButtonInteraction, InteractionButton};
+use crate::ButtonInteraction;
 use crate::{
     layout::SidebarPage,
     probe_history_data::{Sample, samples},
     result_probe_pin::{ProbePin, Target},
 };
+use crate::{
+    result_probe_pin::probe_action_button,
+    ui_font::{ButtonIcon, button_text_scene},
+};
 use bevy::{
     prelude::*,
-    ui_widgets::{Activate, Button as WidgetButton},
+    ui_widgets::Activate,
 };
 use fem_core::FemResultSet;
 use std::{
@@ -233,50 +237,28 @@ fn activate(
     }
 }
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct ExportButton;
 #[derive(Component)]
 pub(crate) struct ExportStatus;
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            InteractionButton,
-            WidgetButton,
-            ExportButton,
-            bevy::input_focus::tab_navigation::TabIndex(0),
-            Node {
-                width: percent(100),
-                min_height: px(26),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(4)),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.10, 0.14, 0.17)),
-            BorderColor::all(Color::srgb(0.35, 0.55, 0.62)),
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(bsn! {
+            @probe_action_button(ButtonIcon::Save, "Export pinned history CSV...")
+            ExportButton
+            on(activate)
+        })
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(button_text_scene(
+            "Pin a result to export its history.",
+            10.0,
+            Color::srgb(0.8, 0.88, 0.92),
         ))
-        .observe(activate)
-        .with_children(|button| {
-            crate::ui_font::button_label(
-                button,
-                crate::ui_font::ButtonIcon::Save,
-                "Export pinned history CSV...",
-                11.0,
-                Color::WHITE,
-            );
-        });
-    parent.spawn((
-        ExportStatus,
-        Text::new("Pin a result to export its history."),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.8, 0.88, 0.92)),
-    ));
+        .insert((ChildOf(panel), ExportStatus));
 }
 
 pub(crate) fn update(
@@ -535,6 +517,7 @@ mod tests {
     #[test]
     fn ui_disables_without_target_and_reports_cancel_error_and_disconnect() {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.insert_resource(SidebarPage::Results)
             .init_resource::<ProbePin>()
             .insert_resource(results())
@@ -605,6 +588,7 @@ mod tests {
     fn real_widget_click_starts_one_export_and_cancel_keeps_results() {
         use std::time::{Duration, Instant};
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.add_plugins(bevy::ui_widgets::ButtonPlugin)
             .insert_resource(SidebarPage::Results)
             .insert_resource(ProbePin::for_test(1, target()))

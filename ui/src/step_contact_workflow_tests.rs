@@ -42,6 +42,7 @@ fn check_step_contact_workflow(input: &tempfile::TempDir, output: &tempfile::Tem
     let second = input.path().join("mate.step");
     std::fs::copy(&first, &second).unwrap();
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.init_resource::<MeshLoadRequest>()
         .init_resource::<PendingCntLoad>()
         .init_resource::<MeshLoadStatus>()

@@ -1,9 +1,10 @@
 //! Contact definition, automatic candidate detection, and review UI.
 
+use crate::{ButtonInteraction, InteractionButton};
 use crate::ui_font::{ButtonIcon, button_label};
 use bevy::ui_widgets::ScrollArea;
-use crate::{ButtonInteraction, InteractionButton};
-use crate::layout::{SidebarPage};
+use crate::layout::ChildSceneExt;
+use crate::layout::SidebarPage;
 use crate::measurement::{MeasurementBoxState, MeasurementTarget};
 use crate::slider::{SliderConfig, SliderId, SliderState, SliderTrack, spawn_slider};
 use bevy::prelude::*;
@@ -110,7 +111,7 @@ pub(crate) struct ContactPenaltyControls;
 #[derive(Component)]
 pub(crate) struct ContactPenaltyToggleButton;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct ContactPenaltyToggleLabel;
 
 #[derive(Component, Debug, Clone, Copy)]
@@ -156,7 +157,7 @@ pub(crate) struct ContactCandidateActionButton(pub ContactCandidateAction);
 #[derive(Component)]
 pub(crate) struct ContactGhostToggleButton;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct ContactGhostToggleLabel;
 
 #[derive(Component)]
@@ -175,28 +176,25 @@ pub(crate) struct DefinedContactButton(pub usize);
 pub(crate) struct ContactReviewControls;
 
 pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        Text::new("Defined contacts: 0"),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        ContactDefinitionsText,
-    ));
-    parent.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(4.0),
-            max_height: px(150.0),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollPosition::default(),
-        ScrollArea,
-        ContactDefinitionsListContainer,
-        Name::new("ContactDefinitionsListContainer"),
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Defined contacts: 0")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(ContactDefinitionsText);
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4.0),
+                max_height: px(150.0),
+                overflow: Overflow::scroll_y(),
+            }
+            ~{ScrollArea}
+            Name::new("ContactDefinitionsListContainer")
+        })
+        .insert((ScrollPosition::default(), ContactDefinitionsListContainer));
     contact_hint(
         parent,
         "Click a pair to review: master = blue, slave = orange",
@@ -204,15 +202,16 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
     contact_subheading(parent, "NEW CONTACT — TOPOLOGY");
 
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+            }
+        })
         .with_children(|row| {
             for (index, kind) in ContactPairKind::ALL.into_iter().enumerate() {
                 let (radius, border) = segment_style(index == 0, index == 1);
-                row.spawn((
-                    InteractionButton,
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         flex_grow: 1.0,
                         height: px(26.0),
@@ -220,39 +219,36 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border,
                         border_radius: radius,
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    ContactPairKindButton(kind),
-                    Name::new(format!("ContactPairKind_{}", kind.label())),
-                ))
-                .with_child((
-                    Text::new(kind.label()),
-                    TextFont {
-                        font_size: FontSize::Px(10.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new(format!("ContactPairKind_{}", kind.label()))
+                    Children [
+                        Text::new(kind.label())
+                        TextFont { font_size: FontSize::Px(10.5) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(ContactPairKindButton(kind));
             }
         });
 
     contact_subheading(parent, "BEHAVIOR");
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
+        })
         .with_children(|row| {
             for (contact_type, label) in [
                 (ContactType::SmallSliding, "Small"),
                 (ContactType::FiniteSliding, "Finite"),
                 (ContactType::Tied, "Tied"),
             ] {
-                row.spawn((
-                    InteractionButton,
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         flex_grow: 1.0,
                         height: px(25.0),
@@ -260,34 +256,29 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    ContactBehaviorButton(contact_type),
-                    Name::new(format!("ContactBehavior_{label}")),
-                ))
-                .with_child((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(10.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new(format!("ContactBehavior_{label}"))
+                    Children [
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(10.0) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(ContactBehaviorButton(contact_type));
             }
         });
 
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5.0),
-                ..default()
-            },
-            ContactSlidingParameterControls,
-            Name::new("ContactSlidingParameterControls"),
-        ))
+            }
+            Name::new("ContactSlidingParameterControls")
+        })
+        .insert(ContactSlidingParameterControls)
         .with_children(|parameters| {
             spawn_slider(
                 parameters,
@@ -308,8 +299,8 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
                 "EditContactFrictionButton",
             );
             parameters
-                .spawn((
-                    InteractionButton,
+                .spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         width: percent(100.0),
                         height: px(25.0),
@@ -317,33 +308,28 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    ContactPenaltyToggleButton,
-                    Name::new("ContactPenaltyToggleButton"),
-                ))
-                .with_child((
-                    Text::new("Penalty factor: AUTO"),
-                    TextFont {
-                        font_size: FontSize::Px(10.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                    ContactPenaltyToggleLabel,
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new("ContactPenaltyToggleButton")
+                    Children [
+                        Text::new("Penalty factor: AUTO")
+                        TextFont { font_size: FontSize::Px(10.0) }
+                        TextColor(TEXT_MAIN)
+                        ~{ContactPenaltyToggleLabel}
+                    ]
+                })
+                .insert(ContactPenaltyToggleButton);
             parameters
-                .spawn((
+                .spawn_scene(bsn! {
                     Node {
                         display: Display::None,
                         flex_direction: FlexDirection::Column,
                         row_gap: px(5.0),
-                        ..default()
-                    },
-                    ContactPenaltyControls,
-                    Name::new("ContactPenaltyControls"),
-                ))
+                    }
+                    Name::new("ContactPenaltyControls")
+                })
+                .insert(ContactPenaltyControls)
                 .with_children(|penalty| {
                     spawn_slider(
                         penalty,
@@ -369,11 +355,12 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
     crate::selection_ui::spawn_contact_sets_ui(parent);
 
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             contact_action_button(
                 row,
@@ -390,15 +377,13 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
                 "CaptureContactMasterButton",
             );
         });
-    parent.spawn((
-        Text::new("Slave: not set   Master: not set"),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        ContactDraftStatusText,
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Slave: not set   Master: not set")
+            TextFont { font_size: FontSize::Px(10.0) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(ContactDraftStatusText);
     contact_action_button(
         parent,
         "3  Create Contact Pair",
@@ -463,30 +448,27 @@ pub(crate) fn spawn_contact_detection_ui(parent: &mut ChildSpawnerCommands) {
 }
 
 pub(crate) fn spawn_contact_review_ui(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        Text::new("No candidates — run Detect Contact Candidates"),
-        TextFont {
-            font_size: FontSize::Px(11.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        ContactCandidateText,
-    ));
     parent
-        .spawn((
+        .spawn_scene(bsn! {
+            Text::new("No candidates — run Detect Contact Candidates")
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(ContactCandidateText);
+    parent
+        .spawn_scene(bsn! {
             Node {
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
                 row_gap: px(7.0),
-                ..default()
-            },
-            ContactReviewControls,
-            Name::new("ContactReviewControls"),
-        ))
+            }
+            Name::new("ContactReviewControls")
+        })
+        .insert(ContactReviewControls)
         .with_children(|review| {
             review
-                .spawn((
-                    InteractionButton,
+                .spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         width: percent(100.0),
                         height: px(28.0),
@@ -494,28 +476,25 @@ pub(crate) fn spawn_contact_review_ui(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(5.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_ACTIVE),
-                    BorderColor::all(ACTIVE_BORDER),
-                    ContactGhostToggleButton,
-                    Name::new("ContactGhostToggleButton"),
-                ))
-                .with_child((
-                    Text::new("Ghost others: ON"),
-                    TextFont {
-                        font_size: FontSize::Px(10.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                    ContactGhostToggleLabel,
-                ));
+                    }
+                    BackgroundColor(BUTTON_ACTIVE)
+                    BorderColor::all(ACTIVE_BORDER)
+                    Name::new("ContactGhostToggleButton")
+                    Children [
+                        Text::new("Ghost others: ON")
+                        TextFont { font_size: FontSize::Px(10.5) }
+                        TextColor(TEXT_MAIN)
+                        ~{ContactGhostToggleLabel}
+                    ]
+                })
+                .insert(ContactGhostToggleButton);
             review
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(6.0),
-                    ..default()
-                },))
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: px(6.0),
+                    }
+                })
                 .with_children(|row| {
                     contact_action_button(
                         row,
@@ -544,11 +523,12 @@ pub(crate) fn spawn_contact_review_ui(parent: &mut ChildSpawnerCommands) {
                 },
             );
             review
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(6.0),
-                    ..default()
-                },))
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: px(6.0),
+                    }
+                })
                 .with_children(|row| {
                     contact_action_button(
                         row,
@@ -557,8 +537,8 @@ pub(crate) fn spawn_contact_review_ui(parent: &mut ChildSpawnerCommands) {
                         ContactCandidateActionButton(ContactCandidateAction::Reject),
                         "RejectContactCandidateButton",
                     );
-                    row.spawn((
-                        InteractionButton,
+                    row.spawn_scene(bsn! {
+                        InteractionButton
                         Node {
                             flex_grow: 1.0,
                             height: px(28.0),
@@ -566,13 +546,12 @@ pub(crate) fn spawn_contact_review_ui(parent: &mut ChildSpawnerCommands) {
                             align_items: AlignItems::Center,
                             border: UiRect::all(px(1.0)),
                             border_radius: BorderRadius::all(px(5.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BUTTON_NORMAL),
-                        BorderColor::all(PANEL_BORDER),
-                        AcceptContactButton,
-                        Name::new("AcceptContactButton"),
-                    ))
+                        }
+                        BackgroundColor(BUTTON_NORMAL)
+                        BorderColor::all(PANEL_BORDER)
+                        Name::new("AcceptContactButton")
+                    })
+                    .insert(AcceptContactButton)
                     .with_children(|button| {
                         let (_, label) = button_label(
                             button,
@@ -592,14 +571,11 @@ pub(crate) fn spawn_contact_review_ui(parent: &mut ChildSpawnerCommands) {
 }
 
 fn contact_subheading(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(9.2),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(9.2) }
+        TextColor(TEXT_MUTED)
+    });
 }
 
 fn contact_action_button(
@@ -610,8 +586,8 @@ fn contact_action_button(
     name: &'static str,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(28.0),
@@ -619,27 +595,23 @@ fn contact_action_button(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            marker,
-            Name::new(name),
-        ))
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(name)
+        })
+        .insert(marker)
         .with_children(|button| {
             button_label(button, icon, label, 11.5, TEXT_MAIN);
         });
 }
 
 fn contact_hint(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80)),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(10.0) }
+        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
+    });
 }
 
 fn segment_style(is_first: bool, is_last: bool) -> (BorderRadius, UiRect) {
@@ -1797,9 +1769,10 @@ pub(crate) fn rebuild_contact_definitions_list(
 }
 
 fn contact_definition_button(parent: &mut ChildSpawnerCommands, index: usize, label: &str) {
+    let label = label.to_owned();
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 width: percent(100.0),
                 min_height: px(42.0),
@@ -1807,21 +1780,17 @@ fn contact_definition_button(parent: &mut ChildSpawnerCommands, index: usize, la
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
                 align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            DefinedContactButton(index),
-            Name::new(format!("DefinedContact_{index}")),
-        ))
-        .with_child((
-            Text::new(label.to_string()),
-            TextFont {
-                font_size: FontSize::Px(10.0),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(format!("DefinedContact_{index}"))
+            Children [
+                Text::new(label.to_string())
+                TextFont { font_size: FontSize::Px(10.0) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(DefinedContactButton(index));
 }
 
 pub(crate) fn defined_contact_button_system(

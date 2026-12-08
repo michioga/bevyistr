@@ -1,6 +1,6 @@
 //! Draft-based multi-select popup for project output controls, not contours.
 use crate::InteractionButton;
-use crate::layout::{SidebarPage, SidebarPageContent, UiInputCapture};
+use crate::layout::{ChildSceneExt, SidebarPage, SidebarPageContent, UiInputCapture};
 use crate::ui_font::button_text_scene;
 use bevy::{
     input_focus::{
@@ -40,18 +40,6 @@ struct Apply(Entity);
 #[derive(Component, FromTemplate)]
 struct OutputItem;
 
-fn text(value: impl Into<String>) -> impl Bundle {
-    (
-        Text::new(value),
-        bevy::picking::Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-    )
-}
-
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
     crate::output_interval::spawn(parent);
     let panel = parent.target_entity();
@@ -87,10 +75,8 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                     .with_children(|button| {
                         crate::popup_trigger::content(
                             button,
-                            (
-                                text(format!("{} fields...", target.label())),
-                                OutputLabel(target),
-                            ),
+                            format!("{} fields...", target.label()),
+                            OutputLabel(target),
                             "Click to edit output fields. Apply commits; Esc cancels.",
                         );
                     });
@@ -226,9 +212,17 @@ fn spawn_popup(
         } else {
             "Imported advanced controls: read-only"
         };
-        content.spawn(text(format!("{} | {caption}", output.label(target))));
+        content.spawn_scene(button_text_scene(
+            format!("{} | {caption}", output.label(target)),
+            11.0,
+            Color::WHITE,
+        ));
         if editable {
-            content.spawn(text("Default = solver default, not OFF. Available fields depend on analysis / elements."));
+            content.spawn_scene(button_text_scene(
+                "Default = solver default, not OFF. Available fields depend on analysis / elements.",
+                11.0,
+                Color::WHITE,
+            ));
             content.commands()
                 .spawn_scene(bsn! {
                     ~{MenuItem}
@@ -247,9 +241,17 @@ fn spawn_popup(
                 spawn_quantity_row(content, popup, keyword, label);
             }
         } else {
-            content.spawn(text("GROUP / ACTION or extended syntax is preserved on export. Edit those cards in the CNT file."));
+            content.spawn_scene(button_text_scene(
+                "GROUP / ACTION or extended syntax is preserved on export. Edit those cards in the CNT file.",
+                11.0,
+                Color::WHITE,
+            ));
             for card in &control.cards {
-                content.spawn(text(format!("{}\n{}", card.header, card.lines.join("\n"))));
+                content.spawn_scene(button_text_scene(
+                    format!("{}\n{}", card.header, card.lines.join("\n")),
+                    11.0,
+                    Color::WHITE,
+                ));
             }
             content.commands()
                 .spawn_scene(bsn! {
@@ -285,14 +287,10 @@ fn spawn_quantity_row(
         })
         .insert(ChildOf(popup))
         .with_children(|row| {
-            row.spawn((
-                text(format!("{keyword}\n{label}")),
-                Node {
-                    flex_grow: 1.0,
-                    flex_basis: px(180),
-                    ..default()
-                },
-            ));
+            row.spawn_scene(bsn! {
+                @button_text_scene(format!("{keyword}\n{label}"), 11.0, Color::WHITE)
+                Node { flex_grow: 1.0, flex_basis: px(180) }
+            });
             let row_entity = row.target_entity();
             let mut commands = row.commands();
             for (value, label) in [(None, "Default"), (Some(true), "ON"), (Some(false), "OFF")] {

@@ -1,7 +1,8 @@
 //! Shared viewport selection controls, growth modes, previews, and groups.
 
-use bevy::ui_widgets::ScrollArea;
 use crate::{ButtonInteraction, InteractionButton};
+use bevy::ui_widgets::ScrollArea;
+use crate::layout::ChildSceneExt;
 use crate::layout::{RenderModeButton, SidebarPage};
 use crate::slider::{SliderId, SliderState, SliderTrack};
 use bevy::prelude::*;
@@ -121,31 +122,28 @@ pub(crate) enum SetsListContainer {
 }
 
 pub(crate) fn spawn_model_selection_ui(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        Text::new("Filter: Element   Selected: 0   Hover: none"),
-        TextFont {
-            font_size: FontSize::Px(11.5),
-            ..default()
-        },
-        TextColor(TEXT_MAIN),
-        SelectionStatsText,
-    ));
-    parent.spawn((
-        Text::new("Selected: 0  |  Hover: -"),
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::srgba(0.50, 0.78, 0.95, 0.90)),
-        SelectionInfoText,
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Filter: Element   Selected: 0   Hover: none")
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(TEXT_MAIN)
+        })
+        .insert(SelectionStatsText);
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Selected: 0  |  Hover: -")
+            TextFont { font_size: FontSize::Px(11.0) }
+            TextColor(Color::srgba(0.50, 0.78, 0.95, 0.90))
+        })
+        .insert(SelectionInfoText);
 
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             selection_action_button(
                 row,
@@ -179,22 +177,21 @@ pub(crate) fn spawn_contact_sets_ui(parent: &mut ChildSpawnerCommands) {
 }
 
 fn spawn_sets_list(parent: &mut ChildSpawnerCommands, scope: SetsListContainer) {
-    parent.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(4.0),
-            max_height: px(120.0),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollPosition::default(),
-        ScrollArea,
-        scope,
-        Name::new(match scope {
-            SetsListContainer::Model => "SetsListContainer",
-            SetsListContainer::Contact => "ContactSetsList",
-        }),
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4.0),
+                max_height: px(120.0),
+                overflow: Overflow::scroll_y(),
+            }
+            ~{ScrollArea}
+            Name::new(match scope {
+                SetsListContainer::Model => "SetsListContainer",
+                SetsListContainer::Contact => "ContactSetsList",
+            })
+        })
+        .insert((ScrollPosition::default(), scope));
 }
 
 fn selection_action_button(
@@ -204,8 +201,8 @@ fn selection_action_button(
     name: &'static str,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(28.0),
@@ -213,32 +210,25 @@ fn selection_action_button(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            marker,
-            Name::new(name),
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(11.5),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(name)
+            Children [
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(11.5) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(marker);
 }
 
 fn selection_hint(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80)),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(10.0) }
+        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
+    });
 }
 
 pub(crate) struct SelectionPageContext {
@@ -929,29 +919,27 @@ fn fill_sets_list(parent: &mut ChildSpawnerCommands, model: &FemModel, scope: Se
 }
 
 fn set_list_button(parent: &mut ChildSpawnerCommands, set_button: SetButton, label: &str) {
+    let name = format!("SetButton_{label}");
+    let label = label.to_owned();
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 width: percent(100.0),
                 padding: UiRect::axes(px(8.0), px(4.0)),
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            set_button,
-            Name::new(format!("SetButton_{label}")),
-        ))
-        .with_child((
-            Text::new(label.to_string()),
-            TextFont {
-                font_size: FontSize::Px(10.5),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(name)
+            Children [
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(10.5) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(set_button);
 }
 
 /// Selects every member of a clicked mesh set using the same modifier

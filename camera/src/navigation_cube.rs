@@ -30,10 +30,10 @@ type NavigationCameraFilter = (With<NavigationCubeCamera>, Without<MainViewportC
 #[derive(Component)]
 pub(crate) struct NavigationCubeCamera;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct NavigationCubeHitArea;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct NavigationCubeLabel;
 
 #[derive(Component)]
@@ -210,37 +210,32 @@ pub(crate) fn spawn_navigation_cube(
         }
     }
 
-    commands
-        .spawn((
-            Hovered::default(),
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(12.0),
-                top: px(12.0),
-                width: px(132.0),
-                height: px(146.0),
-                padding: UiRect::bottom(px(5.0)),
-                justify_content: JustifyContent::FlexEnd,
-                align_items: AlignItems::Center,
-                border: UiRect::all(px(1.0)),
-                border_radius: BorderRadius::all(px(8.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.025, 0.035, 0.045, 0.28)),
-            BorderColor::all(Color::srgba(0.40, 0.55, 0.64, 0.72)),
-            GlobalZIndex(80),
-            NavigationCubeHitArea,
-            Name::new("Navigation Cube input area"),
-        ))
-        .with_child((
-            Text::new("VIEW • face / edge / corner"),
-            TextFont {
-                font_size: FontSize::Px(9.0),
-                ..default()
-            },
-            TextColor(Color::srgb(0.72, 0.82, 0.88)),
-            NavigationCubeLabel,
-        ));
+    commands.spawn_scene(bsn! {
+        Hovered
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(12.0),
+            top: px(12.0),
+            width: px(132.0),
+            height: px(146.0),
+            padding: UiRect::bottom(px(5.0)),
+            justify_content: JustifyContent::FlexEnd,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(8.0)),
+        }
+        BackgroundColor(Color::srgba(0.025, 0.035, 0.045, 0.28))
+        BorderColor::all(Color::srgba(0.40, 0.55, 0.64, 0.72))
+        GlobalZIndex(80)
+        ~{NavigationCubeHitArea}
+        Name::new("Navigation Cube input area")
+        Children [
+            Text::new("VIEW • face / edge / corner")
+            TextFont { font_size: FontSize::Px(9.0) }
+            TextColor(Color::srgb(0.72, 0.82, 0.88))
+            ~{NavigationCubeLabel}
+        ]
+    });
 }
 
 fn spawn_cube_piece(

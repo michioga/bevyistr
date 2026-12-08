@@ -1,4 +1,3 @@
-use crate::{ButtonInteraction, InteractionButton};
 use crate::assembly_ui::spawn_assembly_ui;
 use crate::bc_loads_ui::{BoundaryLoadsListContainer, spawn_boundary_load_editor};
 use crate::contact_ui::{
@@ -18,9 +17,13 @@ use crate::selection_ui::{
 use crate::slider::{SliderConfig, SliderId, spawn_slider};
 use crate::solve_ui::spawn_solve_ui;
 use crate::step_import::StepImport;
-use bevy::prelude::*;
-use bevy::ui::ScrollPosition;
-use bevy::ui_widgets::{ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb};
+use crate::{ButtonInteraction, InteractionButton};
+use bevy::{
+    prelude::*,
+    scene::Scene,
+    ui::ScrollPosition,
+    ui_widgets::{ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb},
+};
 use fem_core::{SelectionLevel, UiPointerState, ViewportTool};
 use visualization::{VisualizationMode, VisualizationSettings};
 
@@ -154,9 +157,22 @@ impl SidebarPageContent {
     }
 }
 
+/// Spawns an inline scene as a child when the enclosing command queue is applied.
+pub(crate) trait ChildSceneExt {
+    fn spawn_scene(&mut self, scene: impl Scene) -> EntityCommands<'_>;
+}
+
+impl ChildSceneExt for ChildSpawnerCommands<'_> {
+    fn spawn_scene(&mut self, scene: impl Scene) -> EntityCommands<'_> {
+        let mut child = self.spawn_empty();
+        child.apply_scene(scene);
+        child
+    }
+}
+
 pub(crate) fn spawn_ui(mut commands: Commands) {
     commands
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(12.0),
@@ -171,29 +187,27 @@ pub(crate) fn spawn_ui(mut commands: Commands) {
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(7.0)),
                 overflow: Overflow::clip(),
-                ..default()
-            },
-            BackgroundColor(PANEL_BG),
-            BorderColor::all(PANEL_BORDER),
-            UiInputCapture,
-            Name::new("FemUiPanel"),
-        ))
+            }
+            BackgroundColor(PANEL_BG)
+            BorderColor::all(PANEL_BORDER)
+            Name::new("FemUiPanel")
+        })
+        .insert(UiInputCapture)
         .with_children(|panel| {
             // ── Title bar (fixed / not scrolled) ────────────────────────
             panel
-                .spawn((
+                .spawn_scene(bsn! {
                     Node {
                         padding: UiRect::axes(px(12.0), px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.08, 0.11, 0.14, 0.98)),
-                ))
+                    }
+                    BackgroundColor(Color::srgba(0.08, 0.11, 0.14, 0.98))
+                })
                 .with_children(|bar| {
-                    bar.spawn((
-                        Text::new(concat!("bevyistr v", env!("CARGO_PKG_VERSION"))),
-                        crate::ui_font::heading_font(13.0),
-                        TextColor(Color::srgb(0.78, 0.88, 0.96)),
-                    ));
+                    bar.spawn_scene(bsn! {
+                        Text::new(concat!("bevyistr v", env!("CARGO_PKG_VERSION")))
+                        TextColor(Color::srgb(0.78, 0.88, 0.96))
+                    })
+                    .insert(crate::ui_font::heading_font(13.0));
                 });
             divider(panel);
 
@@ -206,11 +220,12 @@ pub(crate) fn spawn_ui(mut commands: Commands) {
             divider(panel);
 
             panel
-                .spawn(Node {
-                    width: percent(100),
-                    flex_grow: 1.0,
-                    min_height: px(0.0),
-                    ..default()
+                .spawn_scene(bsn! {
+                    Node {
+                        width: percent(100),
+                        flex_grow: 1.0,
+                        min_height: px(0.0),
+                    }
                 })
                 .with_children(spawn_sidebar_content);
         });
@@ -218,20 +233,18 @@ pub(crate) fn spawn_ui(mut commands: Commands) {
 
 fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
     let scroll_area = panel
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
                 flex_grow: 1.0,
                 flex_basis: px(0.0),
                 min_width: px(0.0),
-                ..default()
-            },
-            ScrollPosition::default(),
-            PanelScrollArea,
-            ScrollArea,
-            Name::new("PanelScrollArea"),
-        ))
+            }
+            ~{ScrollArea}
+            Name::new("PanelScrollArea")
+        })
+        .insert((ScrollPosition::default(), PanelScrollArea))
         .with_children(|panel| {
             sidebar_page_group(
                 panel,
@@ -321,32 +334,29 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
 
                         spawn_materials_ui(sec);
 
-                        sec.spawn((
-                            Text::new("Boundary conditions & loads:"),
-                            TextFont {
-                                font_size: FontSize::Px(9.5),
-                                ..default()
-                            },
-                            TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90)),
+                        sec.spawn_scene(bsn! {
+                            Text::new("Boundary conditions & loads:")
+                            TextFont { font_size: FontSize::Px(9.5) }
+                            TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
                             Node {
                                 margin: UiRect::top(px(4.0)),
-                                ..default()
-                            },
-                            SidebarPageContent::page(SidebarPage::Loads),
-                        ));
-                        sec.spawn((
+                            }
+                        })
+                        .insert(SidebarPageContent::page(SidebarPage::Loads));
+                        sec.spawn_scene(bsn! {
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 row_gap: px(3.0),
                                 max_height: px(90.0),
                                 overflow: Overflow::scroll_y(),
-                                ..default()
-                            },
+                            }
+                            ~{ScrollArea}
+                            Name::new("BoundaryLoadsListContainer")
+                        })
+                        .insert((
                             ScrollPosition::default(),
-                            ScrollArea,
                             BoundaryLoadsListContainer,
                             SidebarPageContent::page(SidebarPage::Loads),
-                            Name::new("BoundaryLoadsListContainer"),
                         ));
 
                         // ── Solver settings ──────────────────────────────────────
@@ -365,17 +375,16 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                         crate::result_open::spawn(sec);
                         crate::result_menu::spawn(sec);
                         crate::result_section_ui::spawn(sec);
-                        sec.spawn((
+                        sec.spawn_scene(bsn! {
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 row_gap: px(8.0),
                                 margin: UiRect::top(px(4.0)),
-                                ..default()
-                            },
-                            Visibility::Hidden,
-                            ResultSliderSection,
-                            Name::new("ResultSliderSection"),
-                        ))
+                            }
+                            ~{Visibility::Hidden}
+                            Name::new("ResultSliderSection")
+                        })
+                        .insert(ResultSliderSection)
                         .with_children(|sliders| {
                             spawn_slider(
                                 sliders,
@@ -402,22 +411,24 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                                 },
                             );
                             crate::result_seek::spawn_speed_hint(sliders);
-                            sliders.spawn((
-                                crate::result_menu::DeformationScaleSection,
-                                Node { flex_direction: FlexDirection::Column, ..default() },
-                            )).with_children(|scale| {
-                                spawn_slider(
-                                    scale,
-                                    SliderConfig {
-                                        width: 270.0,
-                                        min: 0.0,
-                                        max: 20.0,
-                                        value: 1.0,
-                                        label: "Deform scale",
-                                        id: SliderId::DeformScale,
-                                    },
-                                );
-                            });
+                            sliders
+                                .spawn_scene(bsn! {
+                                    Node { flex_direction: FlexDirection::Column, }
+                                })
+                                .insert(crate::result_menu::DeformationScaleSection)
+                                .with_children(|scale| {
+                                    spawn_slider(
+                                        scale,
+                                        SliderConfig {
+                                            width: 270.0,
+                                            min: 0.0,
+                                            max: 20.0,
+                                            value: 1.0,
+                                            label: "Deform scale",
+                                            id: SliderId::DeformScale,
+                                        },
+                                    );
+                                });
                         });
                     });
                 },
@@ -431,36 +442,37 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
 
 fn spawn_sidebar_navigation(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4.0),
                 padding: UiRect::axes(px(10.0), px(7.0)),
-                ..default()
-            },
-            Name::new("SidebarNavigation"),
-        ))
+            }
+            Name::new("SidebarNavigation")
+        })
         .with_children(|nav| {
-            nav.spawn((Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: px(4.0),
-                ..default()
-            },))
-                .with_children(|row| {
-                    sidebar_page_button(row, SidebarPage::Model, "Model");
-                    sidebar_page_button(row, SidebarPage::Contact, "Contact");
-                    sidebar_page_button(row, SidebarPage::Loads, "BC / Loads");
-                });
-            nav.spawn((Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: px(4.0),
-                ..default()
-            },))
-                .with_children(|row| {
-                    sidebar_page_button(row, SidebarPage::Materials, "Materials");
-                    sidebar_page_button(row, SidebarPage::Solve, "Solve");
-                    sidebar_page_button(row, SidebarPage::Results, "Results");
-                });
+            nav.spawn_scene(bsn! {
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(4.0),
+                }
+            })
+            .with_children(|row| {
+                sidebar_page_button(row, SidebarPage::Model, "Model");
+                sidebar_page_button(row, SidebarPage::Contact, "Contact");
+                sidebar_page_button(row, SidebarPage::Loads, "BC / Loads");
+            });
+            nav.spawn_scene(bsn! {
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(4.0),
+                }
+            })
+            .with_children(|row| {
+                sidebar_page_button(row, SidebarPage::Materials, "Materials");
+                sidebar_page_button(row, SidebarPage::Solve, "Solve");
+                sidebar_page_button(row, SidebarPage::Results, "Results");
+            });
         });
 }
 
@@ -469,35 +481,32 @@ fn spawn_sidebar_navigation(parent: &mut ChildSpawnerCommands) {
 /// defining contacts, loads, materials, solver settings, or reviewing results.
 fn spawn_view_toolbar(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(3.0),
                 padding: UiRect::axes(px(10.0), px(4.0)),
-                ..default()
-            },
-            Name::new("ViewToolbar"),
-        ))
+            }
+            Name::new("ViewToolbar")
+        })
         .with_children(|toolbar| {
-            toolbar.spawn((
-                Text::new("VIEW"),
-                TextFont {
-                    font_size: FontSize::Px(9.2),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
+            toolbar.spawn_scene(bsn! {
+                Text::new("VIEW")
+                TextFont { font_size: FontSize::Px(9.2) }
+                TextColor(TEXT_MUTED)
+            });
             toolbar
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    ..default()
-                },))
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                    }
+                })
                 .with_children(|row| {
                     let count = VisualizationMode::ALL.len();
                     for (index, mode) in VisualizationMode::ALL.iter().enumerate() {
                         let (radius, border) = segment_style(index == 0, index + 1 == count);
-                        row.spawn((
-                            InteractionButton,
+                        row.spawn_scene(bsn! {
+                            InteractionButton
                             Node {
                                 flex_grow: 1.0,
                                 height: px(26.0),
@@ -505,32 +514,25 @@ fn spawn_view_toolbar(parent: &mut ChildSpawnerCommands) {
                                 align_items: AlignItems::Center,
                                 border,
                                 border_radius: radius,
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            RenderModeButton { mode: *mode },
-                            Name::new(format!("RenderMode_{}", mode.label())),
-                        ))
-                        .with_child((
-                            Text::new(mode.label()),
-                            TextFont {
-                                font_size: FontSize::Px(10.5),
-                                ..default()
-                            },
-                            TextColor(TEXT_MAIN),
-                        ));
+                            }
+                            BackgroundColor(BUTTON_NORMAL)
+                            BorderColor::all(PANEL_BORDER)
+                            Name::new(format!("RenderMode_{}", mode.label()))
+                            Children [
+                                Text::new(mode.label())
+                                TextFont { font_size: FontSize::Px(10.5) }
+                                TextColor(TEXT_MAIN)
+                            ]
+                        })
+                        .insert(RenderModeButton { mode: *mode });
                     }
                 });
             spawn_material_color_controls(toolbar);
-            toolbar.spawn((
-                Text::new("Right drag: orbit | Middle drag: pan\nWheel: zoom | Shift + right/middle drag: snap"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
+            toolbar.spawn_scene(bsn! {
+                Text::new("Right drag: orbit | Middle drag: pan\nWheel: zoom | Shift + right/middle drag: snap")
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(TEXT_MUTED)
+            });
         });
 }
 
@@ -543,37 +545,34 @@ fn spawn_selection_level_bar(parent: &mut ChildSpawnerCommands) {
     ];
 
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4.0),
                 padding: UiRect::axes(px(10.0), px(4.0)),
-                ..default()
-            },
-            SelectionToolbar,
-            Name::new("SelectionToolbar"),
-        ))
+            }
+            Name::new("SelectionToolbar")
+        })
+        .insert(SelectionToolbar)
         .with_children(|toolbar| {
-            toolbar.spawn((
-                Text::new("SELECT TARGET — MODEL"),
-                TextFont {
-                    font_size: FontSize::Px(9.2),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-                SelectionContextText,
-            ));
+            toolbar.spawn_scene(bsn! {
+                Text::new("SELECT TARGET — MODEL")
+                TextFont { font_size: FontSize::Px(9.2) }
+                TextColor(TEXT_MUTED)
+            })
+            .insert(SelectionContextText);
             toolbar
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    ..default()
-                },))
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                    }
+                })
                 .with_children(|row| {
                     let count = levels.len();
-                    for (index, (level, label)) in levels.iter().enumerate() {
+                    for (index, (level, label)) in levels.into_iter().enumerate() {
                         let (radius, border) = segment_style(index == 0, index == count - 1);
-                        row.spawn((
-                            InteractionButton,
+                        row.spawn_scene(bsn! {
+                            InteractionButton
                             Node {
                                 flex_grow: 1.0,
                                 height: px(26.0),
@@ -581,60 +580,53 @@ fn spawn_selection_level_bar(parent: &mut ChildSpawnerCommands) {
                                 align_items: AlignItems::Center,
                                 border,
                                 border_radius: radius,
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            SelectionLevelButton { level: *level },
-                            Name::new(format!("SelectionLevel_{label}")),
-                        ))
-                        .with_child((
-                            Text::new(*label),
-                            TextFont {
-                                font_size: FontSize::Px(10.5),
-                                ..default()
-                            },
-                            TextColor(TEXT_MAIN),
-                        ));
+                            }
+                            BackgroundColor(BUTTON_NORMAL)
+                            BorderColor::all(PANEL_BORDER)
+                            Name::new(format!("SelectionLevel_{label}"))
+                            Children [
+                                Text::new(label)
+                                TextFont { font_size: FontSize::Px(10.5) }
+                                TextColor(TEXT_MAIN)
+                            ]
+                        })
+                        .insert(SelectionLevelButton { level });
                     }
                 });
 
             toolbar
-                .spawn((
+                .spawn_scene(bsn! {
                     Node {
                         flex_direction: FlexDirection::Column,
                         row_gap: px(4.0),
                         width: percent(100.0),
-                        ..default()
-                    },
-                    Visibility::Visible,
-                    SurfaceSelectionControls,
-                    Name::new("SurfaceSelectionControls"),
-                ))
+                    }
+                    ~{Visibility::Visible}
+                    Name::new("SurfaceSelectionControls")
+                })
+                .insert(SurfaceSelectionControls)
                 .with_children(|surface| {
-                    surface.spawn((
-                        Text::new("SURFACE GROWTH — FACE / ELEMENT"),
-                        TextFont {
-                            font_size: FontSize::Px(9.2),
-                            ..default()
-                        },
-                        TextColor(TEXT_MUTED),
-                    ));
+                    surface.spawn_scene(bsn! {
+                        Text::new("SURFACE GROWTH — FACE / ELEMENT")
+                        TextFont { font_size: FontSize::Px(9.2) }
+                        TextColor(TEXT_MUTED)
+                    });
                     surface
-                        .spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            column_gap: px(4.0),
-                            width: percent(100.0),
-                            ..default()
-                        },))
+                        .spawn_scene(bsn! {
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: px(4.0),
+                                width: percent(100.0),
+                            }
+                        })
                         .with_children(|row| {
                             for mode in [
                                 SurfaceSelectionMode::Single,
                                 SurfaceSelectionMode::Coplanar,
                                 SurfaceSelectionMode::Smooth,
                             ] {
-                                row.spawn((
-                                    InteractionButton,
+                                row.spawn_scene(bsn! {
+                                    InteractionButton
                                     Node {
                                         flex_grow: 1.0,
                                         padding: UiRect::axes(px(6.0), px(4.0)),
@@ -642,32 +634,27 @@ fn spawn_selection_level_bar(parent: &mut ChildSpawnerCommands) {
                                         border_radius: BorderRadius::all(px(5.0)),
                                         justify_content: JustifyContent::Center,
                                         align_items: AlignItems::Center,
-                                        ..default()
-                                    },
-                                    BackgroundColor(BUTTON_NORMAL),
-                                    BorderColor::all(PANEL_BORDER),
-                                    SurfaceSelectionModeButton { mode },
-                                    Name::new(format!("SurfaceSelection_{}", mode.label())),
-                                ))
-                                .with_child((
-                                    Text::new(mode.label()),
-                                    TextFont {
-                                        font_size: FontSize::Px(10.5),
-                                        ..default()
-                                    },
-                                    TextColor(TEXT_MAIN),
-                                ));
+                                    }
+                                    BackgroundColor(BUTTON_NORMAL)
+                                    BorderColor::all(PANEL_BORDER)
+                                    Name::new(format!("SurfaceSelection_{}", mode.label()))
+                                    Children [
+                                        Text::new(mode.label())
+                                        TextFont { font_size: FontSize::Px(10.5) }
+                                        TextColor(TEXT_MAIN)
+                                    ]
+                                })
+                                .insert(SurfaceSelectionModeButton { mode });
                             }
                         });
                     surface
-                        .spawn((
+                        .spawn_scene(bsn! {
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 display: Display::None,
-                                ..default()
-                            },
-                            SurfaceAngleControls,
-                        ))
+                            }
+                        })
+                        .insert(SurfaceAngleControls)
                         .with_children(|controls| {
                             spawn_slider(
                                 controls,
@@ -681,42 +668,32 @@ fn spawn_selection_level_bar(parent: &mut ChildSpawnerCommands) {
                                 },
                             );
                         });
-                    surface.spawn((
+                    surface.spawn_scene(bsn! {
                         Text::new(
-                            "Element keeps volume targets; growth follows the visible surface",
-                        ),
-                        TextFont {
-                            font_size: FontSize::Px(9.4),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80)),
-                        SurfaceSelectionHint,
-                    ));
+                                                    "Element keeps volume targets; growth follows the visible surface",
+                                                )
+                        TextFont { font_size: FontSize::Px(9.4) }
+                        TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
+                    })
+                    .insert(SurfaceSelectionHint);
                 });
 
-            toolbar.spawn((
-                Text::new("Node / Edge use Single; double/triple click expands connectivity"),
-                TextFont {
-                    font_size: FontSize::Px(9.4),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.58, 0.70, 0.76, 0.88)),
+            toolbar.spawn_scene(bsn! {
+                Text::new("Node / Edge use Single; double/triple click expands connectivity")
+                TextFont { font_size: FontSize::Px(9.4) }
+                TextColor(Color::srgba(0.58, 0.70, 0.76, 0.88))
                 Node {
                     display: Display::None,
-                    ..default()
-                },
-                SurfaceSelectionUnavailableHint,
-            ));
+                }
+            })
+            .insert(SurfaceSelectionUnavailableHint);
 
-            toolbar.spawn((
-                Text::new("Action: REPLACE — click or drag starts a new selection"),
-                TextFont {
-                    font_size: FontSize::Px(10.2),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.50, 0.78, 0.95, 0.95)),
-                SelectionOperationHint,
-            ));
+            toolbar.spawn_scene(bsn! {
+                Text::new("Action: REPLACE — click or drag starts a new selection")
+                TextFont { font_size: FontSize::Px(10.2) }
+                TextColor(Color::srgba(0.50, 0.78, 0.95, 0.95))
+            })
+            .insert(SelectionOperationHint);
         });
 }
 
@@ -731,8 +708,8 @@ fn sidebar_page_button(parent: &mut ChildSpawnerCommands, page: SidebarPage, lab
         SidebarPage::Results => ButtonIcon::Chart,
     };
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(26.0),
@@ -740,13 +717,12 @@ fn sidebar_page_button(parent: &mut ChildSpawnerCommands, page: SidebarPage, lab
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            SidebarPageButton { page },
-            Name::new(format!("SidebarPage_{label}")),
-        ))
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(format!("SidebarPage_{label}"))
+        })
+        .insert(SidebarPageButton { page })
         .with_children(|button| {
             crate::ui_font::button_label(button, icon, label, 10.5, TEXT_MAIN);
         });
@@ -759,15 +735,14 @@ fn sidebar_page_group(
     children_fn: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 display: sidebar_page_display(pages, SidebarPage::Model),
-                ..default()
-            },
-            pages,
-            Name::new(name),
-        ))
+            }
+            Name::new(name)
+        })
+        .insert(pages)
         .with_children(children_fn);
 }
 
@@ -780,14 +755,13 @@ fn sidebar_page_display(pages: SidebarPageContent, page: SidebarPage) -> Display
 }
 
 fn divider(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
+    parent.spawn_scene(bsn! {
         Node {
             width: Val::Percent(100.0),
             height: px(1.0),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.28, 0.34, 0.38, 0.60)),
-    ));
+        }
+        BackgroundColor(Color::srgba(0.28, 0.34, 0.38, 0.60))
+    });
 }
 
 fn section(
@@ -796,21 +770,20 @@ fn section(
     children_fn: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(7.0),
                 padding: UiRect::axes(px(12.0), px(10.0)),
-                ..default()
-            },
-            Name::new(format!("Section_{title}")),
-        ))
+            }
+            Name::new(format!("Section_{title}"))
+        })
         .with_children(|sec| {
-            sec.spawn((
-                Text::new(title),
-                crate::ui_font::heading_font(9.5),
-                TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90)),
-            ));
+            sec.spawn_scene(bsn! {
+                Text::new(title)
+                TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
+            })
+            .insert(crate::ui_font::heading_font(9.5));
             children_fn(sec);
         });
 }
@@ -913,26 +886,26 @@ pub(crate) fn update_sidebar_page_visibility(
 
 /// Adds a narrow scrollbar along the right edge of a scroll area's parent.
 pub(crate) fn spawn_vertical_scrollbar(parent: &mut ChildSpawnerCommands, target: Entity) {
-    parent.spawn((
-        Scrollbar {
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                width: px(7.0),
+                flex_shrink: 0.0,
+            }
+            BackgroundColor(Color::srgb(0.10, 0.14, 0.17))
+        })
+        .insert(Scrollbar {
             orientation: ControlOrientation::Vertical,
             target,
             min_thumb_length: 16.0,
-        },
-        Node {
-            width: px(7.0),
-            flex_shrink: 0.0,
-            ..default()
-        },
-        BackgroundColor(Color::srgb(0.10, 0.14, 0.17)),
-    ))
-    .with_child((
-        ScrollbarThumb {
-            border_radius: BorderRadius::all(px(3.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgb(0.31, 0.48, 0.56)),
-    ));
+        })
+        .with_child((
+            ScrollbarThumb {
+                border_radius: BorderRadius::all(px(3.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.31, 0.48, 0.56)),
+        ));
 }
 
 pub(crate) fn update_ui_pointer_state(

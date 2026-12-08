@@ -115,6 +115,88 @@ fn assert_export(app: &App, choice: Choice) {
 }
 
 #[test]
+fn solver_options_survive_menu_switches_and_cnt_reload() {
+    use crate::{measurement::editable_value, solver_editor};
+    use bevy::text::EditableText;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("solver.cnt");
+    let mesh = fem_core::FemMesh::demo_hex8();
+    for (header, rows, field_name, typed) in [
+        ("METHOD=CG, PRECOND=5", "0,,2,10,,2", "Smoother sweeps", "3"),
+        ("METHOD=CG, PRECOND=22", "0,,2,18,,3\n0,,1.1", "Spectral safety", "1.25"),
+        ("METHOD=DIRECTmf", "0,,0,-1,128\n0,,0.02", "SolverLogLevelInput", "0"),
+    ] {
+        std::fs::write(
+            &path,
+            format!("!SOLUTION, TYPE=STATIC\n!SOLVER, {header}\n100,1\n1e-6,1,0\n{rows}\n!END\n"),
+        )
+        .unwrap();
+        let mut app = app();
+        app.init_resource::<solver_editor::SolverEditorState>()
+            .add_systems(Update, solver_editor::solver_numeric_input_system);
+        app.world_mut()
+            .commands()
+            .spawn(Node::default())
+            .with_children(solver_editor::spawn_solver_exact_editor);
+        let imported = hecmw::load_cnt_file(&path, &mesh, 0).unwrap();
+        assert!(imported.import_issues.is_empty(), "{:?}", imported.import_issues);
+        imported.merge_into(&mut app.world_mut().resource_mut::<AnalysisSetup>());
+        app.update();
+        let input = app
+            .world_mut()
+            .query_filtered::<(Entity, &Name), With<EditableText>>()
+            .iter(app.world())
+            .find(|(_, name)| name.as_str() == field_name)
+            .unwrap()
+            .0;
+        app.world_mut()
+            .get_mut::<EditableText>(input)
+            .unwrap()
+            .editor_mut()
+            .set_text(typed);
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(input, FocusCause::Navigated);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert!(app.world().resource::<InputFocus>().get().is_none(), "{header}");
+        let expected = app.world().resource::<AnalysisSetup>().solver.clone();
+        match expected.active_option_kind().unwrap() {
+            fem_core::SolverOptionKind::MlAmg => assert_eq!(expected.ml_amg.integers[5], Some(3)),
+            fem_core::SolverOptionKind::SaAmg => assert_eq!(expected.sa_amg.reals[2], Some(1.25)),
+            fem_core::SolverOptionKind::DirectMf => assert_eq!(expected.preconditioner_log_level, Some(0)),
+        }
+
+        open(&mut app, Kind::Method);
+        click_choice(&mut app, Choice::Method(LinearSolverMethod::Mumps));
+        assert_eq!(
+            app.world().resource::<AnalysisSetup>().solver.solver_method,
+            LinearSolverMethod::Mumps,
+        );
+        open(&mut app, Kind::Method);
+        click_choice(&mut app, Choice::Method(expected.solver_method));
+        if expected.solver_method.is_iterative() {
+            open(&mut app, Kind::Preconditioner);
+            click_choice(&mut app, Choice::Preconditioner(1));
+            assert_eq!(app.world().resource::<AnalysisSetup>().solver.preconditioner, 1);
+            open(&mut app, Kind::Preconditioner);
+            click_choice(&mut app, Choice::Preconditioner(expected.preconditioner));
+        }
+
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert_eq!(setup.solver, expected, "{header}");
+        let restored = editable_value(app.world().get::<EditableText>(input).unwrap());
+        assert_eq!(restored.parse::<f64>().unwrap(), typed.parse::<f64>().unwrap(), "{header}");
+        hecmw::write_cnt_file(&path, setup).unwrap();
+        let reloaded = hecmw::load_cnt_file(&path, &mesh, 0).unwrap();
+        assert!(reloaded.import_issues.is_empty(), "{:?}", reloaded.import_issues);
+        assert_eq!(reloaded.solver.unwrap(), expected, "{header}");
+    }
+}
+
+#[test]
 fn contact_algorithm_menu_applies_for_nonlinear_setup_and_reaches_export() {
     use fem_core::{ContactPair, ContactType, SurfaceSetRef};
     let mut app = app();

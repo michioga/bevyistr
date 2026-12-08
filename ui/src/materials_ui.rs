@@ -1,5 +1,6 @@
-use bevy::ui_widgets::ScrollArea;
 use crate::{ButtonInteraction, InteractionButton};
+use bevy::ui_widgets::ScrollArea;
+use crate::layout::ChildSceneExt;
 use crate::layout::{DeleteSetupEntry, SidebarPage, SidebarPageContent};
 use crate::material_editor::spawn_material_exact_editor;
 use crate::material_library::{
@@ -186,103 +187,100 @@ pub(crate) struct NewSectionControls;
 pub(crate) struct SectionSizeControls;
 
 fn material_heading(parent: &mut ChildSpawnerCommands, text: &str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(TEXT_MAIN),
-    ));
+    let text = text.to_owned();
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(10.0) }
+        TextColor(TEXT_MAIN)
+    });
 }
-fn material_step_node() -> Node {
-    Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: px(5.0),
-        margin: UiRect::top(px(6.0)),
-        ..default()
+fn material_step_scene() -> impl bevy::scene::Scene {
+    bsn! {
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(5.0),
+            margin: UiRect::top(px(6.0)),
+        }
     }
 }
 
 pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5.0),
                 padding: UiRect::all(px(6.0)),
-                ..default()
-            },
-            SidebarPageContent::page(SidebarPage::Materials),
-            Name::new("MaterialsEditorPanel"),
-        ))
+            }
+            Name::new("MaterialsEditorPanel")
+        })
+        .insert(SidebarPageContent::page(SidebarPage::Materials))
         .with_children(|panel| {
             material_heading(panel, "1 | SELECT OBJECT");
-            panel.spawn((
-                Text::new("Click a part in the viewport, or choose a part/group below"),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-                MaterialTargetStatus,
-            ));
-            panel.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(4.0),
-                    max_height: px(125.0),
-                    overflow: Overflow::scroll_y(),
-                    ..default()
-                },
-                ScrollPosition::default(),
-                ScrollArea,
-                SectionDefEgrpRow,
-                Name::new("SectionDefEgrpRow"),
-            ));
             panel
-                .spawn((
-                    material_step_node(),
-                    MaterialAfterTarget,
-                    Name::new("MaterialChoiceStep"),
-                ))
+                .spawn_scene(bsn! {
+                    Text::new("Click a part in the viewport, or choose a part/group below")
+                    TextFont { font_size: FontSize::Px(10.0) }
+                    TextColor(TEXT_MAIN)
+                })
+                .insert(MaterialTargetStatus);
+            panel
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(4.0),
+                        max_height: px(125.0),
+                        overflow: Overflow::scroll_y(),
+                    }
+                    ~{ScrollArea}
+                    Name::new("SectionDefEgrpRow")
+                })
+                .insert((ScrollPosition::default(), SectionDefEgrpRow));
+            panel
+                .spawn_scene(bsn! {
+                    @material_step_scene()
+                    Name::new("MaterialChoiceStep")
+                })
+                .insert(MaterialAfterTarget)
                 .with_children(|choice| {
                     material_heading(choice, "2 | SELECT MATERIAL");
                     material_heading(choice, "Materials already in this model");
-                    choice.spawn((
-                        Node {
-                            flex_direction: FlexDirection::Row,
-                            column_gap: px(4.0),
-                            flex_wrap: FlexWrap::Wrap,
-                            row_gap: px(4.0),
-                            ..default()
-                        },
-                        MaterialSelectorRow,
-                        Name::new("MaterialSelectorRow"),
-                    ));
+                    choice
+                        .spawn_scene(bsn! {
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: px(4.0),
+                                flex_wrap: FlexWrap::Wrap,
+                                row_gap: px(4.0),
+                            }
+                            Name::new("MaterialSelectorRow")
+                        })
+                        .insert(MaterialSelectorRow);
                     spawn_material_library(choice);
                     spawn_material_exact_editor(choice);
                 });
             panel
-                .spawn((
-                    material_step_node(),
-                    MaterialAfterTarget,
-                    Name::new("SectionDefPanel"),
-                ))
+                .spawn_scene(bsn! {
+                    @material_step_scene()
+                    Name::new("SectionDefPanel")
+                })
+                .insert(MaterialAfterTarget)
                 .with_children(|section| {
                     material_heading(section, "3 | CONFIRM ASSIGNMENT");
                     section
-                        .spawn((material_step_node(), NewSectionControls))
+                        .spawn_scene(material_step_scene())
+                        .insert(NewSectionControls)
                         .with_children(|defaults| {
                             material_heading(
                                 defaults,
                                 "New section type (existing thickness/area is kept)",
                             );
                             defaults
-                                .spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    column_gap: px(4.0),
-                                    ..default()
+                                .spawn_scene(bsn! {
+                                    Node {
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: px(4.0),
+                                    }
                                 })
                                 .with_children(|row| {
                                     for (kind, label) in [
@@ -290,8 +288,8 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                                         (SelectedSectionType::Shell, "Shell"),
                                         (SelectedSectionType::Beam, "Beam"),
                                     ] {
-                                        row.spawn((
-                                            InteractionButton,
+                                        row.spawn_scene(bsn! {
+                                            InteractionButton
                                             Node {
                                                 flex_grow: 1.0,
                                                 height: px(22.0),
@@ -299,25 +297,22 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                                                 align_items: AlignItems::Center,
                                                 border: UiRect::all(px(1.0)),
                                                 border_radius: BorderRadius::all(px(4.0)),
-                                                ..default()
-                                            },
-                                            BackgroundColor(BUTTON_NORMAL),
-                                            BorderColor::all(PANEL_BORDER),
-                                            SectionTypeButton(kind),
-                                            Name::new(format!("SectionType_{label}")),
-                                        ))
-                                        .with_child((
-                                            Text::new(label),
-                                            TextFont {
-                                                font_size: FontSize::Px(9.5),
-                                                ..default()
-                                            },
-                                            TextColor(TEXT_MAIN),
-                                        ));
+                                            }
+                                            BackgroundColor(BUTTON_NORMAL)
+                                            BorderColor::all(PANEL_BORDER)
+                                            Name::new(format!("SectionType_{label}"))
+                                            Children [
+                                                Text::new(label)
+                                                TextFont { font_size: FontSize::Px(9.5) }
+                                                TextColor(TEXT_MAIN)
+                                            ]
+                                        })
+                                        .insert(SectionTypeButton(kind));
                                     }
                                 });
                             defaults
-                                .spawn((material_step_node(), SectionSizeControls))
+                                .spawn_scene(material_step_scene())
+                                .insert(SectionSizeControls)
                                 .with_children(|size| {
                                     spawn_slider(
                                         size,
@@ -333,8 +328,8 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                                 });
                         });
                     section
-                        .spawn((
-                            InteractionButton,
+                        .spawn_scene(bsn! {
+                            InteractionButton
                             Node {
                                 width: percent(100.0),
                                 min_height: px(30.0),
@@ -343,13 +338,12 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                                 align_items: AlignItems::Center,
                                 border: UiRect::all(px(1.0)),
                                 border_radius: BorderRadius::all(px(4.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            AddSectionButton,
-                            Name::new("AddSectionButton"),
-                        ))
+                            }
+                            BackgroundColor(BUTTON_NORMAL)
+                            BorderColor::all(PANEL_BORDER)
+                            Name::new("AddSectionButton")
+                        })
+                        .insert(AddSectionButton)
                         .with_children(|button| {
                             let (_, label) = crate::ui_font::button_label(
                                 button,
@@ -366,29 +360,29 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                     );
                 });
         });
-    parent.spawn((
-        Text::new("Materials & sections:"),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MAIN),
-        SidebarPageContent::page(SidebarPage::Materials),
-    ));
-    parent.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(3.0),
-            max_height: px(90.0),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollPosition::default(),
-        ScrollArea,
-        MaterialsSectionsListContainer,
-        SidebarPageContent::page(SidebarPage::Materials),
-        Name::new("MaterialsSectionsListContainer"),
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Materials & sections:")
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(TEXT_MAIN)
+        })
+        .insert(SidebarPageContent::page(SidebarPage::Materials));
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3.0),
+                max_height: px(90.0),
+                overflow: Overflow::scroll_y(),
+            }
+            ~{ScrollArea}
+            Name::new("MaterialsSectionsListContainer")
+        })
+        .insert((
+            ScrollPosition::default(),
+            MaterialsSectionsListContainer,
+            SidebarPageContent::page(SidebarPage::Materials),
+        ));
 }
 
 /// Handles clicks on the ✕ delete buttons in the BC/load and
@@ -447,51 +441,45 @@ pub(crate) fn setup_entry_row(
     delete_entry: DeleteSetupEntry,
     name: &str,
 ) {
+    let label = label.to_owned();
+    let delete_name = format!("{name}_DeleteButton");
+    let name = name.to_owned();
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 column_gap: px(6.0),
-                ..default()
-            },
-            Name::new(name.to_string()),
-        ))
+            }
+            Name::new(name)
+        })
         .with_children(|row| {
-            row.spawn((
-                Text::new(label.to_string()),
-                TextFont {
-                    font_size: FontSize::Px(10.0),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
+            row.spawn_scene(bsn! {
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(10.0) }
+                TextColor(TEXT_MAIN)
                 Node {
                     flex_grow: 1.0,
-                    ..default()
-                },
-            ));
-            row.spawn((
-                InteractionButton,
+                }
+            });
+            row.spawn_scene(bsn! {
+                InteractionButton
                 Node {
                     width: px(16.0),
                     height: px(16.0),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     border_radius: BorderRadius::all(px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.55, 0.18, 0.18, 0.85)),
-                delete_entry,
-                Name::new(format!("{name}_DeleteButton")),
-            ))
-            .with_child((
-                Text::new("x"),
-                TextFont {
-                    font_size: FontSize::Px(9.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.95, 0.85, 0.85)),
-            ));
+                }
+                BackgroundColor(Color::srgba(0.55, 0.18, 0.18, 0.85))
+                Name::new(delete_name)
+                Children [
+                    Text::new("x")
+                    TextFont { font_size: FontSize::Px(9.0) }
+                    TextColor(Color::srgb(0.95, 0.85, 0.85))
+                ]
+            })
+            .insert(delete_entry);
         });
 }
 
@@ -796,27 +784,23 @@ fn assignment_button(row: &mut ChildSpawnerCommands, target: AssignmentTarget, l
         None => format!("Assignment_{}_WHOLE", target.mesh_index),
         Some(group) => format!("Assignment_{}_GROUP_{group}", target.mesh_index),
     };
-    row.spawn((
-        InteractionButton,
+    row.spawn_scene(bsn! {
+        InteractionButton
         Node {
             padding: UiRect::axes(px(6.0), px(3.0)),
             border: UiRect::all(px(1.0)),
             border_radius: BorderRadius::all(px(4.0)),
-            ..default()
-        },
-        BackgroundColor(BUTTON_NORMAL),
-        BorderColor::all(PANEL_BORDER),
-        EgrpSelectButton(target),
-        Name::new(key),
-    ))
-    .with_child((
-        Text::new(label),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MAIN),
-    ));
+        }
+        BackgroundColor(BUTTON_NORMAL)
+        BorderColor::all(PANEL_BORDER)
+        Name::new(key)
+        Children [
+            Text::new(label)
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(TEXT_MAIN)
+        ]
+    })
+    .insert(EgrpSelectButton(target));
 }
 
 /// Rebuilds the dynamic EGRP and material selector rows in the section
@@ -895,38 +879,33 @@ pub(crate) fn rebuild_section_def_panel(
         commands.entity(mat_row).with_children(|row| {
             for mat in &setup.materials {
                 let name = mat.name.clone();
-                row.spawn((
-                    InteractionButton,
+                let swatch_color = visualization::material_identity_color(&name);
+                let label = name.clone();
+                let button_name = format!("MatSel_{name}");
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         padding: UiRect::axes(px(8.0), px(3.0)),
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    MaterialSelectButton(name.clone()),
-                    Name::new(format!("MatSel_{name}")),
-                ))
-                .with_children(|button| {
-                    button.spawn((
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new(button_name)
+                    Children [
                         Node {
                             width: px(10.0),
                             height: px(10.0),
                             margin: UiRect::right(px(4.0)),
-                            ..default()
-                        },
-                        BackgroundColor(visualization::material_identity_color(&name)),
-                    ));
-                    button.spawn((
-                        Text::new(name),
-                        TextFont {
-                            font_size: FontSize::Px(9.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_MAIN),
-                    ));
-                });
+                        }
+                        BackgroundColor(swatch_color)
+                        --
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(9.0) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(MaterialSelectButton(name));
             }
         });
     }
@@ -937,10 +916,11 @@ pub(crate) struct MaterialColorButton(visualization::MaterialColorMode);
 
 pub(crate) fn spawn_material_color_controls(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn(Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
         })
         .with_children(|row| {
             for (mode, label) in [
@@ -950,8 +930,8 @@ pub(crate) fn spawn_material_color_controls(parent: &mut ChildSpawnerCommands) {
                     "Color: Material",
                 ),
             ] {
-                row.spawn((
-                    InteractionButton,
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         flex_grow: 1.0,
                         height: px(23.0),
@@ -959,21 +939,17 @@ pub(crate) fn spawn_material_color_controls(parent: &mut ChildSpawnerCommands) {
                         justify_content: JustifyContent::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    MaterialColorButton(mode),
-                    Name::new(label),
-                ))
-                .with_child((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(10.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new(label)
+                    Children [
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(10.0) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(MaterialColorButton(mode));
             }
         });
 }

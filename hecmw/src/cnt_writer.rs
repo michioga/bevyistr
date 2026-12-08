@@ -130,7 +130,8 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
             blockers.push(reason.into());
         }
     }
-    if setup.solver.solver_method.is_iterative()
+    if (setup.solver.solver_method.is_iterative()
+        || setup.solver.solver_method == fem_core::LinearSolverMethod::DirectMf)
         && let Err(reason) = setup.solver.validate_linear_options()
     {
         blockers.push(format!("Linear solver: {reason}"));
@@ -513,8 +514,25 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     if s.exit_after_matrix_dump {
         write!(o, ", DUMPEXIT=YES").unwrap();
     }
+    if let Some(level) = s.preconditioner_log_level {
+        write!(o, ", LOGLEVEL={level}").unwrap();
+    }
+    if let Some(period) = s.condition_estimate_period {
+        write!(o, ", ESTCOND={period}").unwrap();
+    }
+    if s.solver_method.supports_residual_recompute()
+        && let Some(period) = s.residual_recompute_period
+    {
+        write!(o, ", RECOMPUTE_RESIDUAL={period}").unwrap();
+    }
+    if s.solver_method.supports_fallback() && let Some(method) = s.fallback_method {
+        write!(o, ", METHOD2={}", method.frontistr_method()).unwrap();
+    }
+    if let Some(eliminate) = s.contact_elimination {
+        write!(o, ", CONTACT_ELIM={}", u8::from(eliminate)).unwrap();
+    }
     writeln!(o).unwrap();
-    if s.solver_method.is_iterative() {
+    if s.solver_method.is_iterative() || s.solver_method == fem_core::LinearSolverMethod::DirectMf {
         let counts = [
             s.max_iterations,
             s.preconditioner_iterations,
@@ -524,11 +542,15 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         ].map(|value| value.map(|count| count.to_string()));
         let reals = [s.convergence_tol, s.diagonal_scale, s.ssor_relaxation]
             .map(|value| value.map(|number| format!("{number:e}")));
-        if !write_solver_row(&mut o, &counts) && reals.iter().any(Option::is_some) {
-            // A comma-only row keeps the real values in the second data row.
-            writeln!(o, " ,").unwrap();
-        }
-        write_solver_row(&mut o, &reals);
+        let active = s.active_option_kind().map(|kind| s.options(kind));
+        let advanced_counts = active.map(|options| options.integers.map(|value| value.map(|n| n.to_string())));
+        let advanced_reals = active.map(|options| options.reals.map(|value| value.map(|n| format!("{n:e}"))));
+        write_solver_rows(&mut o, &[
+            &counts,
+            &reals,
+            advanced_counts.as_ref().map_or(&[], |row| row.as_slice()),
+            advanced_reals.as_ref().map_or(&[], |row| row.as_slice()),
+        ]);
     }
 
     writeln!(o).unwrap();
@@ -567,16 +589,22 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     o
 }
 
-fn write_solver_row(output: &mut String, columns: &[Option<String>]) -> bool {
-    let Some(last) = columns.iter().rposition(Option::is_some) else {
-        return false;
+fn write_solver_rows(output: &mut String, rows: &[&[Option<String>]]) {
+    let Some(last_row) = rows.iter().rposition(|row| row.iter().any(Option::is_some)) else {
+        return;
     };
-    for (index, column) in columns[..=last].iter().enumerate() {
-        let separator = if index == 0 { " " } else { ", " };
-        write!(output, "{separator}{}", column.as_deref().unwrap_or_default()).unwrap();
+    for row in &rows[..=last_row] {
+        let Some(last_column) = row.iter().rposition(Option::is_some) else {
+            // Keep positional rows aligned when only a later row is configured.
+            writeln!(output, " ,").unwrap();
+            continue;
+        };
+        for (index, column) in row[..=last_column].iter().enumerate() {
+            let separator = if index == 0 { " " } else { ", " };
+            write!(output, "{separator}{}", column.as_deref().unwrap_or_default()).unwrap();
+        }
+        writeln!(output).unwrap();
     }
-    writeln!(output).unwrap();
-    true
 }
 
 fn write_dynamic_step(out: &mut String, step: &DynamicStep) {

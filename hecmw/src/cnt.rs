@@ -636,8 +636,12 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                     .map(|line| strip_comment(line))
                     .filter(|line| !line.is_empty())
                     .collect();
-                // Compatibility auditing reports malformed or unsupported rows.
-                if solver.solver_method.is_iterative() || !rows.is_empty() {
+                // Compatibility auditing reports malformed or unsupported controls.
+                let _ = solver_rows::read_advanced_header(&header, solver);
+                if solver.solver_method.is_iterative()
+                    || solver.solver_method == LinearSolverMethod::DirectMf
+                    || !rows.is_empty()
+                {
                     let _ = solver_rows::read(&rows, solver);
                 }
                 i += 1;

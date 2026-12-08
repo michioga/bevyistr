@@ -1,4 +1,5 @@
 //! Cached histories with one shared range, for the pin or explicit comparison.
+use crate::ui_font::button_text_scene;
 use crate::{
     layout::SidebarPage,
     result_probe_pin::{ProbePin, Target},
@@ -136,6 +137,7 @@ mod tests {
     #[test]
     fn ui_caches_one_plot_per_target_and_field_and_only_moves_marker_on_playback() {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.insert_resource(SidebarPage::Results)
             .insert_resource(ProbePin::for_test(1, target()))
             .insert_resource(FemResultSet {
@@ -281,6 +283,7 @@ mod tests {
             },
         ];
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.insert_resource(SidebarPage::Results)
             .init_resource::<ProbePin>() // clearing the current pin must not hide comparison
             .insert_resource(comparison)
@@ -501,17 +504,17 @@ pub(crate) struct HistoryCache {
     builds: usize,
 }
 
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct HistoryRoot;
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct HistoryPlot;
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum Label {
     Top,
     Bottom,
     Axis,
 }
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum Marker {
     Line,
     Point,
@@ -531,80 +534,67 @@ fn marker_position(kind: &Marker, history: &History, frame: usize) -> Option<Vec
     }
 }
 
-fn label(parent: &mut ChildSpawnerCommands, kind: Label) {
-    parent.spawn((
-        kind,
-        Pickable::IGNORE,
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.8, 0.88, 0.92)),
-    ));
-}
-
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
+    let panel = parent.target_entity();
     parent
-        .spawn((
-            HistoryRoot,
+        .commands()
+        .spawn_scene(bsn! {
+            HistoryRoot
             Node {
                 display: Display::None,
                 width: percent(100),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(3),
                 margin: UiRect::vertical(px(5)),
+            }
+            Children [
+                @history_label(Label::Top)
+                --
+                HistoryPlot
+                // Stretch makes the pixel positions match the absolute marker coordinates.
+                ImageNode { image_mode: NodeImageMode::Stretch }
+                Pickable::IGNORE
+                Node { width: percent(100), height: px(128), flex_shrink: 0.0, overflow: Overflow::clip() }
+                Children [
+                    @history_marker(Marker::Line)
+                    --
+                    @history_marker(Marker::Point)
+                ]
+                --
+                @history_label(Label::Bottom)
+                --
+                @history_label(Label::Axis)
+            ]
+        })
+        .insert(ChildOf(panel));
+}
+
+fn history_label(kind: Label) -> impl Scene {
+    bsn! {
+        ~{kind}
+        @button_text_scene("", 10.0, Color::srgb(0.8, 0.88, 0.92))
+    }
+}
+
+fn history_marker(marker: Marker) -> impl Scene {
+    let (width, height, margin) = match marker {
+        Marker::Line => (px(1), percent(100), UiRect::default()),
+        Marker::Point => (
+            px(6),
+            px(6),
+            UiRect {
+                left: px(-3),
+                top: px(-3),
                 ..default()
             },
-        ))
-        .with_children(|root| {
-            label(root, Label::Top);
-            root.spawn((
-                HistoryPlot,
-                // Auto aspect-fits the image inside the node, while absolute
-                // children use the full node. Stretch keeps their coordinates aligned.
-                ImageNode {
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-                Node {
-                    width: percent(100),
-                    height: px(128),
-                    flex_shrink: 0.0,
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-            ))
-            .with_children(|plot| {
-                for marker in [Marker::Line, Marker::Point] {
-                    let point = matches!(marker, Marker::Point);
-                    plot.spawn((
-                        marker,
-                        Pickable::IGNORE,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            display: Display::None,
-                            width: px(if point { 6 } else { 1 }),
-                            height: if point { px(6) } else { percent(100) },
-                            margin: if point {
-                                UiRect {
-                                    left: px(-3),
-                                    top: px(-3),
-                                    ..default()
-                                }
-                            } else {
-                                UiRect::default()
-                            },
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(1.0, 0.8, 0.15)),
-                    ));
-                }
-            });
-            label(root, Label::Bottom);
-            label(root, Label::Axis);
-        });
+        ),
+    };
+    bsn! {
+        ~{marker}
+        Pickable::IGNORE
+        Node { position_type: PositionType::Absolute, display: Display::None, width, height, margin }
+        BackgroundColor(Color::srgb(1.0, 0.8, 0.15))
+    }
 }
 
 pub(crate) fn update(

@@ -13,6 +13,7 @@ fn editor_app() -> App {
     setup.add_section(0, "STEEL", None, fem_core::SectionKind::Solid);
     setup.add_section(1, "STEEL", None, fem_core::SectionKind::Solid);
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.add_plugins(bevy::ui_widgets::ButtonPlugin)
         .insert_resource(setup)
         .insert_resource(SidebarPage::Materials)
@@ -683,8 +684,8 @@ fn object_material_and_confirmation_follow_reading_order() {
 #[test]
 fn material_editor_integrates_with_the_full_ui_schedule() {
     let mut app = App::new();
-    app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()))
-        .init_asset::<bevy::shader::Shader>();
+    crate::widget_test_input::enable_bsn(&mut app);
+    app.init_asset::<bevy::shader::Shader>();
     app.add_plugins((
         interaction::InteractionPlugin,
         visualization::VisualizationPlugin,

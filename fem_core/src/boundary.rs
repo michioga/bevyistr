@@ -580,8 +580,16 @@ pub struct SolverSettings {
     pub substeps: u32,
     /// Linear solver iteration limit (`!SOLVER` NITER). None uses the solver default.
     pub max_iterations: Option<u32>,
-    /// FrontISTR PRECOND code for the supported two-row SOLVER card.
+    /// FrontISTR PRECOND code, used by iterative methods.
     pub preconditioner: u8,
+    pub ml_amg: SolverOptionRows,
+    pub sa_amg: SolverOptionRows,
+    pub multifrontal: SolverOptionRows,
+    pub preconditioner_log_level: Option<u32>,
+    pub residual_recompute_period: Option<i32>,
+    pub condition_estimate_period: Option<u32>,
+    pub fallback_method: Option<LinearSolverMethod>,
+    pub contact_elimination: Option<bool>,
     pub preconditioner_iterations: Option<u32>,
     /// Optional NREST, NCOLOR_IN and RECYCLEPRE entries in the first solver row.
     pub gmres_subspaces: Option<u32>,
@@ -623,6 +631,14 @@ impl Default for SolverSettings {
             substeps: 1,
             max_iterations: Some(100),
             preconditioner: 1,
+            ml_amg: SolverOptionRows::default(),
+            sa_amg: SolverOptionRows::default(),
+            multifrontal: SolverOptionRows::default(),
+            preconditioner_log_level: None,
+            residual_recompute_period: None,
+            condition_estimate_period: None,
+            fallback_method: None,
+            contact_elimination: None,
             preconditioner_iterations: Some(1),
             gmres_subspaces: None,
             ordering_colors: None,
@@ -655,6 +671,36 @@ impl SolverSettings {
         Ok(())
     }
 
+    pub fn active_option_kind(&self) -> Option<SolverOptionKind> {
+        if self.solver_method == LinearSolverMethod::DirectMf {
+            return Some(SolverOptionKind::DirectMf);
+        }
+        if !self.solver_method.is_iterative() {
+            return None;
+        }
+        match self.preconditioner {
+            5 => Some(SolverOptionKind::MlAmg),
+            22 => Some(SolverOptionKind::SaAmg),
+            _ => None,
+        }
+    }
+
+    pub fn options(&self, kind: SolverOptionKind) -> &SolverOptionRows {
+        match kind {
+            SolverOptionKind::MlAmg => &self.ml_amg,
+            SolverOptionKind::SaAmg => &self.sa_amg,
+            SolverOptionKind::DirectMf => &self.multifrontal,
+        }
+    }
+
+    pub fn options_mut(&mut self, kind: SolverOptionKind) -> &mut SolverOptionRows {
+        match kind {
+            SolverOptionKind::MlAmg => &mut self.ml_amg,
+            SolverOptionKind::SaAmg => &mut self.sa_amg,
+            SolverOptionKind::DirectMf => &mut self.multifrontal,
+        }
+    }
+
     pub fn validate_linear_options(&self) -> Result<(), &'static str> {
         let positive = 1..=i32::MAX as u32;
         if self.max_iterations.is_some_and(|n| !positive.contains(&n)) {
@@ -680,6 +726,60 @@ impl SolverSettings {
         }
         if self.ssor_relaxation.is_some_and(|value| !value.is_finite()) {
             return Err("OMEGA must be finite");
+        }
+        if self.solver_method.is_iterative() && !SOLVER_PRECONDITIONERS.contains(&self.preconditioner) {
+            return Err("PRECOND must be 1, 2, 3, 5, 10, 11, 12 or 22");
+        }
+        if self.preconditioner_log_level.is_some_and(|n| n > i32::MAX as u32)
+            || self.condition_estimate_period.is_some_and(|n| n > i32::MAX as u32)
+        {
+            return Err("LOGLEVEL and ESTCOND must be in 0..=2147483647");
+        }
+        if self.fallback_method.is_some_and(|method| !method.is_fallback_method()) {
+            return Err("METHOD2 must be BiCGSTAB, GMRES or GPBiCG");
+        }
+        if let Some(kind) = self.active_option_kind() {
+            self.options(kind).validate(kind)?;
+        }
+        Ok(())
+    }
+}
+
+pub const SOLVER_PRECONDITIONERS: [u8; 8] = [1, 2, 3, 5, 10, 11, 12, 22];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolverOptionKind {
+    MlAmg,
+    SaAmg,
+    DirectMf,
+}
+
+impl SolverOptionKind {
+    pub const fn columns(self) -> (usize, usize) {
+        match self {
+            Self::MlAmg => (10, 0),
+            Self::SaAmg | Self::DirectMf => (10, 8),
+        }
+    }
+}
+
+/// Positional option rows of SOLVER. None leaves that entry to FrontISTR.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SolverOptionRows {
+    pub integers: [Option<i32>; 10],
+    pub reals: [Option<f64>; 8],
+}
+
+impl SolverOptionRows {
+    pub fn validate(&self, kind: SolverOptionKind) -> Result<(), &'static str> {
+        let (integers, reals) = kind.columns();
+        if self.integers[integers..].iter().any(Option::is_some)
+            || self.reals[reals..].iter().any(Option::is_some)
+        {
+            return Err("Unexpected option columns for this solver or preconditioner");
+        }
+        if self.reals.iter().flatten().any(|value| !value.is_finite()) {
+            return Err("Solver option values must be finite");
         }
         Ok(())
     }
@@ -830,19 +930,27 @@ pub enum LinearSolverMethod {
     DirectMkl,
     Direct,
     Gmres,
+    GpBiCg,
+    Cr,
+    PipeCg,
+    GroppCg,
+    DirectMf,
 }
 
 impl LinearSolverMethod {
+    pub const ALL: [Self; 11] = [
+        Self::Mumps, Self::DirectMkl, Self::DirectMf, Self::Cg, Self::BiCgStab, Self::Gmres,
+        Self::GpBiCg, Self::Cr, Self::PipeCg, Self::GroppCg, Self::Direct,
+    ];
+
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Cg => "CG",
-            Self::BiCgStab => "BiCGSTAB",
-            Self::Mumps => "MUMPS",
             Self::DirectMkl => "MKL (DIRECTmkl)",
             Self::Direct => "Direct",
-            Self::Gmres => "GMRES",
+            _ => self.frontistr_method(),
         }
     }
+
     pub const fn frontistr_method(self) -> &'static str {
         match self {
             Self::Cg => "CG",
@@ -851,23 +959,35 @@ impl LinearSolverMethod {
             Self::DirectMkl => "DIRECTmkl",
             Self::Direct => "DIRECT",
             Self::Gmres => "GMRES",
+            Self::GpBiCg => "GPBiCG",
+            Self::Cr => "CR",
+            Self::PipeCg => "PipeCG",
+            Self::GroppCg => "GroppCG",
+            Self::DirectMf => "DIRECTmf",
         }
     }
 
     pub fn from_frontistr(value: &str) -> Option<Self> {
-        match value.to_ascii_uppercase().as_str() {
-            "CG" => Some(Self::Cg),
-            "BICGSTAB" => Some(Self::BiCgStab),
-            "GMRES" => Some(Self::Gmres),
-            "MUMPS" => Some(Self::Mumps),
-            "DIRECT" => Some(Self::Direct),
-            "DIRECTMKL" | "MKL" => Some(Self::DirectMkl),
-            _ => None,
+        if value.eq_ignore_ascii_case("MKL") {
+            return Some(Self::DirectMkl);
         }
+        Self::ALL.into_iter().find(|method| value.eq_ignore_ascii_case(method.frontistr_method()))
     }
 
     pub const fn is_iterative(self) -> bool {
-        matches!(self, Self::Cg | Self::BiCgStab | Self::Gmres)
+        !matches!(self, Self::Mumps | Self::DirectMkl | Self::Direct | Self::DirectMf)
+    }
+
+    pub const fn supports_fallback(self) -> bool {
+        matches!(self, Self::Cg | Self::PipeCg | Self::GroppCg)
+    }
+
+    pub const fn is_fallback_method(self) -> bool {
+        matches!(self, Self::BiCgStab | Self::Gmres | Self::GpBiCg)
+    }
+
+    pub const fn supports_residual_recompute(self) -> bool {
+        matches!(self, Self::Cg | Self::BiCgStab | Self::GpBiCg | Self::PipeCg)
     }
 }
 

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::assembly_clearance::spawn_assembly_clearance_ui;
+use crate::layout::ChildSceneExt;
 use crate::slider::{SliderConfig, spawn_slider};
 use bevy::{scene::Scene, ui_widgets::ScrollArea};
 
@@ -39,26 +40,19 @@ pub(crate) fn spawn_assembly_ui(parent: &mut ChildSpawnerCommands) {
         .with_children(spawn_transform_controls);
 
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(6.0),
                 margin: UiRect::top(px(6.0)),
                 padding: UiRect::top(px(10.0)),
                 border: UiRect::top(px(1.0)),
-                ..default()
-            },
-            BorderColor::all(PANEL_BORDER),
-            Name::new("AssemblyClearanceSection"),
-        ))
-        .with_children(|section| {
-            let parent = section.target_entity();
-            section
-                .commands()
-                .spawn_scene(hint_text("CLEARANCE"))
-                .insert(ChildOf(parent));
-            spawn_assembly_clearance_ui(section);
-        });
+            }
+            BorderColor::all(PANEL_BORDER)
+            Name::new("AssemblyClearanceSection")
+            Children [ @hint_text("CLEARANCE") ]
+        })
+        .with_children(spawn_assembly_clearance_ui);
 }
 
 fn spawn_transform_controls(parent: &mut ChildSpawnerCommands) {

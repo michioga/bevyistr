@@ -7,6 +7,7 @@
 
 use crate::{ButtonInteraction, InteractionButton};
 use crate::bc_loads_ui::{ActiveLoadEditor, SelectedDloadKind, SelectedLoadDirection};
+use crate::layout::ChildSceneExt;
 use crate::layout::UiInputCapture;
 use crate::measurement::{editable_value, format_measurement, parse_measurement};
 use crate::slider::{SliderId, SliderState, SliderTrack};
@@ -293,19 +294,20 @@ fn spawn_rotational_input_controls(parent: &mut ChildSpawnerCommands, kind: Rota
     };
     section_caption(parent, caption);
     parent
-        .spawn((Node {
-            width: percent(100.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                width: percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
+        })
         .with_children(|row| {
             for (label, mode) in [
                 ("Direct DOF", RotationalInputMode::DirectDof),
                 ("About center", RotationalInputMode::AboutCenter),
             ] {
-                row.spawn((
-                    InteractionButton,
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         flex_grow: 1.0,
                         height: px(22.0),
@@ -313,29 +315,26 @@ fn spawn_rotational_input_controls(parent: &mut ChildSpawnerCommands, kind: Rota
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(INPUT_BORDER),
-                    RotationalInputModeButton { kind, mode },
-                ))
-                .with_child((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(9.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(INPUT_BORDER)
+                    Children [
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(9.0) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert((RotationalInputModeButton { kind, mode },));
             }
         });
     parent
-        .spawn((Node {
-            width: percent(100.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                width: percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
+        })
         .with_children(|row| {
             for (label, action, grow) in [
                 (
@@ -343,72 +342,64 @@ fn spawn_rotational_input_controls(parent: &mut ChildSpawnerCommands, kind: Rota
                     RotationCenterButton::Capture,
                     1.0,
                 ),
-                ("Clear", RotationCenterButton::Clear, 0.0),
+                ("Clear", RotationCenterButton::Clear, 0.0_f32),
             ] {
-                row.spawn((
-                    InteractionButton,
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         flex_grow: grow,
-                        min_width: if grow > 0.0 { px(0.0) } else { px(52.0) },
+                        min_width: { if grow > 0.0 { px(0.0) } else { px(52.0) } },
                         height: px(22.0),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(INPUT_BORDER),
-                    action,
-                ))
-                .with_child((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(8.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(INPUT_BORDER)
+                    Children [
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(8.5) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(action);
             }
         });
-    parent.spawn((
-        Text::new("Center: not set"),
-        TextFont {
-            font_size: FontSize::Px(8.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        RotationCenterStatus,
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Center: not set")
+            TextFont { font_size: FontSize::Px(8.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(RotationCenterStatus);
 }
 
 pub(crate) fn spawn_dload_exact_editor(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4.0),
-                ..default()
-            },
-            DloadExactFieldGroup(SelectedDloadKind::Pressure),
-            Name::new("Exact pressure fields"),
-        ))
+            }
+            Name::new("Exact pressure fields")
+        })
+        .insert(DloadExactFieldGroup(SelectedDloadKind::Pressure))
         .with_children(|group| {
             section_caption(group, "Pressure magnitude (exact)");
             wide_value_row(group, "P", EngineeringField::Pressure);
         });
 
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4.0),
-                ..default()
-            },
-            Visibility::Hidden,
-            DloadExactFieldGroup(SelectedDloadKind::Gravity),
-            Name::new("Exact gravity fields"),
-        ))
+            }
+            ~{Visibility::Hidden}
+            Name::new("Exact gravity fields")
+        })
+        .insert(DloadExactFieldGroup(SelectedDloadKind::Gravity))
         .with_children(|group| {
             section_caption(group, "Gravity acceleration and direction (exact)");
             wide_value_row(group, "g", EngineeringField::GravityAcceleration);
@@ -425,26 +416,21 @@ pub(crate) fn spawn_dload_exact_editor(parent: &mut ChildSpawnerCommands) {
 }
 
 pub(crate) fn spawn_engineering_input_status(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        Text::new("Values are provisional until Apply"),
-        TextFont {
-            font_size: FontSize::Px(9.0),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        EngineeringInputStatus,
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Values are provisional until Apply")
+            TextFont { font_size: FontSize::Px(9.0) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(EngineeringInputStatus);
 }
 
 fn section_caption(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(9.0),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(9.0) }
+        TextColor(TEXT_MUTED)
+    });
 }
 
 fn component_grid(
@@ -454,12 +440,13 @@ fn component_grid(
 ) {
     for row_fields in fields.chunks(3) {
         parent
-            .spawn((Node {
-                width: percent(100.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: px(4.0),
-                ..default()
-            },))
+            .spawn_scene(bsn! {
+                Node {
+                    width: percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(4.0),
+                }
+            })
             .with_children(|row| {
                 for &(label, field) in row_fields {
                     if label.is_empty() {
@@ -478,21 +465,22 @@ fn compact_value_field(
     constraint_toggle: bool,
 ) {
     parent
-        .spawn((Node {
-            flex_grow: 1.0,
-            min_width: px(82.0),
-            height: px(25.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: px(2.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_grow: 1.0,
+                min_width: px(82.0),
+                height: px(25.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: px(2.0),
+            }
+        })
         .with_children(|cell| {
             if constraint_toggle {
                 let EngineeringField::Constraint(dof) = field else {
                     return;
                 };
-                cell.spawn((
-                    InteractionButton,
+                cell.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         width: px(28.0),
                         height: px(25.0),
@@ -500,36 +488,28 @@ fn compact_value_field(
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(INPUT_BORDER),
-                    ConstraintDofToggle(dof),
-                ))
-                .with_child((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(9.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(INPUT_BORDER)
+                    Children [
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(9.0) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(ConstraintDofToggle(dof));
             } else {
-                cell.spawn((
-                    Text::new(label),
+                cell.spawn_scene(bsn! {
+                    Text::new(label)
                     Node {
                         width: px(24.0),
                         height: px(25.0),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    TextFont {
-                        font_size: FontSize::Px(9.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    TextFont { font_size: FontSize::Px(9.0) }
+                    TextColor(TEXT_MAIN)
+                });
             }
             numeric_input(cell, field);
         });
@@ -537,74 +517,70 @@ fn compact_value_field(
 
 fn wide_value_row(parent: &mut ChildSpawnerCommands, label: &'static str, field: EngineeringField) {
     parent
-        .spawn((Node {
-            width: percent(100.0),
-            height: px(25.0),
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                width: percent(100.0),
+                height: px(25.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
+        })
         .with_children(|row| {
-            row.spawn((
-                Text::new(label),
+            row.spawn_scene(bsn! {
+                Text::new(label)
                 Node {
                     width: px(28.0),
                     height: px(25.0),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    ..default()
-                },
-                TextFont {
-                    font_size: FontSize::Px(9.0),
-                    ..default()
-                },
-                TextColor(TEXT_MAIN),
-            ));
+                }
+                TextFont { font_size: FontSize::Px(9.0) }
+                TextColor(TEXT_MAIN)
+            });
             numeric_input(row, field);
         });
 }
 
 fn numeric_input(parent: &mut ChildSpawnerCommands, field: EngineeringField) {
-    parent.spawn((
-        Node {
-            flex_grow: 1.0,
-            min_width: px(46.0),
-            height: px(25.0),
-            padding: UiRect::axes(px(4.0), px(2.0)),
-            border: UiRect::all(px(1.0)),
-            border_radius: BorderRadius::all(px(3.0)),
-            ..default()
-        },
-        bevy::ui_widgets::TextInput,
-        EditableText {
-            visible_width: Some(10.0),
-            max_characters: Some(32),
-            allow_newlines: false,
-            ..EditableText::new("0")
-        },
-        EditableTextFilter::new(|character| {
-            character.is_ascii_digit() || matches!(character, '+' | '-' | '.' | 'e' | 'E')
-        }),
-        TextLayout {
-            justify: Justify::End,
-            ..TextLayout::no_wrap()
-        },
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(TEXT_MAIN),
-        TextCursorStyle {
-            color: INPUT_FOCUS_BORDER,
-            selected_text_color: Some(Color::srgb(0.02, 0.04, 0.05)),
-            ..default()
-        },
-        SelectAllOnFocus,
-        BackgroundColor(INPUT_BG),
-        BorderColor::all(INPUT_BORDER),
-        UiInputCapture,
-        EngineeringValueInput(field),
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_grow: 1.0,
+                min_width: px(46.0),
+                height: px(25.0),
+                padding: UiRect::axes(px(4.0), px(2.0)),
+                border: UiRect::all(px(1.0)),
+                border_radius: BorderRadius::all(px(3.0)),
+            }
+            TextFont { font_size: FontSize::Px(10.0) }
+            TextColor(TEXT_MAIN)
+            BackgroundColor(INPUT_BG)
+            BorderColor::all(INPUT_BORDER)
+        })
+        .insert((
+            bevy::ui_widgets::TextInput,
+            EditableText {
+                visible_width: Some(10.0),
+                max_characters: Some(32),
+                allow_newlines: false,
+                ..EditableText::new("0")
+            },
+            EditableTextFilter::new(|character| {
+                character.is_ascii_digit() || matches!(character, '+' | '-' | '.' | 'e' | 'E')
+            }),
+            TextLayout {
+                justify: Justify::End,
+                ..TextLayout::no_wrap()
+            },
+            TextCursorStyle {
+                color: INPUT_FOCUS_BORDER,
+                selected_text_color: Some(Color::srgb(0.02, 0.04, 0.05)),
+                ..default()
+            },
+            SelectAllOnFocus,
+            UiInputCapture,
+            EngineeringValueInput(field),
+        ));
 }
 
 fn apply_button(
@@ -615,8 +591,8 @@ fn apply_button(
     name: &'static str,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 width: percent(100.0),
                 height: px(24.0),
@@ -624,13 +600,12 @@ fn apply_button(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(INPUT_BORDER),
-            marker,
-            Name::new(name),
-        ))
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(INPUT_BORDER)
+            Name::new(name)
+        })
+        .insert(marker)
         .with_child((
             Text::new(label),
             TextFont {

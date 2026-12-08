@@ -1,6 +1,7 @@
 //! Library selections are drafts. Only final confirmation changes AnalysisSetup.
-use bevy::ui_widgets::ScrollArea;
 use crate::{ButtonInteraction, InteractionButton};
+use bevy::ui_widgets::ScrollArea;
+use crate::layout::ChildSceneExt;
 use crate::layout::{SidebarPage, spawn_vertical_scrollbar};
 use crate::material_catalog::{Catalog, LibraryUnits, default_path, read_standard};
 use crate::materials_ui::{SelectedEgrp, SelectedMaterialForSection};
@@ -142,34 +143,30 @@ pub(crate) struct LibraryDetails;
 pub(crate) struct LibraryPath;
 
 pub(crate) fn spawn_material_library(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        Text::new("Or choose from standard materials.toml"),
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.7, 0.8, 0.84)),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new("Or choose from standard materials.toml")
+        TextFont { font_size: FontSize::Px(10.0) }
+        TextColor(Color::srgb(0.7, 0.8, 0.84))
+    });
     library_button(
         parent,
         "Reload materials.toml",
         LibraryAction::Reload,
         "ReloadMaterialLibrary",
     );
-    parent.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(9.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.58, 0.66, 0.70)),
-        LibraryPath,
-    ));
     parent
-        .spawn(Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(4.0),
-            ..default()
+        .spawn_scene(bsn! {
+            Text::new("")
+            TextFont { font_size: FontSize::Px(9.0) }
+            TextColor(Color::srgb(0.58, 0.66, 0.70))
+        })
+        .insert(LibraryPath);
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(4.0),
+            }
         })
         .with_children(|row| {
             for units in [LibraryUnits::Metres, LibraryUnits::Millimetres] {
@@ -182,37 +179,35 @@ pub(crate) fn spawn_material_library(parent: &mut ChildSpawnerCommands) {
             }
         });
     parent
-        .spawn(Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(3.0),
-            ..default()
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(3.0),
+            }
         })
         .with_children(|row| {
             let list = row
-                .spawn((
+                .spawn_scene(bsn! {
                     Node {
                         flex_direction: FlexDirection::Column,
                         flex_grow: 1.0,
                         row_gap: px(3.0),
                         max_height: px(116.0),
                         overflow: Overflow::scroll_y(),
-                        ..default()
-                    },
-                    ScrollArea,
-                    LibraryList,
-                ))
+                    }
+                    ~{ScrollArea}
+                })
+                .insert(LibraryList)
                 .id();
             spawn_vertical_scrollbar(row, list);
         });
-    parent.spawn((
-        Text::new("Select a material; confirm below"),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(Color::srgb(0.68, 0.74, 0.77)),
-        LibraryDetails,
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Select a material; confirm below")
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(Color::srgb(0.68, 0.74, 0.77))
+        })
+        .insert(LibraryDetails);
 }
 
 fn library_button(
@@ -221,9 +216,11 @@ fn library_button(
     action: LibraryAction,
     name: &str,
 ) {
+    let text = text.to_owned();
+    let name = name.to_owned();
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 min_height: px(25.0),
@@ -231,21 +228,17 @@ fn library_button(
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
                 justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.10, 0.12, 0.14)),
-            BorderColor::all(Color::srgb(0.34, 0.40, 0.44)),
-            LibraryButton(action),
-            Name::new(name.to_owned()),
-        ))
-        .with_child((
-            Text::new(text),
-            TextFont {
-                font_size: FontSize::Px(10.0),
-                ..default()
-            },
-            TextColor(Color::srgb(0.88, 0.92, 0.94)),
-        ));
+            }
+            BackgroundColor(Color::srgb(0.10, 0.12, 0.14))
+            BorderColor::all(Color::srgb(0.34, 0.40, 0.44))
+            Name::new(name)
+            Children [
+                Text::new(text)
+                TextFont { font_size: FontSize::Px(10.0) }
+                TextColor(Color::srgb(0.88, 0.92, 0.94))
+            ]
+        })
+        .insert(LibraryButton(action));
 }
 
 pub(crate) fn material_library_system(

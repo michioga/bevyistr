@@ -9,6 +9,14 @@ use bevy::{
     prelude::*,
 };
 
+pub(crate) fn enable_bsn(app: &mut App) {
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        bevy::asset::AssetPlugin::default(),
+        bevy::scene::ScenePlugin,
+    ));
+}
+
 pub(crate) fn enable_menu_widgets(app: &mut App) {
     // Tab navigation checks inherited visibility before focusing menu items.
     app.init_resource::<Assets<Mesh>>()

@@ -46,6 +46,7 @@ fn setup() -> App {
     ];
     results.activate_first();
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.add_plugins(bevy::ui_widgets::ButtonPlugin)
         .insert_resource(SidebarPage::Results)
         .insert_resource(results)

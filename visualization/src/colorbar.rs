@@ -19,21 +19,21 @@ const SEG_H: f32 = BAR_H / SEGMENT_COUNT as f32;
 
 // ─── components ──────────────────────────────────────────────────────────────
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct ColorbagRoot;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct ColorbarTitle;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct ColorbarMaxLabel;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct ColorbarMinLabel;
 
 /// Marks one colour segment of the colorbar gradient.
 /// Index used to restore the gradient after leaving a constant field.
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 #[allow(dead_code)]
 pub struct ColorbarSegment(pub usize);
 
@@ -41,85 +41,57 @@ pub struct ColorbarSegment(pub usize);
 
 /// Spawns the colorbar overlay (initially hidden).
 pub fn spawn_colorbar(mut commands: Commands) {
-    commands
-        .spawn((
+    let segments = (0..SEGMENT_COUNT)
+        .map(|index| {
+            let t = 1.0 - index as f32 / (SEGMENT_COUNT - 1) as f32;
+            let color = Color::LinearRgba(rainbow_color(t));
+            bsn! {
+                Node { width: percent(100.0), height: px(SEG_H) }
+                BackgroundColor(color)
+                ~{ColorbarSegment(index)}
+            }
+        })
+        .collect::<Vec<_>>();
+
+    commands.spawn_scene(bsn! {
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(18.0),
+            bottom: px(18.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(4.0),
+        }
+        ~{Visibility::Hidden}
+        ~{ColorbagRoot}
+        Name::new("ColorbarRoot")
+        Children [
+            Text::new("")
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(Color::srgb(0.82, 0.90, 0.95))
+            ~{ColorbarTitle}
+            --
+            Text::new("")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(Color::srgb(0.75, 0.82, 0.88))
+            ~{ColorbarMaxLabel}
+            --
             Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(18.0),
-                bottom: Val::Px(18.0),
+                width: px(BAR_W),
+                height: px(BAR_H),
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(4.0),
-                ..default()
-            },
-            Visibility::Hidden,
-            ColorbagRoot,
-            Name::new("ColorbarRoot"),
-        ))
-        .with_children(|root| {
-            // Field name
-            root.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(11.5),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.82, 0.90, 0.95)),
-                ColorbarTitle,
-            ));
-
-            // Max value
-            root.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(10.5),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.75, 0.82, 0.88)),
-                ColorbarMaxLabel,
-            ));
-
-            // Colour segments (index 0 = top = high value = red)
-            root.spawn((
-                Node {
-                    width: Val::Px(BAR_W),
-                    height: Val::Px(BAR_H),
-                    flex_direction: FlexDirection::Column,
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BorderColor::all(Color::srgba(0.30, 0.36, 0.40, 0.70)),
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
-            ))
-            .with_children(|bar| {
-                for i in 0..SEGMENT_COUNT {
-                    // i=0 → top → t=1.0 (red), i=N-1 → bottom → t=0.0 (blue)
-                    let t = 1.0 - i as f32 / (SEGMENT_COUNT - 1) as f32;
-                    let c = rainbow_color(t);
-
-                    bar.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Px(SEG_H),
-                            ..default()
-                        },
-                        BackgroundColor(Color::LinearRgba(c)),
-                        ColorbarSegment(i),
-                    ));
-                }
-            });
-
-            // Min value
-            root.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(10.5),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.75, 0.82, 0.88)),
-                ColorbarMinLabel,
-            ));
-        });
+                border: UiRect::all(px(1.0)),
+            }
+            BorderColor::all(Color::srgba(0.30, 0.36, 0.40, 0.70))
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0))
+            Children [ { segments } ]
+            --
+            Text::new("")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(Color::srgb(0.75, 0.82, 0.88))
+            ~{ColorbarMinLabel}
+        ]
+    });
 }
 
 // ─── update system ───────────────────────────────────────────────────────────
@@ -232,6 +204,11 @@ mod tests {
     #[test]
     fn constant_legend_matches_surface_and_restores_gradient() {
         let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::scene::ScenePlugin,
+        ));
         app.insert_resource(FemResultSet {
             by_mesh: vec![vec![StepResult {
                 fields: vec![ResultField::NodeScalar {
@@ -251,6 +228,13 @@ mod tests {
         .add_systems(Startup, spawn_colorbar)
         .add_systems(Update, update_colorbar);
         app.update();
+        assert_eq!(
+            app.world_mut()
+                .query::<&ColorbarSegment>()
+                .iter(app.world())
+                .count(),
+            SEGMENT_COUNT,
+        );
         for (_, c) in app
             .world_mut()
             .query::<(&ColorbarSegment, &BackgroundColor)>()

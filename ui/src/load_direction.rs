@@ -33,7 +33,7 @@ const ACTIVE_BORDER: Color = Color::srgb(0.57, 0.86, 0.92);
 #[derive(Component)]
 pub(crate) struct LoadDirectionPickerButton;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct LoadDirectionPickerLabel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

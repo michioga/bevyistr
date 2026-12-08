@@ -4,10 +4,12 @@ use crate::{ButtonInteraction, InteractionButton};
 use crate::{
     results_ui::{PlaybackState, result_frame_count},
     slider::{SliderId, SliderState, SliderTrack},
-    ui_font::{ButtonIcon, button_label},
+    ui_font::{ButtonIcon, button_icon_scene, button_text_scene},
 };
 use bevy::{
+    input_focus::tab_navigation::TabIndex,
     prelude::*,
+    scene::Scene,
     ui::InteractionDisabled,
     ui_widgets::{Activate, Button as WidgetButton},
 };
@@ -22,65 +24,77 @@ pub(crate) enum Action {
     Last,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum PlaybackCaption {
     Icon,
     Label,
 }
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn(Node {
-            width: percent(100),
-            column_gap: px(4),
-            margin: UiRect::top(px(6)),
-            ..default()
+    let panel = parent.target_entity();
+    let mut commands = parent.commands();
+    commands
+        .spawn_scene(bsn! {
+            Node { width: percent(100), column_gap: px(4), margin: UiRect::top(px(6)) }
+            Children [
+                @navigation_button(Action::First, ButtonIcon::First, "First")
+                --
+                @navigation_button(Action::Previous, ButtonIcon::Previous, "Prev")
+                --
+                @button_frame(Action::PlayPause)
+                Children [
+                    @button_icon_scene(ButtonIcon::Run, 10.5, Color::WHITE)
+                    ~{PlaybackCaption::Icon}
+                    --
+                    @button_text_scene("Play", 10.5, Color::WHITE)
+                    ~{PlaybackCaption::Label}
+                ]
+                --
+                @navigation_button(Action::Next, ButtonIcon::Next, "Next")
+                --
+                @navigation_button(Action::Last, ButtonIcon::Last, "Last")
+            ]
         })
-        .with_children(|row| {
-            for (action, icon, label) in [
-                (Action::First, ButtonIcon::First, "First"),
-                (Action::Previous, ButtonIcon::Previous, "Prev"),
-                (Action::PlayPause, ButtonIcon::Run, "Play"),
-                (Action::Next, ButtonIcon::Next, "Next"),
-                (Action::Last, ButtonIcon::Last, "Last"),
-            ] {
-                row.spawn((
-                    InteractionButton,
-                    WidgetButton,
-                    action,
-                    bevy::input_focus::tab_navigation::TabIndex(0),
-                    Node {
-                        flex_basis: px(0),
-                        flex_grow: 1.0,
-                        height: px(28),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(5)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.10, 0.12, 0.14)),
-                    BorderColor::all(Color::srgb(0.34, 0.40, 0.44)),
-                ))
-                .observe(activate)
-                .with_children(|button| {
-                    let (icon, label) = button_label(button, icon, label, 10.5, Color::WHITE);
-                    if action == Action::PlayPause {
-                        button.commands().entity(icon).insert(PlaybackCaption::Icon);
-                        button.commands().entity(label).insert(PlaybackCaption::Label);
-                    }
-                });
-            }
-        });
-    parent.spawn((
-        Text::new("Left / Right: pause and move one frame"),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.6, 0.72, 0.78)),
-    ));
+        .insert(ChildOf(panel));
+    commands
+        .spawn_scene(button_text_scene(
+            "Left / Right: pause and move one frame",
+            10.0,
+            Color::srgb(0.6, 0.72, 0.78),
+        ))
+        .insert(ChildOf(panel));
+}
+
+fn button_frame(action: Action) -> impl Scene {
+    bsn! {
+        InteractionButton
+        ~{WidgetButton}
+        ~{action}
+        ~{TabIndex(0)}
+        Node {
+            flex_basis: px(0),
+            flex_grow: 1.0,
+            height: px(28),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(5)),
+        }
+        BackgroundColor(Color::srgb(0.10, 0.12, 0.14))
+        BorderColor::all(Color::srgb(0.34, 0.40, 0.44))
+        on(activate)
+    }
+}
+
+fn navigation_button(action: Action, icon: ButtonIcon, label: &'static str) -> impl Scene {
+    bsn! {
+        @button_frame(action)
+        Children [
+            @button_icon_scene(icon, 10.5, Color::WHITE)
+            --
+            @button_text_scene(label, 10.5, Color::WHITE)
+        ]
+    }
 }
 
 fn enabled(action: Action, count: usize, frame: usize, playing: bool) -> bool {
@@ -197,6 +211,7 @@ mod tests {
 
     fn setup(count: usize) -> (App, Entity) {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         let mut results = FemResultSet::default();
         results.by_mesh = vec![
             (0..count)

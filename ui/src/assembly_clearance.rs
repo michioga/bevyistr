@@ -1,6 +1,7 @@
 //! On-demand assembly clearance checks using the FEM boundary surfaces.
 
 use crate::assembly::AssemblyEditorState;
+use crate::layout::ChildSceneExt;
 use crate::layout::SidebarPage;
 use crate::{ButtonInteraction, InteractionButton};
 use bevy::prelude::*;
@@ -317,8 +318,8 @@ impl AssemblyClearanceState {
 
 pub(crate) fn spawn_assembly_clearance_ui(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 width: percent(100.0),
                 height: px(29.0),
@@ -326,35 +327,32 @@ pub(crate) fn spawn_assembly_clearance_ui(parent: &mut ChildSpawnerCommands) {
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            AssemblyClearanceButton,
-            Name::new("AssemblyClearanceButton"),
-        ))
-        .with_child((
-            Text::new("Check clearance to other parts"),
-            TextFont {
-                font_size: FontSize::Px(11.0),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new("AssemblyClearanceButton")
+            Children [
+                Text::new("Check clearance to other parts")
+                TextFont { font_size: FontSize::Px(11.0) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(AssemblyClearanceButton);
 
     parent
-        .spawn((Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: px(6.0),
-            ..default()
-        },))
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
         .with_children(|row| {
             for (label, action) in [
                 ("Previous pair", ClearanceReviewAction::Previous),
                 ("Next pair", ClearanceReviewAction::Next),
             ] {
-                row.spawn((
-                    InteractionButton,
+                row.spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         flex_grow: 1.0,
                         height: px(27.0),
@@ -362,42 +360,33 @@ pub(crate) fn spawn_assembly_clearance_ui(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(5.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    AssemblyClearanceReviewButton { action },
-                    Name::new(format!("AssemblyClearance{label}")),
-                ))
-                .with_child((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(10.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new(format!("AssemblyClearance{label}"))
+                    Children [
+                        Text::new(label)
+                        TextFont { font_size: FontSize::Px(10.5) }
+                        TextColor(TEXT_MAIN)
+                    ]
+                })
+                .insert(AssemblyClearanceReviewButton { action });
             }
         });
 
-    parent.spawn((
-        Text::new("Select a part, then check clearance"),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        AssemblyClearanceText,
-        Name::new("AssemblyClearanceText"),
-    ));
-    parent.spawn((
-        Text::new("Read-only query; nearest points appear in the viewport"),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new("Select a part, then check clearance")
+            TextFont { font_size: FontSize::Px(10.5) }
+            TextColor(TEXT_MUTED)
+            Name::new("AssemblyClearanceText")
+        })
+        .insert(AssemblyClearanceText);
+    parent.spawn_scene(bsn! {
+        Text::new("Read-only query; nearest points appear in the viewport")
+        TextFont { font_size: FontSize::Px(9.5) }
+        TextColor(TEXT_MUTED)
+    });
 }
 
 /// Draws the most recent clearance query as a viewport measurement.  It is

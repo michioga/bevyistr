@@ -8,12 +8,12 @@ use fem_core::{
 };
 use visualization::{VisualizationSettings, result_probe::ProbeHit};
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 enum Overlay {
     Tooltip,
     Marker,
 }
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 struct ProbeText;
 
 pub(crate) fn register(app: &mut App) {
@@ -39,36 +39,31 @@ pub(crate) fn register(app: &mut App) {
 }
 
 fn spawn(mut commands: Commands) {
-    commands
-        .spawn((
-            Overlay::Tooltip,
-            Pickable::IGNORE,
-            GlobalZIndex(190),
-            Node {
-                position_type: PositionType::Absolute,
-                display: Display::None,
-                width: px(280),
-                padding: UiRect::all(px(8)),
-                border: UiRect::all(px(1)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.025, 0.04, 0.055, 0.96)),
-            BorderColor::all(Color::srgb(0.5, 0.8, 0.9)),
-        ))
-        .with_child((
-            ProbeText,
-            Pickable::IGNORE,
-            Text::new(""),
-            TextFont {
-                font_size: FontSize::Px(12.0),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-        ));
-    commands.spawn((
-        Overlay::Marker,
-        Pickable::IGNORE,
-        GlobalZIndex(189),
+    commands.spawn_scene(bsn! {
+        ~{Overlay::Tooltip}
+        Pickable::IGNORE
+        ~{GlobalZIndex(190)}
+        Node {
+            position_type: PositionType::Absolute,
+            display: Display::None,
+            width: px(280),
+            padding: UiRect::all(px(8)),
+            border: UiRect::all(px(1)),
+        }
+        BackgroundColor(Color::srgba(0.025, 0.04, 0.055, 0.96))
+        BorderColor::all(Color::srgb(0.5, 0.8, 0.9))
+        Children [
+            ProbeText
+            Pickable::IGNORE
+            Text::new("")
+            TextFont { font_size: FontSize::Px(12.0) }
+            TextColor(Color::WHITE)
+        ]
+    });
+    commands.spawn_scene(bsn! {
+        ~{Overlay::Marker}
+        Pickable::IGNORE
+        ~{GlobalZIndex(189)}
         Node {
             position_type: PositionType::Absolute,
             display: Display::None,
@@ -76,11 +71,10 @@ fn spawn(mut commands: Commands) {
             height: px(8),
             border: UiRect::all(px(2)),
             border_radius: BorderRadius::all(px(4)),
-            ..default()
-        },
-        BorderColor::all(Color::WHITE),
-        BackgroundColor(Color::srgb(1.0, 0.6, 0.05)),
-    ));
+        }
+        BorderColor::all(Color::WHITE)
+        BackgroundColor(Color::srgb(1.0, 0.6, 0.05))
+    });
 }
 
 fn describe(part: usize, step: &fem_core::StepResult, field: &str, hit: &ProbeHit) -> String {
@@ -251,6 +245,7 @@ mod tests {
     #[test]
     fn probe_system_initializes_and_hides_outside_results() {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.init_resource::<SidebarPage>()
             .init_resource::<PlaybackState>()
             .init_resource::<UiPointerState>()
@@ -274,6 +269,7 @@ mod tests {
         use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
         use fem_core::{FemMesh, ResultField, StepResult};
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.insert_resource(SidebarPage::Results)
             .init_resource::<PlaybackState>()
             .init_resource::<UiPointerState>()

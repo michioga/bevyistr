@@ -1,3 +1,4 @@
+use crate::layout::ChildSceneExt;
 use bevy::{asset::uuid_handle, picking::Pickable, prelude::*, scene::Scene};
 
 const BUTTON_ICON_WIDTH: f32 = 14.0;
@@ -104,7 +105,12 @@ pub(crate) fn button_icon_scene(icon: ButtonIcon, font_size: f32, color: Color) 
     }
 }
 
-pub(crate) fn button_text_scene(label: &'static str, font_size: f32, color: Color) -> impl Scene {
+pub(crate) fn button_text_scene(
+    label: impl Into<String>,
+    font_size: f32,
+    color: Color,
+) -> impl Scene {
+    let label = label.into();
     bsn! {
         Text::new(label)
         TextFont { font_size: FontSize::Px(font_size) }
@@ -121,33 +127,10 @@ pub(crate) fn button_label(
     color: Color,
 ) -> (Entity, Entity) {
     let icon = button
-        .spawn((
-            Text::new(icon.glyph()),
-            TextFont {
-                font_size: FontSize::Px(font_size),
-                ..default()
-            },
-            TextLayout::justify(Justify::Center),
-            TextColor(color),
-            Pickable::IGNORE,
-            Node {
-                width: px(BUTTON_ICON_WIDTH),
-                flex_shrink: 0.0,
-                margin: UiRect::right(px(BUTTON_ICON_MARGIN)),
-                ..default()
-            },
-        ))
+        .spawn_scene(button_icon_scene(icon, font_size, color))
         .id();
     let label = button
-        .spawn((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(font_size),
-                ..default()
-            },
-            TextColor(color),
-            Pickable::IGNORE,
-        ))
+        .spawn_scene(button_text_scene(label.to_owned(), font_size, color))
         .id();
     (icon, label)
 }

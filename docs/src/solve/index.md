@@ -2,11 +2,11 @@
 
 ## 設定を確認する
 
-解析方式と連立方程式ソルバーはメニューから選択します。MUMPS、MKL (DIRECTmkl)、CG、BiCGSTAB、GMRES、Directの選択と、実行方式のDirect／MPIは別の設定です。
+解析方式と連立方程式ソルバーは **Solve → Solver Settings** で選択します。反復法は CG、BiCGSTAB、GMRES、GPBiCG、CR、PipeCG、GroppCG、直接法は Direct、DIRECTmf、MUMPS、MKL（`DIRECTmkl`）です。実行方式の Direct／MPI は独立した設定です。
 
 Solveでは線形反復と非線形ステップの設定をそれぞれ表示します。
 
-- **LINEAR ITERATION | !SOLVER**：CG／BiCGSTAB／GMRESの最大反復数と相対残差。MUMPS／MKL／Directでは非表示になり、直接法の案内を表示します。CG／BiCGSTAB／GMRESへ戻すと入力値は保持されています。
+- **LINEAR ITERATION | !SOLVER** で反復法の最大反復数と相対残差を編集します。直接法に切り替えると直接法の案内が表示され、反復法に戻すと入力値が復元されます。
 - **NONLINEAR STEP | !STEP**：Nonlinearでステップが1件のときに、固定増分のサブステップ数、Newton反復上限、非線形残差の許容値を編集できます。線形反復とは独立しており、MUMPSでも設定できます。
 - Enterで確定、Escで復元します。非線形の初期値は反復上限50・残差許容値`1e-3`です。変位増分など、ここで編集できない他の収束判定はFrontISTRの既定値を使用します。
 
@@ -22,7 +22,7 @@ Nonlinearを選ぶと、**Contact algorithm** で `ALAGRANGE`（拡張ラグラ�
 
 Eigenvalueを選ぶと、独立した **EIGENVALUE | !EIGEN** 欄でモード数・許容差・最大反復数・シフト量を編集できます。[固有値解析の設定](eigen.md)を参照してください。
 
-Solve の **Preconditioner** で SSOR（`PRECOND=1`／`2`）または対角スケーリング（`PRECOND=3`）を選べます。CG／BiCGSTAB／GMRESの数値欄は次のとおりです。
+**Preconditioner** で SSOR（`PRECOND=1`／`2`）、対角スケーリング（`3`）、ML AMG（`5`）、Block ILU(0)／(1)／(2)（`10`／`11`／`12`）、SA-AMG（`22`）を選べます。反復法の各項目は、選択中の解法や前処理に応じて表示されます。
 
 - **Precond. iterations**（`iterPREmax`）は前処理の反復回数です。**GMRES subspaces**（`NREST`）はGMRESで表示します。
 - **Ordering colors**（`NCOLOR_IN`）は多色順序付けの色数で、FrontISTRではOpenMPが2スレッド以上のときに適用されます。**Precond. reuse**（`RECYCLEPRE`）は非線形静解析で表示し、`0` で再利用を無効にします。
@@ -30,6 +30,14 @@ Solve の **Preconditioner** で SSOR（`PRECOND=1`／`2`）または対角ス�
 - 線形反復欄を空欄にしてEnterを押すと、FrontISTRの既定値を使います。`NITER`、`iterPREmax`、`RESID` の省略も、解析タイプや前処理を切り替えて表示されなくなった値も保持します。`RESID` は倍精度で扱います。 [FrontISTRの `!SOLVER` 仕様](https://source-docs.frontistr.com/en/keyword_reference/cnt/solver.html)
 
 反復法の **Matrix scaling** は3次元解析用の `!SOLVER, SCALING` に対応します。**Default** はパラメーターを省略し、**On** は `YES`、**Off** は `NO` を出力します。直接法を選ぶと欄が非表示になり、反復法に戻すと選択値が復元されます。 [FrontISTRの `!SOLVER` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/solver.html)
+
+### 解法・前処理ごとのオプションを設定する
+
+ML AMG、SA-AMG、DIRECTmf を選択すると、それぞれの数値欄が表示されます。ML AMG は `!SOLVER` の4行目、SA-AMG と DIRECTmf は4行目に整数、5行目に実数を書き出します。行番号には `!SOLVER` のヘッダーを含みます。Enterで確定し、空欄と明示的な `0` は区別して保持します。途中を空欄にしても後続の値は同じ列に残ります。解法や前処理を切り替えて戻すと、入力値を確認できます。
+
+`LOGLEVEL` は診断ログの詳細度、`ESTCOND` は条件数推定の頻度です。`RECOMPUTE_RESIDUAL` は CG、BiCGSTAB、GPBiCG、PipeCG の残差再計算間隔を指定します。`METHOD2` は CG、PipeCG、GroppCG が発散した場合に使う第2解法です。`CONTACT_ELIM=1` で、直接法でも接触の自由度を消去します。 [FrontISTRの `!SOLVER` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/solver.html)
+
+利用できる解法・前処理は FrontISTR のビルド設定に依存します。ML AMG には ML、SA-AMG には LAPACK が必要です。 [FrontISTR 6.0 リリースノート](https://source-docs.frontistr.com/en/release_notes/v6_0.html)
 
 ### ソルバーログを設定する
 
@@ -79,7 +87,7 @@ Solveの最下部には元ファイル名・行番号・
 | 項目 | 再出力できる代表例 | Export／Runが止まる代表例 |
 | --- | --- | --- |
 | 拘束・荷重の`GRPID` | 基本の静解析・固有値では`GRPID=1`。省略時は1。非線形静解析および対応する動解析の明示的な`!STEP`では、複数の`GRPID`と`BOUNDARY`／`LOAD`参照を保持します。 | 未定義グループの参照、明示的な`!STEP`がない場合のグループ1以外の指定 |
-| `!SOLVER` | 対応METHOD、反復法の`PRECOND=1`／`2`／`3`。標準の2データ行の `NITER`、`iterPREmax`、`NREST`、`NCOLOR_IN`、`RECYCLEPRE`、`RESID`、`SIGMA_DIAG`、`OMEGA` を保持します。反復法の `SCALING`、`ITERLOG`／`TIMELOG`、`DUMPTYPE`／`DUMPEXIT` にも対応します。 | その他の前処理、未知のMETHOD、追加のデータ行や列 |
+| `!SOLVER` | 上記の解法・前処理、標準の2データ行、ML AMG・SA-AMG・DIRECTmf の数値オプション、対応するヘッダー設定を保持します。 | 未対応の解法・前処理や、対応範囲を超えるデータ行・列 |
 | 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の流体時刻歴 | 動解析の複数ステップ、熱解析、自動増分、粘弾性・クリープのステップ |
 | 材料 | 等方弾性・密度。[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性モデルや超弾性 |
 | 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |

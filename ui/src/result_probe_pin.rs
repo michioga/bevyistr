@@ -1,9 +1,15 @@
 //! A read-only result identity, scoped to one loaded model and one local piece.
 //! No geometry queries are needed to follow a pinned sample through playback.
 use crate::InteractionButton;
-use crate::{layout::SidebarPage, results_ui::PlaybackState};
+use crate::{
+    layout::SidebarPage,
+    results_ui::PlaybackState,
+    ui_font::{ButtonIcon, button_icon_scene, button_text_scene},
+};
 use bevy::{
+    input_focus::tab_navigation::TabIndex,
     prelude::*,
+    scene::Scene,
     ui_widgets::{Activate, Button as WidgetButton},
     window::PrimaryWindow,
 };
@@ -123,52 +129,54 @@ impl ProbePin {
 
 #[derive(Component)]
 pub(crate) struct PinText;
-#[derive(Component)]
+#[derive(Component, FromTemplate)]
 pub(crate) struct ClearPin;
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        PinText,
-        Pickable::IGNORE,
-        Text::new("PROBE | Pause, then click the result to pin a value."),
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-    ));
+    let panel = parent.target_entity();
+    parent
+        .commands()
+        .spawn_scene(button_text_scene(
+            "PROBE | Pause, then click the result to pin a value.",
+            11.0,
+            Color::WHITE,
+        ))
+        .insert((ChildOf(panel), PinText));
     crate::probe_comparison::spawn_pin_guide(parent);
     parent
-        .spawn((
-            InteractionButton,
-            WidgetButton,
-            ClearPin,
-            bevy::input_focus::tab_navigation::TabIndex(0),
-            Node {
-                width: percent(100),
-                min_height: px(26),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(4)),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.10, 0.14, 0.17)),
-            BorderColor::all(Color::srgb(0.35, 0.55, 0.62)),
-        ))
-        .observe(|_: On<Activate>, mut pin: ResMut<ProbePin>| pin.clear())
-        .with_children(|button| {
-            crate::ui_font::button_label(
-                button,
-                crate::ui_font::ButtonIcon::Cancel,
-                "Clear pinned probe",
-                11.0,
-                Color::WHITE,
-            );
-        });
+        .commands()
+        .spawn_scene(bsn! {
+            @probe_action_button(ButtonIcon::Cancel, "Clear pinned probe")
+            ClearPin
+            on(|_: On<Activate>, mut pin: ResMut<ProbePin>| pin.clear())
+        })
+        .insert(ChildOf(panel));
     crate::probe_comparison::spawn(parent);
     crate::probe_history::spawn(parent);
     crate::probe_history_csv::spawn(parent);
+}
+
+pub(crate) fn probe_action_button(icon: ButtonIcon, label: &'static str) -> impl Scene {
+    bsn! {
+        InteractionButton
+        ~{WidgetButton}
+        ~{TabIndex(0)}
+        Node {
+            width: percent(100),
+            min_height: px(26),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(4)),
+        }
+        BackgroundColor(Color::srgb(0.10, 0.14, 0.17))
+        BorderColor::all(Color::srgb(0.35, 0.55, 0.62))
+        Children [
+            @button_icon_scene(icon, 11.0, Color::WHITE)
+            --
+            @button_text_scene(label, 11.0, Color::WHITE)
+        ]
+    }
 }
 
 fn describe(
@@ -281,6 +289,7 @@ mod tests {
     #[test]
     fn clear_button_uses_normal_widget_activation() {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.add_plugins(bevy::ui_widgets::ButtonPlugin)
             .init_resource::<ProbePin>()
             .add_systems(Startup, |mut commands: Commands| {

@@ -1,4 +1,5 @@
 use crate::{ButtonInteraction, InteractionButton};
+use crate::layout::ChildSceneExt;
 use crate::boundary_editor::{
     BoundaryLoadEditorState, RotationalInputMode, spawn_constraint_exact_editor,
     spawn_dload_exact_editor, spawn_engineering_input_status, spawn_nodal_exact_editor,
@@ -58,7 +59,7 @@ pub(crate) enum ActiveLoadEditor {
 #[derive(Component)]
 pub(crate) struct ApplyLoadButton;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct ConstraintPresetLabel;
 
 #[derive(Component)]
@@ -88,14 +89,13 @@ pub(crate) struct BoundaryLoadsListContainer;
 
 pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Row,
                 column_gap: px(6.0),
-                ..default()
-            },
-            SidebarPageContent::page(SidebarPage::Loads),
-        ))
+            }
+        })
+        .insert(SidebarPageContent::page(SidebarPage::Loads))
         .with_children(|row| {
             action_button(
                 row,
@@ -106,21 +106,19 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
             action_button(row, "Loads", ToggleLoadsButton, "ToggleLoadsButton");
         });
 
-    parent.spawn((
-        Text::new(
-            "Red cone = fixed U   Magenta ring = fixed R\n\
-             Orange arrow = force   Orange arc = moment",
-        ),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-        SidebarPageContent::page(SidebarPage::Loads),
-    ));
+    parent
+        .spawn_scene(bsn! {
+            Text::new(
+                        "Red cone = fixed U   Magenta ring = fixed R\n\
+                         Orange arrow = force   Orange arc = moment",
+                    )
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(TEXT_MUTED)
+        })
+        .insert(SidebarPageContent::page(SidebarPage::Loads));
 
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5.0),
@@ -128,28 +126,25 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                 padding: UiRect::all(px(6.0)),
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(0.30, 0.36, 0.40, 0.50)),
-            SidebarPageContent::page(SidebarPage::Loads),
-            Name::new("CreateFromSelectionPanel"),
-        ))
+            }
+            BorderColor::all(Color::srgba(0.30, 0.36, 0.40, 0.50))
+            Name::new("CreateFromSelectionPanel")
+        })
+        .insert(SidebarPageContent::page(SidebarPage::Loads))
         .with_children(|panel| {
-            panel.spawn((
-                Text::new("Create from selection"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90)),
-            ));
+            panel.spawn_scene(bsn! {
+                Text::new("Create from selection")
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
+            });
 
             panel
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(4.0),
-                    ..default()
-                },))
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: px(4.0),
+                    }
+                })
                 .with_children(|row| {
                     constraint_preset_button(row, "Fix All", 1, 6);
                     constraint_preset_button(row, "Fix XYZ", 1, 3);
@@ -161,11 +156,12 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
 
             spawn_nodal_exact_editor(panel);
             panel
-                .spawn((Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(4.0),
-                    ..default()
-                },))
+                .spawn_scene(bsn! {
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: px(4.0),
+                    }
+                })
                 .with_children(|row| {
                     load_direction_button(row, "+X", 1, 1.0);
                     load_direction_button(row, "-X", 1, -1.0);
@@ -175,8 +171,8 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                     load_direction_button(row, "-Z", 3, -1.0);
                 });
             panel
-                .spawn((
-                    InteractionButton,
+                .spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         width: Val::Percent(100.0),
                         min_height: px(24.0),
@@ -184,22 +180,18 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    LoadDirectionPickerButton,
-                    Name::new("LoadDirectionPickerButton"),
-                ))
-                .with_child((
-                    Text::new("Pick direction in viewport - select nodes first"),
-                    TextFont {
-                        font_size: FontSize::Px(9.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
-                    LoadDirectionPickerLabel,
-                ));
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new("LoadDirectionPickerButton")
+                    Children [
+                        Text::new("Pick direction in viewport - select nodes first")
+                        TextFont { font_size: FontSize::Px(9.5) }
+                        TextColor(TEXT_MAIN)
+                        ~{LoadDirectionPickerLabel}
+                    ]
+                })
+                .insert(LoadDirectionPickerButton);
             spawn_slider(
                 panel,
                 SliderConfig {
@@ -216,8 +208,8 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                 "Axis button or viewport arrow -> preview; exact value at lower right",
             );
             panel
-                .spawn((
-                    InteractionButton,
+                .spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         width: Val::Percent(100.0),
                         height: px(24.0),
@@ -225,13 +217,12 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_NORMAL),
-                    BorderColor::all(PANEL_BORDER),
-                    ApplyLoadButton,
-                    Name::new("ApplyLoadButton"),
-                ))
+                    }
+                    BackgroundColor(BUTTON_NORMAL)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new("ApplyLoadButton")
+                })
+                .insert(ApplyLoadButton)
                 .with_children(|button| {
                     let (_, label) = crate::ui_font::button_label(
                         button,
@@ -244,7 +235,7 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                 });
 
             panel
-                .spawn((
+                .spawn_scene(bsn! {
                     Node {
                         flex_direction: FlexDirection::Column,
                         row_gap: px(4.0),
@@ -252,34 +243,31 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                         padding: UiRect::all(px(6.0)),
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(5.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::srgba(0.40, 0.36, 0.20, 0.50)),
-                    Name::new("DloadPanel"),
-                ))
+                    }
+                    BorderColor::all(Color::srgba(0.40, 0.36, 0.20, 0.50))
+                    Name::new("DloadPanel")
+                })
                 .with_children(|distributed| {
-                    distributed.spawn((
-                        Text::new("Add Distributed Load (select faces)"),
-                        TextFont {
-                            font_size: FontSize::Px(9.5),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.74, 0.68, 0.40, 0.90)),
-                    ));
+                    distributed.spawn_scene(bsn! {
+                        Text::new("Add Distributed Load (select faces)")
+                        TextFont { font_size: FontSize::Px(9.5) }
+                        TextColor(Color::srgba(0.74, 0.68, 0.40, 0.90))
+                    });
 
                     distributed
-                        .spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            column_gap: px(4.0),
-                            ..default()
-                        },))
+                        .spawn_scene(bsn! {
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: px(4.0),
+                            }
+                        })
                         .with_children(|row| {
                             for (kind, label) in [
                                 (SelectedDloadKind::Pressure, "Pressure"),
                                 (SelectedDloadKind::Gravity, "Gravity"),
                             ] {
-                                row.spawn((
-                                    InteractionButton,
+                                row.spawn_scene(bsn! {
+                                    InteractionButton
                                     Node {
                                         flex_grow: 1.0,
                                         height: px(22.0),
@@ -287,21 +275,17 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                                         align_items: AlignItems::Center,
                                         border: UiRect::all(px(1.0)),
                                         border_radius: BorderRadius::all(px(4.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(BUTTON_NORMAL),
-                                    BorderColor::all(PANEL_BORDER),
-                                    DloadKindButton(kind),
-                                    Name::new(format!("DloadKind_{label}")),
-                                ))
-                                .with_child((
-                                    Text::new(label),
-                                    TextFont {
-                                        font_size: FontSize::Px(9.5),
-                                        ..default()
-                                    },
-                                    TextColor(TEXT_MAIN),
-                                ));
+                                    }
+                                    BackgroundColor(BUTTON_NORMAL)
+                                    BorderColor::all(PANEL_BORDER)
+                                    Name::new(format!("DloadKind_{label}"))
+                                    Children [
+                                        Text::new(label)
+                                        TextFont { font_size: FontSize::Px(9.5) }
+                                        TextColor(TEXT_MAIN)
+                                    ]
+                                })
+                                .insert(DloadKindButton(kind));
                             }
                         });
 
@@ -318,8 +302,8 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                         },
                     );
                     distributed
-                        .spawn((
-                            InteractionButton,
+                        .spawn_scene(bsn! {
+                            InteractionButton
                             Node {
                                 width: Val::Percent(100.0),
                                 height: px(24.0),
@@ -327,13 +311,12 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                                 align_items: AlignItems::Center,
                                 border: UiRect::all(px(1.0)),
                                 border_radius: BorderRadius::all(px(4.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BUTTON_NORMAL),
-                            BorderColor::all(PANEL_BORDER),
-                            ApplyDloadButton,
-                            Name::new("ApplyDloadButton"),
-                        ))
+                            }
+                            BackgroundColor(BUTTON_NORMAL)
+                            BorderColor::all(PANEL_BORDER)
+                            Name::new("ApplyDloadButton")
+                        })
+                        .insert(ApplyDloadButton)
                         .with_children(|button| {
                             let (_, label) = crate::ui_font::button_label(
                                 button,
@@ -351,8 +334,8 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                 });
 
             panel
-                .spawn((
-                    InteractionButton,
+                .spawn_scene(bsn! {
+                    InteractionButton
                     Node {
                         width: Val::Percent(100.0),
                         height: px(22.0),
@@ -360,13 +343,12 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                         align_items: AlignItems::Center,
                         border: UiRect::all(px(1.0)),
                         border_radius: BorderRadius::all(px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.40, 0.12, 0.12, 0.80)),
-                    BorderColor::all(Color::srgba(0.65, 0.20, 0.20, 0.80)),
-                    ClearAllBcLoadsButton,
-                    Name::new("ClearAllBcLoadsButton"),
-                ))
+                    }
+                    BackgroundColor(Color::srgba(0.40, 0.12, 0.12, 0.80))
+                    BorderColor::all(Color::srgba(0.65, 0.20, 0.20, 0.80))
+                    Name::new("ClearAllBcLoadsButton")
+                })
+                .insert(ClearAllBcLoadsButton)
                 .with_children(|button| {
                     crate::ui_font::button_label(
                         button,
@@ -391,8 +373,8 @@ fn action_button<M: Component>(
     name: &'static str,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(28.0),
@@ -400,21 +382,17 @@ fn action_button<M: Component>(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(5.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            marker,
-            Name::new(name),
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(11.0),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(name)
+            Children [
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(11.0) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(marker);
 }
 
 fn constraint_preset_button(
@@ -424,8 +402,8 @@ fn constraint_preset_button(
     dof_end: u8,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(24.0),
@@ -433,26 +411,22 @@ fn constraint_preset_button(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            ConstraintPresetButton {
-                dof_start,
-                dof_end,
-                label,
-            },
-            Name::new(format!("ConstraintPreset_{label}")),
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(9.5),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-            ConstraintPresetLabel,
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(format!("ConstraintPreset_{label}"))
+            Children [
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(TEXT_MAIN)
+                ~{ConstraintPresetLabel}
+            ]
+        })
+        .insert((ConstraintPresetButton {
+            dof_start,
+            dof_end,
+            label,
+        },));
 }
 
 fn load_direction_button(
@@ -462,8 +436,8 @@ fn load_direction_button(
     sign: f32,
 ) {
     parent
-        .spawn((
-            InteractionButton,
+        .spawn_scene(bsn! {
+            InteractionButton
             Node {
                 flex_grow: 1.0,
                 height: px(24.0),
@@ -471,32 +445,25 @@ fn load_direction_button(
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_NORMAL),
-            BorderColor::all(PANEL_BORDER),
-            LoadDirectionButton { dof, sign },
-            Name::new(format!("LoadDirection_{label}")),
-        ))
-        .with_child((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(9.5),
-                ..default()
-            },
-            TextColor(TEXT_MAIN),
-        ));
+            }
+            BackgroundColor(BUTTON_NORMAL)
+            BorderColor::all(PANEL_BORDER)
+            Name::new(format!("LoadDirection_{label}"))
+            Children [
+                Text::new(label)
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert((LoadDirectionButton { dof, sign },));
 }
 
 fn hint_text(parent: &mut ChildSpawnerCommands, text: &'static str) {
-    parent.spawn((
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(9.5),
-            ..default()
-        },
-        TextColor(TEXT_MUTED),
-    ));
+    parent.spawn_scene(bsn! {
+        Text::new(text)
+        TextFont { font_size: FontSize::Px(9.5) }
+        TextColor(TEXT_MUTED)
+    });
 }
 
 fn group_suffix(id: u32) -> String {
@@ -630,14 +597,11 @@ pub(crate) fn rebuild_boundary_loads_list(
             && setup.nodal_loads.is_empty()
             && setup.distributed_loads.is_empty()
         {
-            list.spawn((
-                Text::new("(none yet - select nodes and use buttons above)"),
-                TextFont {
-                    font_size: FontSize::Px(9.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
-            ));
+            list.spawn_scene(bsn! {
+                Text::new("(none yet - select nodes and use buttons above)")
+                TextFont { font_size: FontSize::Px(9.5) }
+                TextColor(TEXT_MUTED)
+            });
         }
     });
 }

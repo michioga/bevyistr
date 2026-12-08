@@ -3,6 +3,7 @@
 //! `BorderRadius` is a **field of `Node`** in Bevy 0.18, not a separate
 //! component, so all border radii are set inline inside `Node { ... }`.
 
+use crate::layout::ChildSceneExt;
 use bevy::prelude::*;
 
 // ─── public types ────────────────────────────────────────────────────────────
@@ -119,25 +120,21 @@ pub fn spawn_slider(parent: &mut ChildSpawnerCommands, config: SliderConfig) -> 
 
     // Label row
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
                 width: px(config.width),
-                ..default()
-            },
-            Name::new(format!("Slider {} label row", config.label)),
-        ))
+            }
+            Name::new(format!("Slider {} label row", config.label))
+        })
         .with_children(|row| {
-            row.spawn((
-                Text::new(config.label),
-                SliderLabelText(config.id),
-                TextFont {
-                    font_size: FontSize::Px(11.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.75, 0.82, 0.88)),
-            ));
+            row.spawn_scene(bsn! {
+                Text::new(config.label)
+                TextFont { font_size: FontSize::Px(11.0) }
+                TextColor(Color::srgb(0.75, 0.82, 0.88))
+            })
+            .insert(SliderLabelText(config.id));
             if matches!(
                 config.id,
                 SliderId::PlaybackSpeed | SliderId::DeformScale
@@ -145,43 +142,41 @@ pub fn spawn_slider(parent: &mut ChildSpawnerCommands, config: SliderConfig) -> 
             ) {
                 crate::result_number_input::spawn(row, &config);
             } else {
-                row.spawn((
-                    Text::new(format!("{:.2}", config.value)),
-                    TextFont {
-                        font_size: FontSize::Px(11.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.85, 0.90, 0.94)),
-                    SliderValueText(config.id),
-                ));
+                row.spawn_scene(bsn! {
+                    Text::new(format!("{:.2}", config.value))
+                    TextFont { font_size: FontSize::Px(11.0) }
+                    TextColor(Color::srgb(0.85, 0.90, 0.94))
+                })
+                .insert(SliderValueText(config.id));
             }
         });
 
     let mut track_entity = Entity::PLACEHOLDER;
 
     parent
-        .spawn((
+        .spawn_scene(bsn! {
             Node {
                 width: px(config.width),
                 height: px(THUMB_H),
                 align_items: AlignItems::Center,
                 position_type: PositionType::Relative,
-                ..default()
-            },
-            Name::new(format!("Slider {} container", config.label)),
-        ))
+            }
+            Name::new(format!("Slider {} container", config.label))
+        })
         .with_children(|container| {
             // Track — border_radius is a Node FIELD, not a separate component
-            let mut track_cmd = container.spawn((
+            let mut track_cmd = container.spawn_scene(bsn! {
                 Node {
                     width: px(config.width),
                     height: px(TRACK_H),
                     position_type: PositionType::Absolute,
                     left: px(0.0),
                     border_radius: BorderRadius::all(px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(track_color),
+                }
+                BackgroundColor(track_color)
+                Name::new(format!("Slider {} track", config.label))
+            });
+            track_cmd.insert((
                 SliderTrack,
                 SliderState {
                     id: config.id,
@@ -190,44 +185,43 @@ pub fn spawn_slider(parent: &mut ChildSpawnerCommands, config: SliderConfig) -> 
                     value: config.value,
                     dragging: false,
                 },
-                Name::new(format!("Slider {} track", config.label)),
             ));
 
             track_entity = track_cmd.id();
 
             // Fill strip
             track_cmd.with_children(|track| {
-                track.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        width: px(fill_w),
-                        height: px(TRACK_H),
-                        border_radius: BorderRadius::all(px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(fill_color),
-                    SliderFill(config.id),
-                ));
+                track
+                    .spawn_scene(bsn! {
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(0.0),
+                            top: px(0.0),
+                            width: px(fill_w),
+                            height: px(TRACK_H),
+                            border_radius: BorderRadius::all(px(3.0)),
+                        }
+                        BackgroundColor(fill_color)
+                    })
+                    .insert(SliderFill(config.id));
             });
 
             // Thumb
-            container.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(thumb_left),
-                    width: px(THUMB_W),
-                    height: px(THUMB_H),
-                    border_radius: BorderRadius::all(px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(thumb_color),
-                SliderThumb {
+            container
+                .spawn_scene(bsn! {
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(thumb_left),
+                        width: px(THUMB_W),
+                        height: px(THUMB_H),
+                        border_radius: BorderRadius::all(px(3.0)),
+                    }
+                    BackgroundColor(thumb_color)
+                    Name::new(format!("Slider {} thumb", config.label))
+                })
+                .insert(SliderThumb {
                     track: track_entity,
-                },
-                Name::new(format!("Slider {} thumb", config.label)),
-            ));
+                });
         });
 
     track_entity

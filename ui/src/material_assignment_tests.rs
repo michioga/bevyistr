@@ -17,6 +17,7 @@ fn app() -> App {
     setup.add_material("STEEL", Some(210e9), Some(0.3), Some(7850.0));
     setup.add_material("AL", Some(69e9), Some(0.33), Some(2700.0));
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(model)
         .insert_resource(setup)
         .insert_resource(SidebarPage::Materials)

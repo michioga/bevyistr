@@ -12,7 +12,7 @@ use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui_widgets::{SelectAllOnFocus, TextInput};
 use fem_core::{
     AnalysisType, ContactAlgorithm, DynamicStep, LinearSolverMethod, NonlinearStep, SolverSettings,
-    StepGroup, UiKeyboardState,
+    SolverOptionKind, StepGroup, UiKeyboardState,
 };
 
 const INPUT_BG: Color = Color::srgba(0.075, 0.09, 0.10, 0.98);
@@ -37,6 +37,11 @@ pub(crate) enum SolverField {
     PreconditionerReuse,
     DiagonalScale,
     SsorRelaxation,
+    PreconditionerLogLevel,
+    ConditionEstimatePeriod,
+    ResidualRecomputePeriod,
+    OptionInteger(SolverOptionKind, usize, &'static str),
+    OptionReal(SolverOptionKind, usize, &'static str),
     NonlinearMaxIterations,
     NonlinearConvergenceTolerance,
     EigenModes,
@@ -62,6 +67,10 @@ impl SolverField {
             Self::PreconditionerReuse => "Preconditioner reuse",
             Self::DiagonalScale => "Diagonal scaling factor",
             Self::SsorRelaxation => "SSOR relaxation",
+            Self::PreconditionerLogLevel => "Diagnostics level",
+            Self::ConditionEstimatePeriod => "Condition estimate period",
+            Self::ResidualRecomputePeriod => "Residual recompute period",
+            Self::OptionInteger(_, _, label) | Self::OptionReal(_, _, label) => label,
             Self::NonlinearMaxIterations => "Nonlinear max iterations",
             Self::NonlinearConvergenceTolerance => "Nonlinear residual tolerance",
             Self::EigenModes => "Requested modes",
@@ -83,11 +92,19 @@ impl SolverField {
             | Self::ConvergenceTolerance
             | Self::PreconditionerIterations
             | Self::OrderingColors => iterative,
-            Self::GmresSubspaces => settings.solver_method == LinearSolverMethod::Gmres,
+            Self::GmresSubspaces => settings.solver_method == LinearSolverMethod::Gmres
+                || settings.solver_method.supports_fallback()
+                    && settings.fallback_method == Some(LinearSolverMethod::Gmres),
+            Self::ConditionEstimatePeriod => iterative,
+            Self::PreconditionerLogLevel => !iterative || matches!(settings.preconditioner, 5 | 22),
+            Self::ResidualRecomputePeriod => settings.solver_method.supports_residual_recompute(),
+            Self::OptionInteger(kind, ..) | Self::OptionReal(kind, ..) => {
+                settings.active_option_kind() == Some(kind)
+            },
             Self::PreconditionerReuse => {
                 iterative && settings.analysis_type == AnalysisType::NlStatic
             }
-            Self::DiagonalScale => iterative && settings.preconditioner == 3,
+            Self::DiagonalScale => iterative && matches!(settings.preconditioner, 3 | 10..=12),
             Self::SsorRelaxation => iterative && matches!(settings.preconditioner, 1 | 2),
             Self::EigenModes
             | Self::EigenTolerance
@@ -113,6 +130,8 @@ impl SolverField {
             Self::MaxIterations | Self::ConvergenceTolerance | Self::PreconditionerIterations
                 | Self::GmresSubspaces | Self::OrderingColors | Self::PreconditionerReuse
                 | Self::DiagonalScale | Self::SsorRelaxation | Self::ContactAugmentationIterations
+                | Self::PreconditionerLogLevel | Self::ConditionEstimatePeriod
+                | Self::ResidualRecomputePeriod | Self::OptionInteger(..) | Self::OptionReal(..)
         )
     }
 
@@ -123,7 +142,13 @@ impl SolverField {
                 | Self::GmresSubspaces | Self::OrderingColors | Self::PreconditionerReuse
                 | Self::NonlinearMaxIterations | Self::EigenModes | Self::EigenMaxIterations
                 | Self::DynamicSubsteps | Self::ContactAugmentationIterations
+                | Self::PreconditionerLogLevel | Self::ConditionEstimatePeriod
+                | Self::ResidualRecomputePeriod | Self::OptionInteger(..)
         )
+    }
+
+    fn signed_integer(self) -> bool {
+        matches!(self, Self::ResidualRecomputePeriod | Self::OptionInteger(..))
     }
 }
 
@@ -133,6 +158,7 @@ pub(crate) enum SolverControlGroup {
     Field(SolverField),
     Nonlinear,
     DirectHint,
+    SolverOptions(SolverOptionKind),
     Eigen,
     Dynamic,
     DynamicStep,
@@ -155,6 +181,7 @@ pub(crate) struct SolverEditorState {
 enum ParsedSolverValue {
     Integer(u32),
     OptionalInteger(Option<u32>),
+    OptionalSignedInteger(Option<i32>),
     Double(f64),
     OptionalDouble(Option<f64>),
 }
@@ -201,6 +228,8 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
                     SsorRelaxation,
                     "SolverSsorRelaxationInput",
                 ),
+                ("Condition estimate period", ConditionEstimatePeriod, "SolverEstcondInput"),
+                ("Residual recompute period", ResidualRecomputePeriod, "SolverRecomputeResidualInput"),
             ],
             Some("Blank optional fields use FrontISTR defaults."),
         ))
@@ -213,6 +242,24 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
             Children [ @solver_hint(direct_hint, 9.5) ]
         })
         .insert((ChildOf(panel), SolverControlGroup::DirectHint));
+
+    commands
+        .spawn_scene(solver_value_row(
+            "Diagnostics level",
+            PreconditionerLogLevel,
+            "SolverLogLevelInput",
+        ))
+        .insert(ChildOf(panel));
+
+    for &SolverOptionGroup { kind, heading, integers, reals, hint } in SOLVER_OPTION_GROUPS {
+        let fields = integers.iter().enumerate()
+            .filter_map(|(index, label)| label.map(|label| (label, OptionInteger(kind, index, label), label)))
+            .chain(reals.iter().enumerate()
+                .map(|(index, &label)| (label, OptionReal(kind, index, label), label)));
+        commands
+            .spawn_scene(solver_group(SolverControlGroup::SolverOptions(kind), heading, fields, Some(hint)))
+            .insert(ChildOf(panel));
+    }
 
     commands
         .spawn_scene(solver_group(
@@ -293,6 +340,57 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         .insert((ChildOf(panel), SolverInputStatus));
 }
 
+struct SolverOptionGroup {
+    kind: SolverOptionKind,
+    heading: &'static str,
+    integers: &'static [Option<&'static str>],
+    reals: &'static [&'static str],
+    hint: &'static str,
+}
+
+const SOLVER_OPTION_GROUPS: &[SolverOptionGroup] = &[
+    SolverOptionGroup {
+        kind: SolverOptionKind::MlAmg,
+        heading: "ML AMG | PRECOND=5",
+        integers: &[
+            Some("Coarse solver"), Some("Smoother"), Some("Multigrid cycle"),
+            Some("Max levels"), Some("Coarsening scheme"), Some("Smoother sweeps"),
+            Some("Coarse size"),
+        ],
+        reals: &[],
+        hint: "Requires ML. Blank uses the FrontISTR default.",
+    },
+    SolverOptionGroup {
+        kind: SolverOptionKind::SaAmg,
+        heading: "SA-AMG | PRECOND=22",
+        integers: &[
+            Some("Coarse solver"), Some("Smoother"), Some("Multigrid cycle"),
+            Some("Max levels"), None, Some("Chebyshev degree"), Some("Coarse size"),
+            Some("Max aggregate size"), Some("Low-memory Galerkin"),
+        ],
+        reals: &[
+            "Connection threshold", "Chebyshev alpha", "Spectral safety",
+            "Coarsening taper", "Aggregate ordering", "Min aggregate size",
+            "Verify hierarchy", "Dump aggregation VTK",
+        ],
+        hint: "Requires LAPACK. Blank or 0 uses the FrontISTR default.",
+    },
+    SolverOptionGroup {
+        kind: SolverOptionKind::DirectMf,
+        heading: "MULTIFRONTAL | DIRECTmf",
+        integers: &[
+            Some("Ordering"), Some("Mode (0/1/2)"), Some("BLR (0/1)"),
+            Some("Max refinement steps"), Some("Tile size"), Some("Amalgamation width"),
+            Some("BLR skip distance"), Some("BLR rank reuse (0/1)"),
+        ],
+        reals: &[
+            "BLR epsilon", "Refinement residual", "Pivot threshold",
+            "Zero pivot factor", "BLR gain cap",
+        ],
+        hint: "FrontISTR 6.0. Mode: 0 auto, 1 LDLT, 2 LU. BLR requires LAPACK.",
+    },
+];
+
 fn solver_group(
     group: SolverControlGroup,
     heading: &'static str,
@@ -335,7 +433,8 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
     };
     let filter = EditableTextFilter::new(move |character| {
         character.is_ascii_digit()
-            || (!field.integer() && matches!(character, '+' | '-' | '.' | 'e' | 'E'))
+            || ((!field.integer() || field.signed_integer()) && matches!(character, '+' | '-'))
+            || (!field.integer() && matches!(character, '.' | 'e' | 'E'))
     });
     let cursor = TextCursorStyle {
         color: INPUT_FOCUS_BORDER,
@@ -401,6 +500,7 @@ pub(crate) fn solver_numeric_input_system(
             SolverControlGroup::Field(field) => field.active(&setup.solver),
             SolverControlGroup::Nonlinear => SolverField::Substeps.active(&setup.solver),
             SolverControlGroup::DirectHint => !setup.solver.solver_method.is_iterative(),
+            SolverControlGroup::SolverOptions(kind) => setup.solver.active_option_kind() == Some(*kind),
             SolverControlGroup::Eigen => {
                 setup.solver.analysis_type == AnalysisType::Eigen
             }
@@ -519,6 +619,11 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::PreconditionerReuse => format_optional_count(settings.preconditioner_reuse),
         SolverField::DiagonalScale => format_optional_real(settings.diagonal_scale),
         SolverField::SsorRelaxation => format_optional_real(settings.ssor_relaxation),
+        SolverField::PreconditionerLogLevel => format_optional_count(settings.preconditioner_log_level),
+        SolverField::ConditionEstimatePeriod => format_optional_count(settings.condition_estimate_period),
+        SolverField::ResidualRecomputePeriod => format_optional_count(settings.residual_recompute_period),
+        SolverField::OptionInteger(kind, index, _) => format_optional_count(settings.options(kind).integers[index]),
+        SolverField::OptionReal(kind, index, _) => format_optional_real(settings.options(kind).reals[index]),
         SolverField::NonlinearMaxIterations => settings.nonlinear_max_iterations.to_string(),
         SolverField::NonlinearConvergenceTolerance => match settings.nonlinear_steps.as_slice() {
             [step] if step.convergence.is_some() => format_optional_real(step.convergence),
@@ -624,7 +729,7 @@ fn nonlinear_steps_summary(steps: &[NonlinearStep]) -> String {
     text
 }
 
-fn format_optional_count(value: Option<u32>) -> String {
+fn format_optional_count(value: Option<impl ToString>) -> String {
     value.map(|count| count.to_string()).unwrap_or_default()
 }
 
@@ -635,11 +740,20 @@ fn format_optional_real(value: Option<f64>) -> String {
 fn parse_solver_value(field: SolverField, text: &str) -> Result<ParsedSolverValue, String> {
     let text = text.trim();
     let optional = field.optional();
+    if field.signed_integer() {
+        let value = if text.is_empty() {
+            None
+        } else {
+            Some(text.parse::<i32>().map_err(|_| "enter a signed 32-bit integer")?)
+        };
+        return Ok(ParsedSolverValue::OptionalSignedInteger(value));
+    }
     if field.integer() {
         if optional && text.is_empty() {
             return Ok(ParsedSolverValue::OptionalInteger(None));
         }
-        let minimum = u32::from(field != SolverField::PreconditionerReuse);
+        let minimum = u32::from(!matches!(field, SolverField::PreconditionerReuse
+            | SolverField::PreconditionerLogLevel | SolverField::ConditionEstimatePeriod));
         let value = text.parse::<u32>().ok()
             .filter(|value| (minimum..=i32::MAX as u32).contains(value))
             .ok_or_else(|| format!("enter a whole number from {minimum} to {}", i32::MAX))?;
@@ -715,6 +829,21 @@ fn apply_solver_value(
         }
         (SolverField::SsorRelaxation, ParsedSolverValue::OptionalDouble(value)) => {
             settings.ssor_relaxation = value;
+        }
+        (SolverField::PreconditionerLogLevel, ParsedSolverValue::OptionalInteger(value)) => {
+            settings.preconditioner_log_level = value;
+        }
+        (SolverField::ConditionEstimatePeriod, ParsedSolverValue::OptionalInteger(value)) => {
+            settings.condition_estimate_period = value;
+        }
+        (SolverField::ResidualRecomputePeriod, ParsedSolverValue::OptionalSignedInteger(value)) => {
+            settings.residual_recompute_period = value;
+        }
+        (SolverField::OptionInteger(kind, index, _), ParsedSolverValue::OptionalSignedInteger(value)) => {
+            settings.options_mut(kind).integers[index] = value;
+        }
+        (SolverField::OptionReal(kind, index, _), ParsedSolverValue::OptionalDouble(value)) => {
+            settings.options_mut(kind).reals[index] = value;
         }
         (SolverField::NonlinearMaxIterations, ParsedSolverValue::Integer(value)) => {
             settings.nonlinear_max_iterations = value;

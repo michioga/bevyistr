@@ -1,4 +1,5 @@
 //! Shared visual affordance for dropdowns; only the parent is interactive.
+use crate::layout::ChildSceneExt;
 use bevy::{
     input_focus::InputFocus, picking::hover::Hovered, prelude::*, ui::InteractionDisabled,
     ui_widgets::MenuPopup,
@@ -38,56 +39,56 @@ pub(crate) fn node() -> Node {
     }
 }
 
-pub(crate) fn content(parent: &mut ChildSpawnerCommands, label: impl Bundle, hint: &'static str) {
-    parent.spawn((
-        label,
-        Node {
-            flex_grow: 1.0,
-            flex_basis: px(0),
-            min_width: px(0),
-            ..default()
-        },
-    ));
-    parent.spawn((
-        Arrow,
-        Text::new(">"),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(16.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            width: px(24),
-            flex_shrink: 0.0,
-            padding: UiRect::left(px(8)),
-            border: UiRect::left(px(1)),
-            ..default()
-        },
-        BorderColor::all(Color::srgb(0.35, 0.55, 0.62)),
-    ));
-    parent.spawn((
-        Hint,
-        Text::new(hint),
-        Pickable::IGNORE,
-        OverrideClip,
-        GlobalZIndex(210),
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        BackgroundColor(Color::srgb(0.07, 0.10, 0.12)),
-        Node {
-            display: Display::None,
-            position_type: PositionType::Absolute,
-            top: percent(100),
-            left: px(0),
-            width: percent(100),
-            padding: UiRect::all(px(6)),
-            ..default()
-        },
-    ));
+pub(crate) fn content(
+    parent: &mut ChildSpawnerCommands,
+    label: impl Into<String>,
+    label_marker: impl Bundle,
+    hint: &'static str,
+) {
+    let label = label.into();
+    parent
+        .spawn_scene(bsn! {
+            @crate::ui_font::button_text_scene(label, 11.0, Color::WHITE)
+            Node {
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                min_width: px(0),
+            }
+        })
+        .insert(label_marker);
+    parent
+        .spawn_scene(bsn! {
+            Text::new(">")
+            Pickable::IGNORE
+            TextFont { font_size: FontSize::Px(16.0) }
+            TextColor(Color::WHITE)
+            Node {
+                width: px(24),
+                flex_shrink: 0.0,
+                padding: UiRect::left(px(8)),
+                border: UiRect::left(px(1)),
+            }
+            BorderColor::all(Color::srgb(0.35, 0.55, 0.62))
+        })
+        .insert(Arrow);
+    parent
+        .spawn_scene(bsn! {
+            Text::new(hint)
+            Pickable::IGNORE
+            ~{GlobalZIndex(210)}
+            TextFont { font_size: FontSize::Px(11.0) }
+            TextColor(Color::WHITE)
+            BackgroundColor(Color::srgb(0.07, 0.10, 0.12))
+            Node {
+                display: Display::None,
+                position_type: PositionType::Absolute,
+                top: percent(100),
+                left: px(0),
+                width: percent(100),
+                padding: UiRect::all(px(6)),
+            }
+        })
+        .insert((Hint, OverrideClip));
 }
 
 fn sync(
@@ -142,6 +143,7 @@ mod tests {
     #[test]
     fn arrow_hint_and_border_follow_open_hover_disabled_and_closed_states() {
         let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
         app.init_resource::<InputFocus>();
         register(&mut app);
         let anchor = app.world_mut().spawn(Node::default()).id();
@@ -155,10 +157,8 @@ mod tests {
             .with_children(|p| {
                 content(
                     p,
-                    (
-                        Text::new("Display field: Long custom quantity name"),
-                        Pickable::IGNORE,
-                    ),
+                    "Display field: Long custom quantity name",
+                    (),
                     "Choose field",
                 )
             });

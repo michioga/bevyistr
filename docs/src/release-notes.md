@@ -1,5 +1,12 @@
 # リリースノート
 
+## 0.7.0
+
+- **Solver Settings**。GPBiCG、CR、PipeCG、GroppCG、DIRECTmf を選べます。ML AMG、Block ILU、SA-AMG に対応し、ML AMG・SA-AMG・DIRECTmf の数値オプションと診断設定を CNT に書き出して再読込できます。 [Solveの設定](solve/index.md#設定を確認する)
+- **梁・シェル・ソリッド**。共有面を持つシェルとソリッドを同時に表示・選択できます。梁をクリックして局所軸を確認でき、任意断面ではソリッドの断面、シェルの交線、梁の交点を表示します。 [断面表示](results/contours.md#断面で結果を見る)
+- **結果ファイル**。FrontISTR の `BIN_VTK` が出力する非圧縮raw AppendedData を含む VTU／PVTU を開けます。 [対応形式](results/limitations.md)
+- **画面の構成**。Model、Solve、Results と共通のUI部品を段階的に Bevy の `bsn!` に移行しました。
+
 ## 0.6.0
 
 - **流体とMPI結果**。FrontISTRの `18_cavity_flow` で非圧縮ニュートン流体の入力を読み込み、MPI用に書き出して実行できます。結果ファイルを選ぶと、RES／VTU／PVTUで同じ操作で1コマまたは連番全体を開けます。MPIのRESは関連ファイルが揃っている場合に所有ランクの値を結合します。 [流体の実行](solve/index.md#18_cavity_flow-をmpiで書き出し実行する) · [結果の開き方](results/opening.md)

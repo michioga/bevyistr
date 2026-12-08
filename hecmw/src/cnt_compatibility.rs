@@ -188,6 +188,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         "SOLUTION" => &["TYPE", "NONLINEAR"],
         "SOLVER" => &[
             "METHOD", "PRECOND", "ITERLOG", "TIMELOG", "SCALING", "DUMPTYPE", "DUMPEXIT",
+            "LOGLEVEL", "ESTCOND", "RECOMPUTE_RESIDUAL", "METHOD2", "CONTACT_ELIM",
         ],
         "BOUNDARY" | "CLOAD" => &["GRPID", "ROT_CENTER"],
         "DLOAD" => &["GRPID"],
@@ -448,6 +449,11 @@ fn check_solver(h: &KeywordHeader, body: &[&str], data: &CntData) -> Option<&'st
     else {
         return Some("Unsupported or missing solver METHOD; no automatic substitution is allowed");
     };
+    let mut parameters = solver.clone();
+    parameters.solver_method = method;
+    if let Err(reason) = super::solver_rows::read_advanced_header(h, &mut parameters) {
+        return Some(reason);
+    }
     if !matches!(parameter_value(h, "SCALING").as_deref(), None | Some("YES" | "NO")) {
         Some("SCALING must be YES or NO")
     } else if !method.is_iterative() && h.params.contains_key("SCALING") {
@@ -467,16 +473,20 @@ fn check_solver(h: &KeywordHeader, body: &[&str], data: &CntData) -> Option<&'st
         Some("ITERLOG must be YES or NO")
     } else if h.params.get("TIMELOG").is_some_and(|value| SolverTimeLog::from_frontistr(value).is_none()) {
         Some("TIMELOG must be YES, NO or VERBOSE")
+    } else if method == LinearSolverMethod::DirectMf {
+        if h.params.contains_key("PRECOND") {
+            return Some("PRECOND is ignored by DIRECTmf and cannot be preserved");
+        }
+        super::solver_rows::read(body, &mut parameters).err()
     } else if !method.is_iterative() && body.is_empty() {
         h.params.contains_key("PRECOND")
             .then_some("PRECOND on a direct solver header without data rows cannot be preserved")
-    } else if !matches!(
-        parameter_value(h, "PRECOND").as_deref(),
-        Some("1" | "2" | "3")
-    ) {
-        Some("Only explicit PRECOND=1, 2 or 3 is preserved")
+    } else if !parameter_value(h, "PRECOND")
+        .and_then(|value| value.parse::<u8>().ok())
+        .is_some_and(|value| fem_core::SOLVER_PRECONDITIONERS.contains(&value))
+    {
+        Some("Only explicit PRECOND=1, 2, 3, 5, 10, 11, 12 or 22 is preserved")
     } else {
-        let mut parameters = solver.clone();
         if let Err(reason) = super::solver_rows::read(body, &mut parameters) {
             return Some(reason);
         }

@@ -2,7 +2,7 @@
 
 use crate::{
     ButtonInteraction, InteractionButton,
-    layout::{SidebarPage, UiInputCapture},
+    layout::{ChildSceneExt, SidebarPage, UiInputCapture},
     material_editor::unique_material_index,
     materials_ui::SelectedMaterialForSection,
     measurement::editable_value,
@@ -11,6 +11,7 @@ use bevy::{
     input_focus::{InputFocus, tab_navigation::TabIndex},
     picking::Pickable,
     prelude::*,
+    scene::Scene,
     text::{EditableText, TextCursorStyle},
     ui_widgets::{Activate, Button as WidgetButton, SelectAllOnFocus, TextInput},
 };
@@ -38,7 +39,7 @@ pub(crate) enum Action {
     Cancel,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) enum Panel {
     Root,
     Open,
@@ -53,7 +54,7 @@ pub(crate) enum Field {
     Curve,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct Status;
 
 struct Draft {
@@ -72,27 +73,25 @@ pub(crate) struct PlasticityEditor {
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
     parent
-        .spawn((vertical_panel(), Panel::Root, Visibility::Hidden))
+        .spawn_scene(panel_scene(Panel::Root))
         .with_children(|root| {
             button(root, "Edit plasticity...", Action::Open, "PlasticityOpen");
-            root.spawn((vertical_panel(), Panel::Draft, Visibility::Hidden))
+            root.spawn_scene(panel_scene(Panel::Draft))
                 .with_children(|editor| {
-                    editor.spawn(label("Material law"));
-                    editor.spawn(button_row()).with_children(|row| {
-                        for (law, label, name) in [
-                            (Law::Elastic, "Elastic", "PlasticityElastic"),
-                            (Law::Bilinear, "Bilinear", "PlasticityBilinear"),
-                            (Law::Multilinear, "Multilinear", "PlasticityMultilinear"),
-                        ] {
-                            button(row, label, Action::Select(law), name);
-                        }
-                    });
+                    editor.spawn_scene(label("Material law"));
                     editor
-                        .spawn((
-                            vertical_panel(),
-                            Panel::Values(Law::Bilinear),
-                            Visibility::Hidden,
-                        ))
+                        .spawn_scene(bsn! { Node { column_gap: px(4.0) } })
+                        .with_children(|row| {
+                            for (law, label, name) in [
+                                (Law::Elastic, "Elastic", "PlasticityElastic"),
+                                (Law::Bilinear, "Bilinear", "PlasticityBilinear"),
+                                (Law::Multilinear, "Multilinear", "PlasticityMultilinear"),
+                            ] {
+                                button(row, label, Action::Select(law), name);
+                            }
+                        });
+                    editor
+                        .spawn_scene(panel_scene(Panel::Values(Law::Bilinear)))
                         .with_children(|fields| {
                             value_input(
                                 fields,
@@ -108,11 +107,7 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                             );
                         });
                     editor
-                        .spawn((
-                            vertical_panel(),
-                            Panel::Values(Law::Multilinear),
-                            Visibility::Hidden,
-                        ))
+                        .spawn_scene(panel_scene(Panel::Values(Law::Multilinear)))
                         .with_children(|fields| {
                             value_input(
                                 fields,
@@ -121,85 +116,99 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                                 "PlasticityCurve",
                             );
                         });
-                    editor.spawn((label(""), Status));
-                    editor.spawn(button_row()).with_children(|row| {
-                        button(row, "Apply plasticity", Action::Apply, "PlasticityApply");
-                        button(row, "Cancel", Action::Cancel, "PlasticityCancel");
-                    });
+                    editor.spawn_scene(label("")).insert(Status);
+                    editor
+                        .spawn_scene(bsn! { Node { column_gap: px(4.0) } })
+                        .with_children(|row| {
+                            button(row, "Apply plasticity", Action::Apply, "PlasticityApply");
+                            button(row, "Cancel", Action::Cancel, "PlasticityCancel");
+                        });
                 });
         });
 }
 
-fn vertical_panel() -> Node {
-    Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: px(4.0),
-        display: Display::None,
-        ..default()
+fn panel_scene(panel: Panel) -> impl Scene {
+    bsn! {
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4.0),
+            display: Display::None,
+        }
+        ~{panel}
+        ~{Visibility::Hidden}
     }
 }
 
-fn button_row() -> Node {
-    Node {
-        column_gap: px(4.0),
-        ..default()
+fn label(value: &'static str) -> impl Scene {
+    bsn! {
+        Text::new(value)
+        ~{Pickable::IGNORE}
+        TextFont { font_size: FontSize::Px(10.0) }
+        TextColor(FOREGROUND)
     }
 }
 
-fn label(value: &str) -> impl Bundle {
-    (
-        Text::new(value),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.0),
-            ..default()
-        },
-        TextColor(FOREGROUND),
-    )
-}
-
-fn button(parent: &mut ChildSpawnerCommands, text: &str, action: Action, name: &'static str) {
-    let display = if matches!(action, Action::Open) {
+fn button(
+    parent: &mut ChildSpawnerCommands,
+    text: &'static str,
+    action: Action,
+    name: &'static str,
+) {
+    let opens_editor = matches!(action, Action::Open);
+    let display = if opens_editor {
         Display::None
     } else {
         Display::Flex
     };
-    let entity = parent
-        .spawn((
-            action,
-            InteractionButton,
-            WidgetButton,
-            TabIndex(0),
-            Node {
-                display,
-                flex_grow: 1.0,
-                min_height: px(25.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                padding: UiRect::horizontal(px(4.0)),
-                border: UiRect::all(px(1.0)),
-                border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BorderColor::all(BORDER),
-            BackgroundColor(Color::srgb(0.10, 0.12, 0.14)),
-            Name::new(name),
-        ))
-        .observe(queue_action)
-        .with_child(label(text))
-        .id();
-    if matches!(action, Action::Open) {
-        parent
-            .commands()
-            .entity(entity)
-            .insert((Panel::Open, Visibility::Hidden));
+    let mut button = parent.spawn_scene(bsn! {
+        Node {
+            display,
+            flex_grow: 1.0,
+            min_height: px(25.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            padding: UiRect::horizontal(px(4.0)),
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(4.0)),
+        }
+        BorderColor::all(BORDER)
+        BackgroundColor(Color::srgb(0.10, 0.12, 0.14))
+        Name::new(name)
+        Children [ @label(text) ]
+    });
+    button
+        .insert((action, InteractionButton, WidgetButton, TabIndex(0)))
+        .observe(queue_action);
+    if opens_editor {
+        button.insert((Panel::Open, Visibility::Hidden));
     }
 }
 
-fn value_input(parent: &mut ChildSpawnerCommands, field: Field, prompt: &str, name: &'static str) {
+fn value_input(
+    parent: &mut ChildSpawnerCommands,
+    field: Field,
+    prompt: &'static str,
+    name: &'static str,
+) {
     let multiline = field == Field::Curve;
-    parent.spawn(label(prompt));
-    let mut input = parent.spawn((
+    parent.spawn_scene(label(prompt));
+    let mut input = parent.spawn_scene(bsn! {
+        TextLayout::no_wrap()
+        TextFont { font_size: FontSize::Px(10.5) }
+        TextColor(FOREGROUND)
+        TextCursorStyle { color: FOCUS }
+        BorderColor::all(BORDER)
+        BackgroundColor(Color::srgb(0.075, 0.09, 0.10))
+        Node {
+            width: percent(100.0),
+            min_height: px(24.0),
+            padding: UiRect::axes(px(5.0), px(3.0)),
+            border: UiRect::all(px(1.0)),
+            border_radius: BorderRadius::all(px(3.0)),
+        }
+        Name::new(name)
+    });
+    input.insert((
         field,
         TextInput,
         UiInputCapture,
@@ -209,27 +218,6 @@ fn value_input(parent: &mut ChildSpawnerCommands, field: Field, prompt: &str, na
             visible_lines: Some(if multiline { 7.0 } else { 1.0 }),
             ..EditableText::new("")
         },
-        TextLayout::no_wrap(),
-        TextFont {
-            font_size: FontSize::Px(10.5),
-            ..default()
-        },
-        TextColor(FOREGROUND),
-        TextCursorStyle {
-            color: FOCUS,
-            ..default()
-        },
-        BorderColor::all(BORDER),
-        BackgroundColor(Color::srgb(0.075, 0.09, 0.10)),
-        Node {
-            width: percent(100.0),
-            min_height: px(24.0),
-            padding: UiRect::axes(px(5.0), px(3.0)),
-            border: UiRect::all(px(1.0)),
-            border_radius: BorderRadius::all(px(3.0)),
-            ..default()
-        },
-        Name::new(name),
     ));
     if !multiline {
         input.insert(SelectAllOnFocus);

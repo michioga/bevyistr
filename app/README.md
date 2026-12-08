@@ -8,15 +8,15 @@ Select geometry in the viewport; confirm engineering data numerically. Includes
 mesh assembly, contact and boundary-condition setup, material assignment, solver
 execution, and RES / VTU / PVTU result visualization with animation and probes.
 
-Version **0.6.0** adds arbitrary sections through first-order tetrahedral results,
-support for the FrontISTR cavity-flow example, and editing of von Mises hardening.
+Version **0.7.0** expands FrontISTR solver settings, adds support for uncompressed
+raw binary VTK results, and improves mixed solid, shell, and beam visualization.
 See [crates.io](https://crates.io/crates/bevyistr) for package versions and
 [release notes](https://michioga.github.io/bevyistr/release-notes.html) for changes and limitations.
 
 ## Installation
 
 ```sh
-cargo install bevyistr --version 0.6.0 --locked
+cargo install bevyistr --version 0.7.0 --locked
 bevyistr
 ```
 

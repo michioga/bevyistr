@@ -2,6 +2,7 @@
 use crate::{
     results_ui::{PlaybackState, result_frame_count},
     slider::{SliderId, SliderLabelText, SliderState, SliderTrack, SliderValueText},
+    ui_font::button_text_scene,
 };
 use bevy::prelude::*;
 use fem_core::FemResultSet;
@@ -17,29 +18,27 @@ pub(crate) struct SourceLabel;
 pub(crate) struct SpeedHint;
 
 pub(crate) fn spawn_speed_hint(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        SpeedHint,
-        Text::new("Frames/sec; not physical-time playback"),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.),
-            ..default()
-        },
-        TextColor(Color::srgb(0.6, 0.72, 0.78)),
-    ));
+    let panel = parent.target_entity();
+    parent
+        .commands()
+        .spawn_scene(button_text_scene(
+            "Frames/sec; not physical-time playback",
+            10.0,
+            Color::srgb(0.6, 0.72, 0.78),
+        ))
+        .insert((ChildOf(panel), SpeedHint));
 }
 
 pub(crate) fn spawn_details(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((
-        SourceLabel,
-        Text::new("Click / drag to seek and pause"),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(10.),
-            ..default()
-        },
-        TextColor(Color::srgb(0.6, 0.72, 0.78)),
-    ));
+    let panel = parent.target_entity();
+    parent
+        .commands()
+        .spawn_scene(button_text_scene(
+            "Click / drag to seek and pause",
+            10.0,
+            Color::srgb(0.6, 0.72, 0.78),
+        ))
+        .insert((ChildOf(panel), SourceLabel));
 }
 
 pub(crate) fn pause_while_seeking(

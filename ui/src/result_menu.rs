@@ -2,7 +2,7 @@
 #[cfg(test)]
 use crate::ButtonInteraction;
 use crate::InteractionButton;
-use crate::layout::{SidebarPage, UiInputCapture};
+use crate::layout::{ChildSceneExt, SidebarPage, UiInputCapture};
 use crate::ui_font::button_text_scene;
 use bevy::{
     input_focus::{
@@ -44,19 +44,6 @@ struct DeformationButton;
 struct DeformationLabel;
 #[derive(Component)]
 pub(crate) struct DeformationScaleSection;
-
-fn text(label: impl Into<String>) -> impl Bundle {
-    (
-        Text::new(label),
-        // Widget observers must receive the hit on the control, not its label.
-        bevy::picking::Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-    )
-}
 
 #[cfg(test)]
 mod tests {
@@ -468,7 +455,8 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                 .with_children(|button| {
                     crate::popup_trigger::content(
                         button,
-                        (text("Display field: none"), FieldLabel::Button),
+                        "Display field: none",
+                        FieldLabel::Button,
                         "Click to choose a contour field. Enter opens; Esc closes.",
                     );
                 });
@@ -627,11 +615,16 @@ fn spawn_field_popup(
             },
         ))
         .with_children(|popup| {
-            popup.spawn(text(format!(
-                "{} fields in this result frame",
-                choices.len()
-            )));
-            popup.spawn(text("Click a field to change the contour. Esc cancels."));
+            popup.spawn_scene(button_text_scene(
+                format!("{} fields in this result frame", choices.len()),
+                11.0,
+                Color::WHITE,
+            ));
+            popup.spawn_scene(button_text_scene(
+                "Click a field to change the contour. Esc cancels.",
+                11.0,
+                Color::WHITE,
+            ));
             crate::popup_select::list(popup, nav, |list| {
                 let list_entity = list.target_entity();
                 let mut commands = list.commands();
@@ -643,6 +636,7 @@ fn spawn_field_popup(
                         let mut row = commands.spawn_scene(bsn! {
                             ~{ListItem}
                             ~{Choice { name }}
+                            Children [ @button_text_scene(label, 11.0, Color::WHITE) ]
                             ~{Hovered::default()}
                             Node {
                                 min_height: px(26),
@@ -655,7 +649,7 @@ fn spawn_field_popup(
                         if selected {
                             row.insert(Selected);
                         }
-                        row.with_child(text(label)).id()
+                        row.id()
                     })
                     .collect()
             })

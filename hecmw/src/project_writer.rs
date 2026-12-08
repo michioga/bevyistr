@@ -681,9 +681,6 @@ fn validate_analysis_setup(
     if setup.solver.substeps == 0 || setup.solver.substeps > i32::MAX as u32 {
         report.error("Solver", "substeps must be in 1..=2147483647");
     }
-    if setup.solver.solver_method.is_iterative() && !matches!(setup.solver.preconditioner, 1..=3) {
-        report.error("Linear solver", "PRECOND must be 1, 2 or 3 for the supported SOLVER card");
-    }
 
     if setup.solver.analysis_type == AnalysisType::NlStatic
         && setup.solver.nonlinear_steps.is_empty()

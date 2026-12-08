@@ -46,6 +46,7 @@ fn contact_lists_part_numbers_for_identically_named_sets_and_omits_element_sets(
     model.add_mesh("B", mesh);
 
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(model)
         .init_resource::<FemModelVersion>()
         .add_systems(Startup, |mut commands: Commands| {
@@ -181,6 +182,7 @@ fn contact_measurement_sync_preserves_part_position_input() {
     measurement.begin_assembly_translation(0, Vec3::X);
 
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(SidebarPage::Contact);
     app.insert_resource(ViewportTool::Assembly);
     app.init_resource::<ContactDefinitionSettings>();
@@ -200,6 +202,7 @@ fn contact_measurement_sync_preserves_exact_mpc_input() {
     measurement.begin_mpc_coefficient(2, 4, -0.5);
 
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(SidebarPage::Contact);
     app.insert_resource(ViewportTool::Selection);
     app.init_resource::<ContactDefinitionSettings>();
@@ -572,6 +575,7 @@ fn element_surface_growth_keeps_element_targets_but_highlights_faces() {
         .with_surface(face.id, face.element);
 
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(model);
     app.insert_resource(HoverResult {
         entity: None,
@@ -636,6 +640,7 @@ fn edge_hover_previews_a_continuous_feature_chain() {
     let hit = SelectionHit::new(FemEntityRef::edge(0, seed), Vec3::ZERO, 0.0);
 
     let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
     app.insert_resource(model);
     app.insert_resource(HoverResult {
         entity: None,

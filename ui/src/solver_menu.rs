@@ -1,12 +1,13 @@
 //! Discrete solver choices: click to commit, native menu dismissal to cancel.
 use crate::InteractionButton;
-use crate::layout::{SidebarPage, UiInputCapture};
+use crate::layout::{ChildSceneExt, SidebarPage, UiInputCapture};
+use crate::ui_font::button_text_scene;
 use bevy::{
     input_focus::{
         FocusCause, InputFocus,
         tab_navigation::{NavAction, TabIndex},
     },
-    picking::{Pickable, hover::Hovered},
+    picking::hover::Hovered,
     prelude::*,
     ui::Selected,
     ui_widgets::{
@@ -17,7 +18,7 @@ use bevy::{
 };
 use fem_core::{
     AnalysisSetup, AnalysisType, ContactAlgorithm, LinearSolverMethod, MatrixDumpFormat,
-    SolverSettings, SolverTimeLog,
+    SOLVER_PRECONDITIONERS, SolverSettings, SolverTimeLog,
 };
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,8 @@ enum Kind {
     MatrixDump,
     DumpExit,
     ContactAlgorithm,
+    FallbackMethod,
+    ContactElimination,
 }
 #[derive(Component)]
 struct Label(Kind);
@@ -53,6 +56,8 @@ enum Choice {
     MatrixDump(MatrixDumpFormat),
     DumpExit(bool),
     ContactAlgorithm(ContactAlgorithm),
+    FallbackMethod(Option<LinearSolverMethod>),
+    ContactElimination(Option<bool>),
 }
 
 impl Kind {
@@ -67,12 +72,15 @@ impl Kind {
             Self::MatrixDump => "Matrix dump",
             Self::DumpExit => "Dump action",
             Self::ContactAlgorithm => "Contact algorithm",
+            Self::FallbackMethod => "Fallback solver",
+            Self::ContactElimination => "Contact DOF elimination",
         }
     }
     fn available(self, settings: &SolverSettings) -> bool {
         match self {
             Self::Preconditioner | Self::Scaling => settings.solver_method.is_iterative(),
             Self::ContactAlgorithm => settings.analysis_type == AnalysisType::NlStatic,
+            Self::FallbackMethod => settings.solver_method.supports_fallback(),
             _ => true,
         }
     }
@@ -87,6 +95,8 @@ impl Kind {
             Self::MatrixDump => Choice::MatrixDump(settings.matrix_dump_format),
             Self::DumpExit => Choice::DumpExit(settings.exit_after_matrix_dump),
             Self::ContactAlgorithm => Choice::ContactAlgorithm(settings.contact_algorithm),
+            Self::FallbackMethod => Choice::FallbackMethod(settings.fallback_method),
+            Self::ContactElimination => Choice::ContactElimination(settings.contact_elimination),
         }
     }
     fn choices(self) -> Vec<Choice> {
@@ -99,17 +109,17 @@ impl Kind {
             ]
             .map(Choice::Analysis)
             .to_vec(),
-            Self::Method => [
-                LinearSolverMethod::Mumps,
-                LinearSolverMethod::DirectMkl,
-                LinearSolverMethod::Cg,
-                LinearSolverMethod::BiCgStab,
-                LinearSolverMethod::Gmres,
-                LinearSolverMethod::Direct,
-            ]
-            .map(Choice::Method)
-            .to_vec(),
-            Self::Preconditioner => [1, 2, 3].map(Choice::Preconditioner).to_vec(),
+            Self::Method => LinearSolverMethod::ALL.map(Choice::Method).to_vec(),
+            Self::Preconditioner => SOLVER_PRECONDITIONERS.map(Choice::Preconditioner).to_vec(),
+            Self::FallbackMethod => [
+                None,
+                Some(LinearSolverMethod::BiCgStab),
+                Some(LinearSolverMethod::Gmres),
+                Some(LinearSolverMethod::GpBiCg),
+            ].map(Choice::FallbackMethod).to_vec(),
+            Self::ContactElimination => [None, Some(false), Some(true)]
+                .map(Choice::ContactElimination)
+                .to_vec(),
             Self::Scaling => [None, Some(false), Some(true)].map(Choice::Scaling).to_vec(),
             Self::ResidualLog => [None, Some(false), Some(true)]
                 .map(Choice::ResidualLog)
@@ -148,7 +158,17 @@ impl Choice {
             Self::Preconditioner(1) => "SSOR (1)",
             Self::Preconditioner(2) => "SSOR (2)",
             Self::Preconditioner(3) => "Diagonal scaling (3)",
+            Self::Preconditioner(5) => "ML AMG (5)",
+            Self::Preconditioner(10) => "Block ILU(0) (10)",
+            Self::Preconditioner(11) => "Block ILU(1) (11)",
+            Self::Preconditioner(12) => "Block ILU(2) (12)",
+            Self::Preconditioner(22) => "SA-AMG (22)",
             Self::Preconditioner(_) => "Unsupported",
+            Self::FallbackMethod(None) => "None",
+            Self::FallbackMethod(Some(method)) => method.label(),
+            Self::ContactElimination(None) => "Default",
+            Self::ContactElimination(Some(false)) => "Iterative only (0)",
+            Self::ContactElimination(Some(true)) => "Always (1)",
             Self::Scaling(None) | Self::ResidualLog(None) | Self::TimingLog(None) => "Default",
             Self::Scaling(Some(false))
             | Self::ResidualLog(Some(false))
@@ -170,6 +190,10 @@ impl Choice {
             Self::Analysis(a) => format!("!SOLUTION, TYPE={}", a.frontistr_type()),
             Self::Method(m) => format!("!SOLVER, METHOD={}", m.frontistr_method()),
             Self::Preconditioner(code) => format!("PRECOND={code}"),
+            Self::FallbackMethod(None) => "!SOLVER without METHOD2".into(),
+            Self::FallbackMethod(Some(method)) => format!("METHOD2={}", method.frontistr_method()),
+            Self::ContactElimination(None) => "!SOLVER without CONTACT_ELIM".into(),
+            Self::ContactElimination(Some(enabled)) => format!("CONTACT_ELIM={}", u8::from(enabled)),
             Self::Scaling(None) => "!SOLVER without SCALING".into(),
             Self::Scaling(Some(false)) => "SCALING=NO".into(),
             Self::Scaling(Some(true)) => "SCALING=YES".into(),
@@ -189,6 +213,8 @@ impl Choice {
             Self::Analysis(a) => settings.analysis_type == a,
             Self::Method(m) => settings.solver_method == m,
             Self::Preconditioner(code) => settings.preconditioner == code,
+            Self::FallbackMethod(setting) => settings.fallback_method == setting,
+            Self::ContactElimination(setting) => settings.contact_elimination == setting,
             Self::Scaling(setting) => settings.matrix_scaling == setting,
             Self::ResidualLog(setting) => settings.iteration_log == setting,
             Self::TimingLog(setting) => settings.time_log == setting,
@@ -198,17 +224,6 @@ impl Choice {
         }
     }
 }
-fn text(value: impl Into<String>) -> impl Bundle {
-    (
-        Text::new(value),
-        Pickable::IGNORE,
-        TextFont {
-            font_size: FontSize::Px(11.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-    )
-}
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
     let panel = parent.target_entity();
@@ -216,6 +231,8 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
         Kind::Analysis,
         Kind::Method,
         Kind::Preconditioner,
+        Kind::FallbackMethod,
+        Kind::ContactElimination,
         Kind::Scaling,
         Kind::ResidualLog,
         Kind::TimingLog,
@@ -248,14 +265,17 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                     .with_children(|button| {
                         crate::popup_trigger::content(
                             button,
-                            (text(kind.title()), Label(kind)),
+                            kind.title(),
+                            Label(kind),
                             "Click to choose a value. Enter opens; Esc closes.",
                         );
                     });
             });
     }
-    parent.spawn(text(
+    parent.spawn_scene(button_text_scene(
         "Choose a value to apply. Ctrl+Z undoes. Launch Direct / MPI below is separate.",
+        11.0,
+        Color::WHITE,
     ));
 }
 
@@ -363,10 +383,11 @@ fn spawn_popup(
             },
         ))
         .with_children(|popup| {
-            popup.spawn(text(format!(
-                "{} | click to apply; Esc cancels",
-                kind.title()
-            )));
+            popup.spawn_scene(button_text_scene(
+                format!("{} | click to apply; Esc cancels", kind.title()),
+                11.0,
+                Color::WHITE,
+            ));
             crate::popup_select::list(popup, nav, |list| {
                 let list_entity = list.target_entity();
                 let mut commands = list.commands();
@@ -374,6 +395,12 @@ fn spawn_popup(
                     .into_iter()
                     .map(|choice| {
                         let selected = choice.selected(settings);
+                        let label = format!(
+                            "{} {}\n{}",
+                            if selected { "[x]" } else { "[ ]" },
+                            choice.label(),
+                            choice.keyword(),
+                        );
                         let mut row = commands.spawn_scene(bsn! {
                             ~{ListItem}
                             ~{choice}
@@ -384,18 +411,13 @@ fn spawn_popup(
                                 padding: UiRect::all(px(5)),
                             }
                             BackgroundColor(Color::srgb(0.10, 0.14, 0.17))
+                            Children [ @button_text_scene(label, 11.0, Color::WHITE) ]
                         });
                         row.insert(ChildOf(list_entity));
                         if selected {
                             row.insert(Selected);
                         }
-                        row.with_child(text(format!(
-                            "{} {}\n{}",
-                            if selected { "[x]" } else { "[ ]" },
-                            choice.label(),
-                            choice.keyword()
-                        )))
-                        .id()
+                        row.id()
                     })
                     .collect()
             })
@@ -434,6 +456,8 @@ fn choose(
         Choice::Analysis(value) => setup.solver.analysis_type = value,
         Choice::Method(value) => setup.solver.solver_method = value,
         Choice::Preconditioner(code) => setup.solver.preconditioner = code,
+        Choice::FallbackMethod(value) => setup.solver.fallback_method = value,
+        Choice::ContactElimination(value) => setup.solver.contact_elimination = value,
         Choice::Scaling(setting) => setup.solver.matrix_scaling = setting,
         Choice::ResidualLog(setting) => setup.solver.iteration_log = setting,
         Choice::TimingLog(setting) => setup.solver.time_log = setting,

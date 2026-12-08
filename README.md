@@ -6,9 +6,9 @@ A viewport-first pre/post processor for [FrontISTR](https://gitlab.com/FrontISTR
 
 `bevyistr` is read **Bevy Aistar** (ベビーアイスター).
 
-This source tree targets **0.6.0**. See the [release notes](docs/src/release-notes.md),
+This source tree targets **0.7.0**. See the [release notes](docs/src/release-notes.md),
 [crates.io packages](https://crates.io/crates/bevyistr), and
-[release checklist](docs/release-0.6.0.md).
+[development roadmap](docs/roadmap-0.7.0.md).
 See the [release record and maintainer procedures](docs/releasing.md) for verification
 results and the exact source commit.
 
@@ -20,10 +20,10 @@ bevyistr is under active development. It can currently assemble meshes, author a
 
 ## Install from crates.io
 
-Once 0.6.0 is available on crates.io, use this command.
+Once 0.7.0 is available on crates.io, use this command.
 
 ```sh
-cargo install bevyistr --version 0.6.0 --locked
+cargo install bevyistr --version 0.7.0 --locked
 bevyistr
 ```
 
@@ -43,7 +43,7 @@ Read the manual for the published version on GitHub Pages. Build the manual for 
 
 ## Current capabilities
 
-**0.6.0** adds arbitrary sections through first-order tetrahedral results, documented support for the FrontISTR cavity-flow example, and editing of von Mises hardening. Contact setup can select part-specific mesh groups, including locally refined faces imported from STEP. [Release notes](docs/src/release-notes.md)
+**0.7.0** expands FrontISTR solver settings, adds support for uncompressed raw binary VTK results, and improves mixed solid, shell, and beam visualization and selection. [Release notes](docs/src/release-notes.md)
 
 STEP-to-FrontISTR meshing uses Gmsh and includes a preview with local refinement on selected faces. The viewport uses SolidCraft-style mouse bindings and the UI embeds Japanese fonts.
 
