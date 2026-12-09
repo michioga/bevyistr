@@ -11,6 +11,7 @@ use navigation_cube::{
     spawn_navigation_cube, sync_navigation_cube_camera, update_navigation_cube_highlight,
     update_navigation_cube_viewport,
 };
+pub use navigation_cube::NavigationCubeHitArea;
 pub use orbit::*;
 
 pub struct CameraPlugin;

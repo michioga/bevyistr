@@ -4,7 +4,7 @@ use crate::contact_ui::{
     spawn_contact_definition_ui, spawn_contact_detection_ui, spawn_contact_review_ui,
 };
 use crate::materials_ui::{spawn_material_color_controls, spawn_materials_ui};
-use crate::measurement::MeasurementBoxState;
+use crate::measurement::{MeasurementBoxRoot, MeasurementBoxState};
 use crate::mpc_ui::spawn_mpc_ui;
 use crate::project_io::spawn_model_file_ui;
 use crate::results_ui::ResultSliderSection;
@@ -12,22 +12,24 @@ use crate::selection_ui::{
     DEFAULT_SMOOTH_ANGLE_DEG, SelectionContextText, SelectionLevelButton, SelectionOperationHint,
     SelectionToolbar, SurfaceAngleControls, SurfaceSelectionControls, SurfaceSelectionHint,
     SurfaceSelectionMode, SurfaceSelectionModeButton, SurfaceSelectionUnavailableHint,
-    spawn_model_selection_ui, spawn_model_sets_ui,
+    spawn_model_selection_ui, spawn_model_sets_ui, spawn_selection_summary,
 };
 use crate::slider::{SliderConfig, SliderId, spawn_slider};
 use crate::solve_ui::spawn_solve_ui;
 use crate::step_import::StepImport;
 use crate::{ButtonInteraction, InteractionButton};
 use bevy::{
+    camera::Viewport,
     prelude::*,
     scene::Scene,
     ui::ScrollPosition,
     ui_widgets::{ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb},
 };
-use fem_core::{SelectionLevel, UiPointerState, ViewportTool};
+use fem_core::{MainViewportCamera, SelectionLevel, UiPointerState, ViewportTool};
 use visualization::{VisualizationMode, VisualizationSettings};
 
-const PANEL_BG: Color = Color::srgba(0.035, 0.04, 0.045, 0.88);
+const PANEL_BG: Color = Color::srgb(0.055, 0.075, 0.098);
+const CHROME_BG: Color = Color::srgb(0.075, 0.105, 0.136);
 pub(crate) const PANEL_BORDER: Color = Color::srgba(0.34, 0.40, 0.44, 0.72);
 pub(crate) const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
 pub(crate) const TEXT_MUTED: Color = Color::srgb(0.58, 0.66, 0.70);
@@ -96,6 +98,13 @@ pub(crate) struct PanelScrollArea;
 #[derive(Component)]
 pub(crate) struct UiInputCapture;
 
+#[derive(Component)]
+pub(crate) struct WorkspaceViewport;
+
+/// Image supplied by the application from its packaged icon asset.
+#[derive(Resource)]
+pub struct WorkspaceIcon(pub Handle<Image>);
+
 /// The task currently shown in the left sidebar.
 ///
 /// Keeping one task visible at a time prevents the sidebar from becoming a
@@ -111,9 +120,10 @@ pub(crate) enum SidebarPage {
     Results,
 }
 
-#[derive(Component)]
-pub(crate) struct SidebarPageButton {
-    pub page: SidebarPage,
+#[derive(Component, Clone, Copy)]
+pub(crate) enum SidebarPageButton {
+    Page(SidebarPage),
+    Setup,
 }
 
 /// Visibility mask for a sidebar section or subsection.
@@ -140,8 +150,16 @@ impl SidebarPageContent {
         })
     }
 
+    const fn setup() -> Self {
+        Self(Self::CONTACT | Self::LOADS | Self::MATERIALS)
+    }
+
     pub(crate) const fn analysis() -> Self {
         Self(Self::LOADS | Self::MATERIALS | Self::SOLVE)
+    }
+
+    const fn selection_summary() -> Self {
+        Self(Self::MODEL | Self::CONTACT | Self::LOADS)
     }
 
     const fn part_position() -> Self {
@@ -170,65 +188,201 @@ impl ChildSceneExt for ChildSpawnerCommands<'_> {
     }
 }
 
-pub(crate) fn spawn_ui(mut commands: Commands) {
+pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>) {
     commands
         .spawn_scene(bsn! {
             Node {
-                position_type: PositionType::Absolute,
-                left: px(12.0),
-                top: px(12.0),
-                width: px(320.0),
-                // A definite height lets the flex child below shrink and
-                // scroll instead of growing the panel beyond the viewport.
-                height: Val::Vh(96.0),
+                width: Val::Vw(100.0),
+                height: Val::Vh(100.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(0.0),
-                padding: UiRect::all(px(0.0)),
-                border: UiRect::all(px(1.0)),
-                border_radius: BorderRadius::all(px(7.0)),
-                overflow: Overflow::clip(),
             }
-            BackgroundColor(PANEL_BG)
-            BorderColor::all(PANEL_BORDER)
-            Name::new("FemUiPanel")
+            Pickable::IGNORE
+            Name::new("Workspace")
         })
-        .insert(UiInputCapture)
-        .with_children(|panel| {
-            // ── Title bar (fixed / not scrolled) ────────────────────────
-            panel
+        .with_children(|workspace| {
+            workspace
                 .spawn_scene(bsn! {
                     Node {
-                        padding: UiRect::axes(px(12.0), px(8.0)),
+                        height: px(44.0),
+                        flex_shrink: 0.0,
+                        align_items: AlignItems::Center,
+                        column_gap: px(8.0),
+                        padding: UiRect::horizontal(px(12.0)),
+                        border: UiRect::bottom(px(1.0)),
                     }
-                    BackgroundColor(Color::srgba(0.08, 0.11, 0.14, 0.98))
+                    BackgroundColor(CHROME_BG)
+                    BorderColor::all(PANEL_BORDER)
+                    Name::new("WorkspaceHeader")
                 })
+                .insert(UiInputCapture)
                 .with_children(|bar| {
+                    if let Some(icon) = icon.as_deref() {
+                        bar.spawn((
+                            ImageNode::new(icon.0.clone()),
+                            Node { width: px(30.0), height: px(30.0), ..default() },
+                            Pickable::IGNORE,
+                        ));
+                    }
                     bar.spawn_scene(bsn! {
                         Text::new(concat!("bevyistr v", env!("CARGO_PKG_VERSION")))
-                        TextColor(Color::srgb(0.78, 0.88, 0.96))
+                        TextColor(TEXT_MAIN)
+                        Pickable::IGNORE
                     })
-                    .insert(crate::ui_font::heading_font(13.0));
+                    .insert(crate::ui_font::heading_font(16.0));
                 });
-            divider(panel);
 
-            // Task navigation stays visible while the active page scrolls.
-            spawn_sidebar_navigation(panel);
-            spawn_view_toolbar(panel);
-            crate::solve_ui::spawn_import_warning(panel);
-            divider(panel);
-            spawn_selection_level_bar(panel);
-            divider(panel);
-
-            panel
+            workspace
                 .spawn_scene(bsn! {
                     Node {
-                        width: percent(100),
                         flex_grow: 1.0,
+                        flex_basis: px(0.0),
                         min_height: px(0.0),
                     }
+                    Pickable::IGNORE
+                    Name::new("WorkspacePanes")
                 })
-                .with_children(spawn_sidebar_content);
+                .with_children(|panes| {
+                    panes
+                        .spawn_scene(bsn! {
+                            Node {
+                                width: percent(16.0),
+                                min_width: px(120.0),
+                                max_width: px(156.0),
+                                min_height: px(0.0),
+                                flex_shrink: 0.0,
+                                border: UiRect::right(px(1.0)),
+                            }
+                            BackgroundColor(PANEL_BG)
+                            BorderColor::all(PANEL_BORDER)
+                            Name::new("WorkflowPane")
+                        })
+                        .insert(UiInputCapture)
+                        .with_children(spawn_sidebar_navigation);
+
+                    panes
+                        .spawn_scene(bsn! {
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                flex_grow: 1.0,
+                                flex_basis: px(0.0),
+                                min_width: px(0.0),
+                            }
+                            Pickable::IGNORE
+                            Name::new("ModelPane")
+                        })
+                        .with_children(|pane| {
+                            pane.spawn_scene(bsn! {
+                                Node {
+                                    flex_wrap: FlexWrap::Wrap,
+                                    align_items: AlignItems::FlexStart,
+                                    border: UiRect::bottom(px(1.0)),
+                                }
+                                BackgroundColor(CHROME_BG)
+                                BorderColor::all(PANEL_BORDER)
+                                Name::new("ModelToolbar")
+                            })
+                            .insert(UiInputCapture)
+                            .with_children(|toolbar| {
+                                spawn_view_toolbar(toolbar);
+                                spawn_selection_level_bar(toolbar);
+                            });
+                            pane.spawn_scene(bsn! {
+                                Node {
+                                    flex_grow: 1.0,
+                                    min_height: px(0.0),
+                                }
+                                Pickable::IGNORE
+                                Name::new("ModelViewport")
+                            })
+                            .insert(WorkspaceViewport);
+                        });
+
+                    panes
+                        .spawn_scene(bsn! {
+                            Node {
+                                width: px(342.0),
+                                min_height: px(0.0),
+                                flex_shrink: 0.0,
+                                flex_direction: FlexDirection::Column,
+                                border: UiRect::left(px(1.0)),
+                            }
+                            BackgroundColor(PANEL_BG)
+                            BorderColor::all(PANEL_BORDER)
+                            Name::new("InspectorPane")
+                        })
+                        .insert(UiInputCapture)
+                        .with_children(|inspector| {
+                            crate::solve_ui::spawn_import_warning(inspector);
+                            inspector.spawn_scene(bsn! {
+                                Node {
+                                    flex_grow: 1.0,
+                                    min_height: px(0.0),
+                                }
+                            })
+                            .with_children(spawn_sidebar_content);
+                        });
+                });
         });
+}
+
+/// Attach only window-corner overlays. Cursor-positioned labels use whole-window coordinates.
+pub(crate) fn attach_workspace_overlays(
+    mut commands: Commands,
+    viewport: Single<Entity, With<WorkspaceViewport>>,
+    overlays: Query<
+        (Entity, Has<camera::NavigationCubeHitArea>),
+        (
+            Without<ChildOf>,
+            Or<(
+                With<camera::NavigationCubeHitArea>,
+                With<visualization::ColorbagRoot>,
+                With<MeasurementBoxRoot>,
+            )>,
+        ),
+    >,
+) {
+    for (entity, is_cube) in &overlays {
+        let mut overlay = commands.entity(entity);
+        overlay.insert(ChildOf(*viewport));
+        if is_cube {
+            overlay.insert(UiInputCapture);
+        }
+    }
+}
+
+pub(crate) fn update_workspace_viewport(
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    viewport: Single<(&ComputedNode, &UiGlobalTransform), With<WorkspaceViewport>>,
+    mut camera: Single<&mut Camera, With<MainViewportCamera>>,
+    mut camera_fit: ResMut<crate::project_io::CameraFitRequest>,
+) {
+    let (node, transform) = viewport.into_inner();
+    let window_size = UVec2::new(window.physical_width(), window.physical_height());
+    let center = transform.transform_point2(Vec2::ZERO);
+    let Some(next) = viewport_from_node(node.size(), center, window_size) else {
+        return;
+    };
+    if camera.viewport.as_ref().is_none_or(|current| {
+        current.physical_position != next.physical_position || current.physical_size != next.physical_size
+    }) {
+        if camera.viewport.is_none() {
+            camera_fit.request();
+        }
+        camera.viewport = Some(next);
+    }
+}
+
+fn viewport_from_node(size: Vec2, center: Vec2, window_size: UVec2) -> Option<Viewport> {
+    let half = size * 0.5;
+    let limit = window_size.as_vec2();
+    let min = (center - half).round().clamp(Vec2::ZERO, limit).as_uvec2();
+    let max = (center + half).round().clamp(Vec2::ZERO, limit).as_uvec2();
+    let size = max - min;
+    (size.x > 0 && size.y > 0).then_some(Viewport {
+        physical_position: min,
+        physical_size: size,
+        ..default()
+    })
 }
 
 fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
@@ -240,12 +394,19 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                 flex_grow: 1.0,
                 flex_basis: px(0.0),
                 min_width: px(0.0),
+                min_height: px(0.0),
             }
             ~{ScrollArea}
             Name::new("PanelScrollArea")
         })
         .insert((ScrollPosition::default(), PanelScrollArea))
         .with_children(|panel| {
+            sidebar_page_group(
+                panel,
+                SidebarPageContent::selection_summary().hide_during_step_preview(),
+                "SelectionSummary",
+                |panel| section(panel, "SELECTION", spawn_selection_summary),
+            );
             sidebar_page_group(
                 panel,
                 SidebarPageContent::page(SidebarPage::Model),
@@ -441,39 +602,62 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
 // ── Layout helpers ────────────────────────────────────────────────────────────
 
 fn spawn_sidebar_navigation(parent: &mut ChildSpawnerCommands) {
-    parent
+    let navigation = parent
         .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
+                flex_basis: px(0.0),
+                flex_grow: 1.0,
+                min_width: px(0.0),
+                min_height: px(0.0),
+                overflow: Overflow::scroll_y(),
                 row_gap: px(4.0),
-                padding: UiRect::axes(px(10.0), px(7.0)),
+                padding: UiRect::axes(px(8.0), px(7.0)),
             }
+            ~{ScrollArea}
             Name::new("SidebarNavigation")
         })
         .with_children(|nav| {
             nav.spawn_scene(bsn! {
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(4.0),
-                }
+                Text::new("WORKFLOW")
+                TextColor(TEXT_MUTED)
             })
-            .with_children(|row| {
-                sidebar_page_button(row, SidebarPage::Model, "Model");
-                sidebar_page_button(row, SidebarPage::Contact, "Contact");
-                sidebar_page_button(row, SidebarPage::Loads, "BC / Loads");
-            });
+            .insert(crate::ui_font::heading_font(10.0));
+            sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Model), "Model");
+            sidebar_page_button(nav, SidebarPageButton::Setup, "Setup");
             nav.spawn_scene(bsn! {
                 Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(4.0),
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.0,
+                    row_gap: px(4.0),
+                    margin: UiRect::left(px(12.0)),
                 }
+                Name::new("SetupNavigation")
             })
+            .insert(SidebarPageContent::setup())
             .with_children(|row| {
-                sidebar_page_button(row, SidebarPage::Materials, "Materials");
-                sidebar_page_button(row, SidebarPage::Solve, "Solve");
-                sidebar_page_button(row, SidebarPage::Results, "Results");
+                sidebar_page_button(
+                    row,
+                    SidebarPageButton::Page(SidebarPage::Materials),
+                    "Materials",
+                );
+                sidebar_page_button(
+                    row,
+                    SidebarPageButton::Page(SidebarPage::Loads),
+                    "BC / Loads",
+                );
+                sidebar_page_button(
+                    row,
+                    SidebarPageButton::Page(SidebarPage::Contact),
+                    "Contact",
+                );
             });
-        });
+            sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Solve), "Solve");
+            sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Results), "Results");
+        })
+        .id();
+    spawn_vertical_scrollbar(parent, navigation);
 }
 
 /// Persistent render controls shared by every workflow page. View style is
@@ -697,24 +881,31 @@ fn spawn_selection_level_bar(parent: &mut ChildSpawnerCommands) {
         });
 }
 
-fn sidebar_page_button(parent: &mut ChildSpawnerCommands, page: SidebarPage, label: &'static str) {
+fn sidebar_page_button(
+    parent: &mut ChildSpawnerCommands,
+    target: SidebarPageButton,
+    label: &'static str,
+) {
     use crate::ui_font::ButtonIcon;
-    let icon = match page {
-        SidebarPage::Model => ButtonIcon::Cube,
-        SidebarPage::Contact => ButtonIcon::Link,
-        SidebarPage::Loads => ButtonIcon::Anchor,
-        SidebarPage::Materials => ButtonIcon::Flask,
-        SidebarPage::Solve => ButtonIcon::Gears,
-        SidebarPage::Results => ButtonIcon::Chart,
+    use SidebarPageButton::Page;
+    let icon = match target {
+        Page(SidebarPage::Model) => ButtonIcon::Cube,
+        Page(SidebarPage::Contact) => ButtonIcon::Link,
+        Page(SidebarPage::Loads) => ButtonIcon::Anchor,
+        Page(SidebarPage::Materials) => ButtonIcon::Flask,
+        Page(SidebarPage::Results) => ButtonIcon::Chart,
+        Page(SidebarPage::Solve) => ButtonIcon::Run,
+        SidebarPageButton::Setup => ButtonIcon::Gears,
     };
     parent
         .spawn_scene(bsn! {
             InteractionButton
             Node {
-                flex_grow: 1.0,
-                height: px(26.0),
-                justify_content: JustifyContent::Center,
+                height: px(32.0),
+                flex_shrink: 0.0,
+                justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,
+                padding: UiRect::horizontal(px(6.0)),
                 border: UiRect::all(px(1.0)),
                 border_radius: BorderRadius::all(px(4.0)),
             }
@@ -722,7 +913,7 @@ fn sidebar_page_button(parent: &mut ChildSpawnerCommands, page: SidebarPage, lab
             BorderColor::all(PANEL_BORDER)
             Name::new(format!("SidebarPage_{label}"))
         })
-        .insert(SidebarPageButton { page })
+        .insert(target)
         .with_children(|button| {
             crate::ui_font::button_label(button, icon, label, 10.5, TEXT_MAIN);
         });
@@ -738,6 +929,8 @@ fn sidebar_page_group(
         .spawn_scene(bsn! {
             Node {
                 flex_direction: FlexDirection::Column,
+                // The inspector must scroll full-height page contents.
+                flex_shrink: 0.0,
                 display: sidebar_page_display(pages, SidebarPage::Model),
             }
             Name::new(name)
@@ -807,6 +1000,7 @@ pub(crate) fn sidebar_page_button_system(
     mut page: ResMut<SidebarPage>,
     mut tool: ResMut<ViewportTool>,
     mut measurement: ResMut<MeasurementBoxState>,
+    mut last_setup_page: Local<Option<SidebarPage>>,
     mut buttons: Query<
         (
             Ref<ButtonInteraction>,
@@ -818,22 +1012,36 @@ pub(crate) fn sidebar_page_button_system(
     >,
     mut scroll_areas: Query<&mut ScrollPosition, With<PanelScrollArea>>,
 ) {
-    for (interaction, mut background, mut border, button) in &mut buttons {
-        if *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
-            let page_changed = *page != button.page;
-            *page = button.page;
-            if page_changed {
-                measurement.clear();
-            }
-            if !page_supports_tool(button.page, *tool) {
-                *tool = ViewportTool::Selection;
-            }
-            for mut scroll in &mut scroll_areas {
-                scroll.0.y = 0.0;
-            }
+    let setup_pages = SidebarPageContent::setup();
+    if let Some(next_page) = buttons.iter().find_map(|(interaction, _, _, button)| {
+        if *interaction != ButtonInteraction::Pressed || !interaction.is_changed() {
+            return None;
         }
+        Some(match *button {
+            SidebarPageButton::Page(target) => target,
+            SidebarPageButton::Setup => last_setup_page.unwrap_or(SidebarPage::Materials),
+        })
+    }) {
+        if *page != next_page {
+            *page = next_page;
+            measurement.clear();
+        }
+        if setup_pages.contains(next_page) {
+            *last_setup_page = Some(next_page);
+        }
+        if !page_supports_tool(next_page, *tool) {
+            *tool = ViewportTool::Selection;
+        }
+        for mut scroll in &mut scroll_areas {
+            scroll.0.y = 0.0;
+        }
+    }
 
-        let active = *page == button.page;
+    for (interaction, mut background, mut border, button) in &mut buttons {
+        let active = match *button {
+            SidebarPageButton::Page(target) => target == *page,
+            SidebarPageButton::Setup => setup_pages.contains(*page),
+        };
 
         let color = match (*interaction, active) {
             (ButtonInteraction::Pressed, _) => BUTTON_PRESSED,
@@ -843,8 +1051,9 @@ pub(crate) fn sidebar_page_button_system(
             (ButtonInteraction::None, false) => BUTTON_NORMAL,
         };
 
-        *background = BackgroundColor(color);
-        *border = BorderColor::all(PANEL_BORDER);
+        background.set_if_neq(BackgroundColor(color));
+        let outline = if active { ACTIVE_BORDER } else { PANEL_BORDER };
+        border.set_if_neq(BorderColor::all(outline));
     }
 }
 
@@ -913,7 +1122,10 @@ pub(crate) fn update_ui_pointer_state(
     page: Res<SidebarPage>,
     step: Res<StepImport>,
     windows: Query<&Window>,
-    capture_regions: Query<(&ComputedNode, &UiGlobalTransform), With<UiInputCapture>>,
+    capture_regions: Query<
+        (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
+        With<UiInputCapture>,
+    >,
     interactions: Query<&ButtonInteraction, With<InteractionButton>>,
 ) {
     let over_capture_region = windows
@@ -921,7 +1133,10 @@ pub(crate) fn update_ui_pointer_state(
         .ok()
         .and_then(Window::cursor_position)
         .is_some_and(|cursor| {
-            capture_regions.iter().any(|(node, transform)| {
+            capture_regions.iter().any(|(node, transform, visibility)| {
+                if !visibility.get() {
+                    return false;
+                }
                 let scale = node.inverse_scale_factor;
                 let size = node.size() * scale;
                 let origin = transform.transform_point2(Vec2::ZERO) * scale - size * 0.5;

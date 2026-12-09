@@ -6,6 +6,7 @@ mod boundary_editor;
 mod button_interaction;
 mod contact_ui;
 mod layout;
+pub use layout::WorkspaceIcon;
 mod load_direction;
 mod material_editor;
 mod material_catalog;
@@ -300,6 +301,14 @@ impl Plugin for UiPlugin {
                 spawn_assembly_viewport_visuals,
                 spawn_load_direction_gizmo,
                 spawn_measurement_box,
+            ),
+        );
+
+        app.add_systems(
+            Update,
+            (
+                layout::attach_workspace_overlays,
+                layout::update_workspace_viewport.before(camera_refit_on_reload),
             ),
         );
 

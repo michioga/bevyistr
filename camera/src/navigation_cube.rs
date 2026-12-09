@@ -20,8 +20,7 @@ const CUBE_HALF_EXTENT: f32 = 0.86;
 const CUBE_CAMERA_DISTANCE: f32 = 4.0;
 const CUBE_VIEW_HEIGHT: f32 = 4.0;
 const CUBE_SIZE_LOGICAL: f32 = 116.0;
-const CUBE_RIGHT_LOGICAL: f32 = 20.0;
-const CUBE_TOP_LOGICAL: f32 = 18.0;
+const CUBE_INSET_TOP: f32 = 6.0;
 const SNAP_ANIMATION_SECONDS: f32 = 0.22;
 const EDGE_ZONE_THRESHOLD: f32 = 0.58;
 type MainCameraFilter = (With<MainViewportCamera>, Without<NavigationCubeCamera>);
@@ -31,7 +30,7 @@ type NavigationCameraFilter = (With<NavigationCubeCamera>, Without<MainViewportC
 pub(crate) struct NavigationCubeCamera;
 
 #[derive(Component, Clone, Copy)]
-pub(crate) struct NavigationCubeHitArea;
+pub struct NavigationCubeHitArea;
 
 #[derive(Component, Clone, Copy)]
 pub(crate) struct NavigationCubeLabel;
@@ -218,6 +217,7 @@ pub(crate) fn spawn_navigation_cube(
             top: px(12.0),
             width: px(132.0),
             height: px(146.0),
+            flex_direction: FlexDirection::Column,
             padding: UiRect::bottom(px(5.0)),
             justify_content: JustifyContent::FlexEnd,
             align_items: AlignItems::Center,
@@ -266,26 +266,30 @@ fn spawn_cube_piece(
 
 pub(crate) fn update_navigation_cube_viewport(
     windows: Query<&Window>,
+    hit_areas: Query<(&ComputedNode, &UiGlobalTransform), With<NavigationCubeHitArea>>,
     mut cameras: Query<&mut Camera, With<NavigationCubeCamera>>,
 ) {
-    let Ok(window) = windows.single() else {
+    let (Ok(window), Ok((node, transform)), Ok(mut camera)) =
+        (windows.single(), hit_areas.single(), cameras.single_mut())
+    else {
         return;
     };
-    let Ok(mut camera) = cameras.single_mut() else {
+    let scale = node.inverse_scale_factor.recip();
+    let size = (CUBE_SIZE_LOGICAL * scale).round().max(1.0) as u32;
+    let available = UVec2::new(window.physical_width(), window.physical_height());
+    let is_active = node.size().x >= size as f32 && available.min_element() >= size;
+    if camera.is_active != is_active {
+        camera.is_active = is_active;
+    }
+    if !is_active {
         return;
-    };
-
-    let scale = window.scale_factor();
-    let logical_x = (window.width() - CUBE_RIGHT_LOGICAL - CUBE_SIZE_LOGICAL).max(0.0);
-    let logical_y = CUBE_TOP_LOGICAL.max(0.0);
-    let physical_position = UVec2::new(
-        (logical_x * scale).round() as u32,
-        (logical_y * scale).round() as u32,
-    );
-    let physical_size = UVec2::splat((CUBE_SIZE_LOGICAL * scale).round().max(1.0) as u32);
+    }
+    let center = transform.transform_point2(Vec2::ZERO);
+    let origin = Vec2::new(center.x - size as f32 * 0.5, center.y - node.size().y * 0.5 + CUBE_INSET_TOP * scale);
+    let position = origin.round().clamp(Vec2::ZERO, (available - UVec2::splat(size)).as_vec2());
     let viewport = Viewport {
-        physical_position,
-        physical_size,
+        physical_position: position.as_uvec2(),
+        physical_size: UVec2::splat(size),
         ..default()
     };
     if camera.viewport.as_ref().is_none_or(|current| {

@@ -188,6 +188,7 @@ pub(crate) fn spawn_measurement_box(mut commands: Commands) {
                 right: px(14.0),
                 bottom: px(14.0),
                 width: px(286.0),
+                max_width: percent(92.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(5.0),
                 padding: UiRect::all(px(9.0)),

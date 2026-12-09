@@ -28,6 +28,192 @@ use selection::{SelectionOperation, SelectionState};
 use visualization::{ContactDraftPreview, ContactDraftSlave, ContactDraftSurface};
 
 #[test]
+fn workspace_attaches_corner_overlays_to_the_model_pane() {
+    use bevy::prelude::*;
+
+    let mut app = App::new();
+    app.add_systems(Update, super::attach_workspace_overlays);
+    let viewport = app.world_mut().spawn((Node::default(), super::WorkspaceViewport)).id();
+    let cube = app.world_mut().spawn(camera::NavigationCubeHitArea).id();
+    let colorbar = app.world_mut().spawn(visualization::ColorbagRoot).id();
+    let measurement = app.world_mut().spawn(crate::measurement::MeasurementBoxRoot).id();
+    app.update();
+
+    for overlay in [cube, colorbar, measurement] {
+        assert_eq!(
+            app.world().get::<ChildOf>(overlay).unwrap().parent(),
+            viewport
+        );
+    }
+    assert!(app.world().get::<super::UiInputCapture>(cube).is_some());
+    assert!(app.world().get::<super::UiInputCapture>(viewport).is_none());
+}
+
+#[test]
+fn model_viewport_uses_physical_pane_bounds_at_high_dpi_and_after_resize() {
+    use bevy::prelude::{UVec2, Vec2};
+
+    let size = Vec2::new(900.0, 690.0);
+    let center = Vec2::new(684.0, 465.0);
+    let viewport = super::viewport_from_node(size, center, UVec2::new(1647, 810)).unwrap();
+    assert_eq!(viewport.physical_position, UVec2::new(234, 120));
+    assert_eq!(viewport.physical_size, UVec2::new(900, 690));
+
+    let resized = super::viewport_from_node(size, center, UVec2::new(950, 760)).unwrap();
+    assert_eq!(resized.physical_position, viewport.physical_position);
+    assert_eq!(resized.physical_size, UVec2::new(716, 640));
+    assert!(super::viewport_from_node(Vec2::ZERO, center, UVec2::new(950, 760)).is_none());
+}
+
+#[test]
+fn workflow_pane_scrolls_vertically_over_its_buttons() {
+    use bevy::{
+        camera::NormalizedRenderTarget,
+        input::{
+            mouse::{MouseScrollPixelsPerLine, MouseScrollUnit},
+            touch::TouchPhase,
+        },
+        picking::{
+            backend::HitData,
+            events::{Pointer, PointerScroll},
+            pointer::{Location, PointerId},
+        },
+        prelude::*,
+        ui::ScrollPosition,
+        ui_widgets::{ScrollArea, ScrollAreaPlugin, Scrollbar},
+    };
+
+    let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
+    app.add_plugins(ScrollAreaPlugin)
+        .init_resource::<MouseScrollPixelsPerLine>()
+        .add_systems(Startup, |mut commands: Commands| {
+            commands
+                .spawn(Node::default())
+                .with_children(super::spawn_sidebar_navigation);
+        });
+    app.world_mut().register_component::<Window>();
+    app.update();
+
+    let navigation = app.world_mut().query_filtered::<Entity, With<ScrollArea>>()
+        .single(app.world())
+        .unwrap();
+    let scrollbar = app.world_mut().query::<&Scrollbar>().single(app.world()).unwrap();
+    assert_eq!(scrollbar.target, navigation);
+    let mut computed = app.world_mut().get_mut::<ComputedNode>(navigation).unwrap();
+    computed.size = Vec2::new(120.0, 100.0);
+    computed.content_size = Vec2::new(135.0, 280.0);
+    computed.inverse_scale_factor = 1.0;
+
+    let button = app.world_mut().query_filtered::<Entity, With<super::SidebarPageButton>>()
+        .iter(app.world())
+        .next()
+        .unwrap();
+    let scroll = |app: &mut App, y| {
+        let location = Location {
+            target: NormalizedRenderTarget::None { width: 120, height: 100 },
+            position: Vec2::new(30.0, 30.0),
+        };
+        app.world_mut().trigger(PointerScroll {
+            entity: button,
+            pointer: Pointer::new(PointerId::Mouse, location),
+            unit: MouseScrollUnit::Pixel,
+            x: -10.0,
+            y,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            phase: TouchPhase::Moved,
+        });
+        app.world_mut().flush();
+    };
+    let position = |app: &App| app.world().get::<ScrollPosition>(navigation).unwrap().0;
+    scroll(&mut app, -40.0);
+    assert_eq!(position(&app), Vec2::new(0.0, 40.0));
+    scroll(&mut app, 15.0);
+    assert_eq!(position(&app), Vec2::new(0.0, 25.0));
+}
+
+#[test]
+fn setup_navigation_returns_to_the_last_settings_page() {
+    use super::{PanelScrollArea, sidebar_page_button_system, spawn_sidebar_navigation};
+    use crate::{ButtonInteraction, measurement::MeasurementBoxState, step_import::StepImport};
+    use bevy::prelude::*;
+    use bevy::ui::ScrollPosition;
+
+    let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
+    app.init_resource::<SidebarPage>()
+        .init_resource::<ViewportTool>()
+        .init_resource::<MeasurementBoxState>()
+        .init_resource::<StepImport>()
+        .add_systems(Startup, |mut commands: Commands| {
+            commands
+                .spawn(Node::default())
+                .with_children(spawn_sidebar_navigation);
+        })
+        .add_systems(
+            Update,
+            (
+                sidebar_page_button_system,
+                super::update_sidebar_page_visibility,
+            )
+                .chain(),
+        );
+    app.update();
+
+    let find = |app: &mut App, wanted: &str| {
+        app.world_mut()
+            .query::<(Entity, &Name)>()
+            .iter(app.world())
+            .find_map(|(entity, name)| (name.as_str() == wanted).then_some(entity))
+            .unwrap()
+    };
+    let click = |app: &mut App, label: &str| {
+        let button = find(app, &format!("SidebarPage_{label}"));
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ButtonInteraction::Pressed);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .insert(ButtonInteraction::None);
+        app.update();
+    };
+    let navigation = find(&mut app, "SetupNavigation");
+    let setup = find(&mut app, "SidebarPage_Setup");
+    let display = |app: &App| app.world().get::<Node>(navigation).unwrap().display;
+    let page = |app: &App| *app.world().resource::<SidebarPage>();
+    let scroll = app
+        .world_mut()
+        .spawn((PanelScrollArea, ScrollPosition(Vec2::new(0.0, 80.0))))
+        .id();
+
+    assert_eq!(display(&app), Display::None);
+    click(&mut app, "Setup");
+    assert_eq!(page(&app), SidebarPage::Materials);
+    assert_eq!(display(&app), Display::Flex);
+    assert_eq!(app.world().get::<ScrollPosition>(scroll).unwrap().0.y, 0.0);
+    click(&mut app, "BC / Loads");
+    assert_eq!(page(&app), SidebarPage::Loads);
+    assert_eq!(
+        *app.world().get::<BackgroundColor>(setup).unwrap(),
+        BackgroundColor(super::BUTTON_ACTIVE)
+    );
+
+    *app.world_mut().resource_mut::<ViewportTool>() = ViewportTool::LoadDirection;
+    click(&mut app, "Solve");
+    assert_eq!(page(&app), SidebarPage::Solve);
+    assert_eq!(display(&app), Display::None);
+    assert_eq!(
+        *app.world().resource::<ViewportTool>(),
+        ViewportTool::Selection
+    );
+
+    click(&mut app, "Setup");
+    assert_eq!(page(&app), SidebarPage::Loads);
+    assert_eq!(display(&app), Display::Flex);
+}
+
+#[test]
 fn contact_lists_part_numbers_for_identically_named_sets_and_omits_element_sets() {
     use crate::selection_ui::{rebuild_sets_list, spawn_contact_sets_ui, spawn_model_sets_ui};
     use bevy::prelude::{Children, Commands, Name, Node, Startup};

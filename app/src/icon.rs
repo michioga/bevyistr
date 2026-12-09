@@ -1,6 +1,7 @@
 //! Embedded icon: installed executables do not depend on the working directory.
 use bevy::winit::WINIT_WINDOWS;
-use bevy::{ecs::system::NonSendMarker, prelude::*, window::PrimaryWindow};
+use bevy::{asset::RenderAssetUsages, ecs::system::NonSendMarker, prelude::*, window::PrimaryWindow};
+use ui::WorkspaceIcon;
 use winit::window::Icon;
 
 const PNG: &[u8] = include_bytes!("../assets/bevyistr.png");
@@ -8,11 +9,23 @@ const PNG: &[u8] = include_bytes!("../assets/bevyistr.png");
 #[derive(Component)]
 pub(crate) struct IconInstalled;
 
+fn decode_png(size: u32) -> Result<image::DynamicImage, image::ImageError> {
+    image::load_from_memory_with_format(PNG, image::ImageFormat::Png)
+        .map(|image| image.resize(size, size, image::imageops::FilterType::Lanczos3))
+}
+
+pub(crate) fn load_workspace_icon(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    match decode_png(96) {
+        Ok(icon) => {
+            let image = Image::from_dynamic(icon, true, RenderAssetUsages::default());
+            commands.insert_resource(WorkspaceIcon(images.add(image)));
+        }
+        Err(error) => warn!("Cannot decode workspace icon: {error}"),
+    }
+}
+
 fn decode_icon() -> Result<Icon, String> {
-    let pixels = image::load_from_memory_with_format(PNG, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?
-        .resize(256, 256, image::imageops::FilterType::Lanczos3)
-        .into_rgba8();
+    let pixels = decode_png(256).map_err(|e| e.to_string())?.into_rgba8();
     let (width, height) = pixels.dimensions();
     Icon::from_rgba(pixels.into_raw(), width, height).map_err(|e| e.to_string())
 }

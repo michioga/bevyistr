@@ -34,6 +34,7 @@ pub(crate) fn draw_step_preview(
             &mut Transform,
             &mut OrbitCamera,
             Option<&RenderLayers>,
+            Option<&Camera>,
         ),
         With<MainViewportCamera>,
     >,
@@ -50,7 +51,7 @@ pub(crate) fn draw_step_preview(
         view.drawn = None;
     }
 
-    let Ok((camera, mut transform, mut orbit, layers)) = camera.single_mut() else {
+    let Ok((camera, mut transform, mut orbit, layers, camera_view)) = camera.single_mut() else {
         return;
     };
     let Some((revision, bounds)) = active.filter(|_| *page == SidebarPage::Model) else {
@@ -76,7 +77,7 @@ pub(crate) fn draw_step_preview(
             .entity(camera)
             .insert(RenderLayers::layer(STEP_PREVIEW_LAYER));
         if let Some((min, max)) = bounds {
-            fit_orbit_camera(&mut transform, &mut orbit, min, max);
+            fit_orbit_camera(&mut transform, &mut orbit, camera_view, min, max);
         }
     }
     if view.drawn == Some(revision) {

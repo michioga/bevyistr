@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::render::view::Tonemapping;
 use bevy::dev_tools::infinite_grid::{InfiniteGrid, InfiniteGridPlugin, InfiniteGridSettings};
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
@@ -33,11 +34,17 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: format!("bevyistr v{} — FrontISTR Pre/Post", env!("CARGO_PKG_VERSION")),
+                resize_constraints: bevy::window::WindowResizeConstraints {
+                    min_width: 760.0,
+                    min_height: 520.0,
+                    ..default()
+                },
                 ..default()
             }),
             ..default()
         }))
         .add_plugins(WireframePlugin::default())
+        .add_systems(PreStartup, icon::load_workspace_icon)
         .add_systems(Update, icon::set_window_icon)
         .insert_resource(WireframeConfig {
             global: false,
@@ -86,7 +93,6 @@ fn setup(mut commands: Commands, model: Option<Res<FemModel>>) {
         // Avoid Bevy's default LUT-based transform: compressed LUTs are disabled.
         Tonemapping::Reinhard,
         Camera::default(),
-        IsDefaultUiCamera,
         MainViewportCamera,
         Transform::from_translation(camera_position).looking_at(focus, Vec3::Y),
         OrbitCamera {
@@ -96,6 +102,14 @@ fn setup(mut commands: Commands, model: Option<Res<FemModel>>) {
             min_radius,
             max_radius,
         },
+    ));
+
+    commands.spawn((
+        Camera2d,
+        Camera { order: 30, clear_color: ClearColorConfig::None, ..default() },
+        IsDefaultUiCamera,
+        RenderLayers::none(),
+        Name::new("Workspace UI camera"),
     ));
 
     // Key light

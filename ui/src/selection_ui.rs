@@ -121,22 +121,24 @@ pub(crate) enum SetsListContainer {
     Contact,
 }
 
-pub(crate) fn spawn_model_selection_ui(parent: &mut ChildSpawnerCommands) {
+pub(crate) fn spawn_selection_summary(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn_scene(bsn! {
-            Text::new("Filter: Element   Selected: 0   Hover: none")
+            Text::new("Hover: none")
             TextFont { font_size: FontSize::Px(11.5) }
             TextColor(TEXT_MAIN)
         })
         .insert(SelectionStatsText);
     parent
         .spawn_scene(bsn! {
-            Text::new("Selected: 0  |  Hover: -")
+            Text::new("Nothing selected")
             TextFont { font_size: FontSize::Px(11.0) }
             TextColor(Color::srgba(0.50, 0.78, 0.95, 0.90))
         })
         .insert(SelectionInfoText);
+}
 
+pub(crate) fn spawn_model_selection_ui(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn_scene(bsn! {
             Node {
@@ -742,91 +744,52 @@ pub(crate) fn surface_selection_hint(
     }
 }
 
-/// Updates the `SelectionInfoText` every frame with:
-///   "37 nodes selected  ·  Hover: Node 412 (x=12.3, y=0.0, z=-5.1)"
-///
-/// This is the single most important piece of contextual feedback in the
-/// pre-process workflow: a person must know *what is selected* before
-/// clicking a boundary-condition or load preset.
+/// Lists mesh-scoped IDs for small selections and reports counts for larger ones.
 pub(crate) fn update_selection_info_text(
     selection: Res<SelectionState>,
-    hover: Res<HoverResult>,
     model: Option<Res<FemModel>>,
     mut query: Query<&mut Text, With<SelectionInfoText>>,
 ) {
-    let Ok(mut text) = query.single_mut() else {
-        return;
+    let count = selection.len();
+    let label = match count {
+        0 => "Nothing selected".to_owned(),
+        1..=3 if selection.targets.len() == count => selection
+            .targets.iter()
+            .map(|target| entity_label(*target, model.as_deref()))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => format!("{count} selected"),
     };
-
-    // Count selected entities by type.
-    let node_count = selection
-        .targets
-        .iter()
-        .filter(|t| matches!(t.entity, fem_core::FemEntityId::Node(_)))
-        .count();
-    let elem_count = selection
-        .targets
-        .iter()
-        .filter(|t| matches!(t.entity, fem_core::FemEntityId::Element(_)))
-        .count();
-
-    let sel_part = match (node_count, elem_count) {
-        (0, 0) => "Nothing selected".to_string(),
-        (n, 0) => format!("{n} node{} selected", if n == 1 { "" } else { "s" }),
-        (0, e) => format!("{e} element{} selected", if e == 1 { "" } else { "s" }),
-        (n, e) => format!(
-            "{n} node{}, {e} elem{} selected",
-            if n == 1 { "" } else { "s" },
-            if e == 1 { "" } else { "s" }
-        ),
-    };
-
-    // Hover info: show node XYZ when hovering a node.
-    let hover_part = hover
-        .hit
-        .and_then(|hit| {
-            let fem_core::FemEntityId::Node(node_id) = hit.target.entity else {
-                return None;
-            };
-            let mesh = model.as_deref()?.meshes.get(hit.target.mesh_index)?;
-            mesh.node_position(node_id).map(|pos| {
-                format!(
-                    "  |  Node {} ({:.3}, {:.3}, {:.3})",
-                    node_id.0, pos.x, pos.y, pos.z
-                )
-            })
-        })
-        .unwrap_or_default();
-
-    **text = format!("{sel_part}{hover_part}");
+    for mut text in &mut query {
+        if **text != label {
+            **text = label.clone();
+        }
+    }
 }
-
-/// Updates the text inside each [`ConstraintPresetButton`] to show the
-/// current selected-node count, e.g. "Fix XYZ (37)".
-/// When 0 nodes are selected, the button is dimmed.
 
 pub(crate) fn update_selection_stats_text(
     filter: Res<SelectionFilter>,
-    selection: Res<SelectionState>,
     hover: Res<HoverResult>,
     model: Option<Res<FemModel>>,
     mut query: Query<&mut Text, With<SelectionStatsText>>,
 ) {
-    let Ok(mut text) = query.single_mut() else {
-        return;
-    };
-
-    let hover_text = hover
-        .target()
-        .map(|target| entity_label(target, model.as_deref()))
-        .unwrap_or("none".to_string());
-
-    **text = format!(
-        "Filter: {}  Selected: {}  Hover: {}",
-        selection_level_label(filter.level),
-        selection.len(),
-        hover_text
-    );
+    let hover_label = hover.target().map(|target| {
+        let label = entity_label(target, model.as_deref());
+        if let FemEntityId::Node(node) = target.entity
+            && let Some(position) = model.as_deref()
+                .and_then(|model| model.meshes.get(target.mesh_index))
+                .and_then(|mesh| mesh.node_position(node))
+        {
+            return format!("{label} ({:.3}, {:.3}, {:.3})", position.x, position.y, position.z);
+        }
+        label
+    });
+    let label = format!("{} · Hover: {}", selection_level_label(filter.level), hover_label.as_deref().unwrap_or("none"));
+    for mut text in &mut query {
+        if **text != label {
+            **text = label.clone();
+        }
+    }
 }
 
 pub(crate) fn rebuild_sets_list(

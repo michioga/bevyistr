@@ -359,7 +359,7 @@ pub(crate) fn spawn_assembly_viewport_visuals(
 pub(crate) fn sync_assembly_overlay_camera(
     tool: Res<ViewportTool>,
     pointer: Res<UiPointerState>,
-    main_camera: Query<(&Transform, &Projection), MainAssemblyCameraFilter>,
+    main_camera: Query<(&Camera, &Transform, &Projection), MainAssemblyCameraFilter>,
     mut overlay_camera: Query<
         (&mut Camera, &mut Transform, &mut Projection),
         AssemblyOverlayCameraFilter,
@@ -374,10 +374,11 @@ pub(crate) fn sync_assembly_overlay_camera(
         return;
     }
 
-    let Ok((main_transform, main_projection)) = main_camera.single() else {
+    let Ok((main, main_transform, main_projection)) = main_camera.single() else {
         camera.is_active = false;
         return;
     };
+    camera.viewport.clone_from(&main.viewport);
     *transform = *main_transform;
     *projection = main_projection.clone();
 }

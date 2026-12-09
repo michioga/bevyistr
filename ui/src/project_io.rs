@@ -251,7 +251,7 @@ pub(crate) fn camera_refit_on_reload(
     result_geometry: Option<Res<fem_core::ResultGeometry>>,
     request: Res<CameraFitRequest>,
     mut last_version: Local<Option<u64>>,
-    mut camera_query: Query<(&mut Transform, &mut OrbitCamera)>,
+    mut camera_query: Query<(&mut Transform, &mut OrbitCamera, Option<&Camera>)>,
 ) {
     let current = request.revision;
 
@@ -273,19 +273,25 @@ pub(crate) fn camera_refit_on_reload(
     let Some((min, max)) = display_model.and_then(FemModel::bounds) else {
         return;
     };
-    let Ok((mut transform, mut orbit)) = camera_query.single_mut() else {
+    let Ok((mut transform, mut orbit, camera)) = camera_query.single_mut() else {
         return;
     };
-    fit_orbit_camera(&mut transform, &mut orbit, min, max);
+    fit_orbit_camera(&mut transform, &mut orbit, camera, min, max);
 }
 
 pub(crate) fn fit_orbit_camera(
     transform: &mut Transform,
     orbit: &mut OrbitCamera,
+    camera: Option<&Camera>,
     min: Vec3,
     max: Vec3,
 ) {
     let (focus, radius) = camera::fit_bounds(min, max);
+    let width_scale = camera.and_then(|camera| camera.viewport.as_ref()).map_or(1.0, |viewport| {
+        let size = viewport.physical_size.as_vec2();
+        (size.y / size.x.max(1.0)).max(1.0)
+    });
+    let radius = radius * width_scale;
     let (min_radius, max_radius) = camera::radius_limits(radius);
     orbit.focus = focus;
     orbit.target_focus = focus;
