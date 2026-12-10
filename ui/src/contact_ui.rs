@@ -4,7 +4,11 @@ use crate::{ButtonInteraction, InteractionButton};
 use crate::ui_font::{ButtonIcon, button_label};
 use bevy::ui_widgets::ScrollArea;
 use crate::layout::ChildSceneExt;
+use crate::face_editor::{
+    FaceEditor, FaceEditorAnchor, FaceEditorText, part_face_label, spawn_face_editor_text,
+};
 use crate::layout::SidebarPage;
+use crate::selection_ui::mesh_label;
 use crate::measurement::{MeasurementBoxState, MeasurementTarget};
 use crate::slider::{SliderConfig, SliderId, SliderState, SliderTrack, spawn_slider};
 use bevy::prelude::*;
@@ -354,6 +358,7 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
 
     crate::selection_ui::spawn_contact_sets_ui(parent);
 
+    spawn_face_editor_text(parent, FaceEditorText::Targets);
     parent
         .spawn_scene(bsn! {
             Node {
@@ -383,7 +388,7 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
             TextFont { font_size: FontSize::Px(10.0) }
             TextColor(TEXT_MUTED)
         })
-        .insert(ContactDraftStatusText);
+        .insert((ContactDraftStatusText, FaceEditorAnchor(FaceEditor::Contact)));
     contact_action_button(
         parent,
         "3  Create Contact Pair",
@@ -1133,28 +1138,42 @@ pub(crate) fn capture_contact_side_button_system(
                     contact_nodes_from_selection(&selection).map(|(mesh_index, nodes)| {
                         draft.slave = Some(ContactDraftSlave::Nodes { mesh_index, nodes });
                         filter.level = SelectionLevel::Face;
-                        "Slave nodes captured; select the master surface".to_string()
                     })
                 }
                 (ContactCaptureSide::Slave, ContactPairKind::SurfaceSurface, Some(model)) => {
                     contact_surface_from_selection(model, &selection).map(|surface| {
                         draft.slave = Some(ContactDraftSlave::Surface(surface));
                         filter.level = SelectionLevel::Face;
-                        "Slave surface captured; select the master surface".to_string()
                     })
                 }
                 (ContactCaptureSide::Master, _, Some(model)) => {
                     contact_surface_from_selection(model, &selection).map(|surface| {
                         draft.master = Some(surface);
-                        "Master surface captured; create the contact pair".to_string()
                     })
                 }
                 _ => Err("No model is loaded".to_string()),
             };
 
             match result {
-                Ok(message) => {
-                    settings.message = message;
+                Ok(()) => {
+                    settings.message = match (&draft.slave, &draft.master) {
+                        (Some(_), Some(_)) => "Both sides captured; create the contact pair",
+                        (Some(ContactDraftSlave::Nodes { .. }), None) => {
+                            "Slave nodes captured; select the master surface"
+                        }
+                        (Some(ContactDraftSlave::Surface(_)), None) => {
+                            "Slave surface captured; select the master surface"
+                        }
+                        (None, _) => match settings.pair_kind {
+                            ContactPairKind::NodeSurface => {
+                                "Master surface captured; select the slave nodes"
+                            }
+                            ContactPairKind::SurfaceSurface => {
+                                "Master surface captured; select the slave surface"
+                            }
+                        },
+                    }
+                    .to_owned();
                     mpc_pair_draft.clear();
                     candidates.candidates.clear();
                     candidates.selected = None;
@@ -1408,39 +1427,59 @@ pub(crate) fn finalize_contact_button_system(
 }
 
 pub(crate) fn update_contact_draft_status(
+    model: Option<Res<FemModel>>,
     settings: Res<ContactDefinitionSettings>,
     draft: Res<ContactDraftPreview>,
     mut query: Query<&mut Text, With<ContactDraftStatusText>>,
 ) {
-    if !settings.is_changed() && !draft.is_changed() {
+    if !settings.is_changed()
+        && !draft.is_changed()
+        && !model.as_ref().is_some_and(|model| model.is_changed())
+    {
         return;
     }
     let Ok(mut text) = query.single_mut() else {
         return;
     };
 
+    let model = model.as_deref();
     let slave = match draft.slave.as_ref() {
         Some(ContactDraftSlave::Nodes { mesh_index, nodes }) => {
-            format!("Slave: {} nodes (part {})", nodes.len(), mesh_index + 1)
+            let name = mesh_label(model, *mesh_index);
+            format!("Slave: {} nodes ({name})", nodes.len())
         }
-        Some(ContactDraftSlave::Surface(surface)) => format!(
-            "Slave: {} faces (part {})",
-            surface.surfaces.len(),
-            surface.mesh_index + 1
-        ),
+        Some(ContactDraftSlave::Surface(surface)) => {
+            format!("Slave: {}", draft_surface_label(model, surface))
+        }
         None => "Slave: not set".to_string(),
     };
     let master = draft.master.as_ref().map_or_else(
         || "Master: not set".to_string(),
-        |surface| {
-            format!(
-                "Master: {} faces (part {})",
-                surface.surfaces.len(),
-                surface.mesh_index + 1
-            )
-        },
+        |surface| format!("Master: {}", draft_surface_label(model, surface)),
     );
-    **text = format!("{slave}\n{master}\n{}", settings.message);
+    text.set_if_neq(Text::new(format!("{slave}\n{master}\n{}", settings.message)));
+}
+
+fn draft_surface_label(model: Option<&FemModel>, surface: &ContactDraftSurface) -> String {
+    let ids = model
+        .and_then(|model| model.meshes.get(surface.mesh_index))
+        .map(|mesh| {
+            mesh.surface_targets(&surface.surfaces)
+                .into_iter()
+                .filter_map(|target| match target {
+                    FemEntityId::Face(id) => Some(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    if ids.is_empty() {
+        let name = mesh_label(model, surface.mesh_index);
+        format!("{} faces ({name})", surface.surfaces.len())
+    } else {
+        part_face_label(model, surface.mesh_index, ids)
+    }
 }
 
 /// Runs [`FemModel::find_contact_candidates`] against the current model and
@@ -1919,18 +1958,6 @@ fn contact_candidate_summary(state: &ContactCandidateState, model: Option<&FemMo
         candidate.pair_count,
         candidate.average_gap,
     )
-}
-
-fn mesh_label(model: Option<&FemModel>, mesh_index: usize) -> String {
-    model
-        .and_then(|model| {
-            model
-                .parts
-                .iter()
-                .find(|part| part.mesh_index == mesh_index)
-        })
-        .map(|part| part.name.clone())
-        .unwrap_or_else(|| format!("Mesh {mesh_index}"))
 }
 
 fn slider_value(

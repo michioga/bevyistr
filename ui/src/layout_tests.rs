@@ -144,6 +144,7 @@ fn setup_navigation_returns_to_the_last_settings_page() {
     app.init_resource::<SidebarPage>()
         .init_resource::<ViewportTool>()
         .init_resource::<MeasurementBoxState>()
+        .init_resource::<crate::face_editor::FaceEditorRequest>()
         .init_resource::<StepImport>()
         .add_systems(Startup, |mut commands: Commands| {
             commands
@@ -473,6 +474,290 @@ fn selection_targets_follow_the_active_workflow() {
             .levels
             .is_empty()
     );
+}
+
+fn face_editor_app() -> App {
+    use crate::{
+        bc_loads_ui::{
+            ActiveLoadEditor, SelectedDloadKind, SelectedLoadDirection, apply_dload_button_system,
+            sync_load_measurement_box,
+        },
+        boundary_editor::{BoundaryLoadEditorState, update_dload_exact_field_visibility},
+        contact_ui::{capture_contact_side_button_system, update_contact_draft_status},
+        face_editor::{FaceEditorRequest, open_from_selected_faces, reveal_opened_editor},
+        selection_ui::{update_selection_context, update_selection_info_text},
+        step_import::StepImport,
+    };
+    use bevy::prelude::*;
+    use bevy::ui_widgets::ScrollAreaPlugin;
+    use fem_core::{ContactCandidateState, SelectionFilter};
+    use visualization::MpcPairDraftPreview;
+
+    let mut app = App::new();
+    crate::widget_test_input::enable_bsn(&mut app);
+    app.init_asset::<Font>()
+        .init_asset::<Image>()
+        .init_resource::<bevy::feathers::controls::UnitsRegistry>()
+        .init_resource::<bevy::feathers::theme::UiTheme>()
+        .init_resource::<bevy::input_focus::InputFocus>();
+    crate::button_interaction::register(&mut app);
+    let mut model = FemModel::single_mesh("Housing", FemMesh::demo_hex8());
+    model.add_mesh("Cover", FemMesh::demo_hex8());
+    app.insert_resource(model)
+        .insert_resource(SelectionFilter {
+            level: SelectionLevel::Face,
+        })
+        .init_resource::<bevy::picking::events::PointerState>()
+        .init_resource::<bevy::input::mouse::MouseScrollPixelsPerLine>()
+        .init_resource::<FaceEditorRequest>()
+        .init_resource::<SidebarPage>()
+        .init_resource::<ViewportTool>()
+        .init_resource::<StepImport>()
+        .init_resource::<SelectionState>()
+        .init_resource::<HoverResult>()
+        .init_resource::<MeasurementBoxState>()
+        .init_resource::<SelectedDloadKind>()
+        .init_resource::<SelectedLoadDirection>()
+        .init_resource::<ActiveLoadEditor>()
+        .init_resource::<BoundaryLoadEditorState>()
+        .init_resource::<AnalysisSetup>()
+        .init_resource::<ContactCandidateState>()
+        .init_resource::<ContactDefinitionSettings>()
+        .init_resource::<ContactDraftPreview>()
+        .init_resource::<MpcPairDraftPreview>()
+        .add_plugins(ScrollAreaPlugin)
+        .add_systems(Startup, |mut commands: Commands| {
+            commands
+                .spawn(Node::default())
+                .with_children(super::spawn_sidebar_content);
+        })
+        .add_systems(
+            Update,
+            (
+                open_from_selected_faces,
+                super::sidebar_page_button_system,
+                super::update_sidebar_page_visibility,
+                update_selection_context,
+                capture_contact_side_button_system,
+                update_selection_info_text,
+                update_contact_draft_status,
+                sync_load_measurement_box,
+                update_dload_exact_field_visibility,
+                apply_dload_button_system,
+            )
+                .chain(),
+        )
+        .add_systems(PostUpdate, reveal_opened_editor);
+    app.update();
+    app
+}
+
+fn named_entity(app: &mut App, expected: &str) -> bevy::prelude::Entity {
+    use bevy::prelude::*;
+
+    app.world_mut()
+        .query::<(Entity, &Name)>()
+        .iter(app.world())
+        .find_map(|(entity, name)| (name.as_str() == expected).then_some(entity))
+        .unwrap_or_else(|| panic!("Missing UI node {expected}"))
+}
+
+fn press_face_editor_button(app: &mut App, name: &str) {
+    use bevy::{
+        camera::NormalizedRenderTarget,
+        picking::{
+            backend::HitData,
+            events::{Pointer, PointerPress},
+            pointer::{Location, PointerButton, PointerId},
+        },
+        prelude::*,
+    };
+
+    let entity = named_entity(app, name);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(InheritedVisibility::VISIBLE);
+    app.world_mut().write_message(PointerPress {
+        entity,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: NormalizedRenderTarget::None {
+                    width: 1280,
+                    height: 720,
+                },
+                position: Vec2::ZERO,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        count: 1,
+    });
+    app.update();
+}
+
+#[test]
+fn selected_faces_open_existing_pressure_editor_and_apply_to_each_part() {
+    use crate::bc_loads_ui::{ActiveLoadEditor, SelectedDloadKind};
+    use crate::face_editor::FaceEditorText;
+    use bevy::{
+        prelude::*,
+        ui::{ScrollPosition, UiGlobalTransform},
+    };
+    use fem_core::{DistributedLoadKind, DistributedLoadTarget, FaceId};
+
+    let mut app = face_editor_app();
+    let pressure = named_entity(&mut app, "OpenFacePressure");
+    let contact = named_entity(&mut app, "OpenFaceContact");
+    assert_eq!(
+        app.world().get::<Node>(pressure).unwrap().display,
+        Display::None
+    );
+
+    let targets = vec![
+        FemEntityRef::new(0, FemEntityId::Face(FaceId(0))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(0))),
+    ];
+    app.world_mut().resource_mut::<SelectionState>().targets = targets.clone();
+    *app.world_mut().resource_mut::<SelectedDloadKind>() = SelectedDloadKind::Gravity;
+    app.update();
+    assert_eq!(
+        app.world().get::<Node>(pressure).unwrap().display,
+        Display::Flex
+    );
+    assert_eq!(
+        app.world().get::<Node>(contact).unwrap().display,
+        Display::None
+    );
+
+    let pane = named_entity(&mut app, "PanelScrollArea");
+    let apply = named_entity(&mut app, "ApplyDloadButton");
+    for (entity, height, content_height, y) in
+        [(pane, 200.0, 900.0, 100.0), (apply, 24.0, 24.0, 500.0)]
+    {
+        let mut computed = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
+        computed.size = Vec2::new(300.0, height);
+        computed.content_size = Vec2::new(300.0, content_height);
+        computed.inverse_scale_factor = 1.0;
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(UiGlobalTransform::from_xy(150.0, y));
+    }
+
+    press_face_editor_button(&mut app, "OpenFacePressure");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Loads);
+    assert_eq!(
+        *app.world().resource::<SelectedDloadKind>(),
+        SelectedDloadKind::Pressure
+    );
+    assert_eq!(
+        *app.world().resource::<ActiveLoadEditor>(),
+        ActiveLoadEditor::Distributed
+    );
+    assert!(matches!(
+        app.world().resource::<MeasurementBoxState>().target,
+        Some(MeasurementTarget::SliderValue {
+            label: "Pressure",
+            ..
+        })
+    ));
+    assert_eq!(app.world().resource::<SelectionState>().targets, targets);
+    assert_eq!(app.world().get::<ScrollPosition>(pane).unwrap().0.y, 312.0);
+    assert!(
+        app.world()
+            .resource::<AnalysisSetup>()
+            .distributed_loads
+            .is_empty()
+    );
+    assert!(
+        app.world_mut()
+            .query::<(&FaceEditorText, &Text)>()
+            .iter(app.world())
+            .any(|(kind, text)| matches!(kind, FaceEditorText::Targets)
+                && text.0 == "Housing · Face IDs 0\nCover · Face IDs 0")
+    );
+
+    press_face_editor_button(&mut app, "ApplyDloadButton");
+    let loads = &app.world().resource::<AnalysisSetup>().distributed_loads;
+    assert_eq!(loads.len(), 2);
+    for (index, load) in loads.iter().enumerate() {
+        assert_eq!(load.kind, DistributedLoadKind::Pressure);
+        assert_eq!(load.mesh_index, index);
+        let expected = app.world().resource::<FemModel>().meshes[index].cached_boundary_faces()[0]
+            .element_face_ref()
+            .unwrap();
+        assert_eq!(load.target, DistributedLoadTarget::Faces(vec![expected]));
+    }
+}
+
+#[test]
+fn selected_faces_open_contact_and_show_captured_face_ids() {
+    use crate::contact_ui::ContactDraftStatusText;
+    use bevy::prelude::{Text, With};
+    use fem_core::FaceId;
+
+    let mut app = face_editor_app();
+    let targets = vec![
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(3))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(4))),
+    ];
+    app.world_mut().resource_mut::<SelectionState>().targets = targets.clone();
+    app.update();
+
+    press_face_editor_button(&mut app, "OpenFaceContact");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Contact);
+    assert_eq!(
+        app.world()
+            .resource::<ContactDefinitionSettings>()
+            .pair_kind,
+        ContactPairKind::SurfaceSurface
+    );
+    assert_eq!(app.world().resource::<SelectionState>().targets, targets);
+    let draft = app.world().resource::<ContactDraftPreview>();
+    assert!(draft.master.is_none() && draft.slave.is_none());
+
+    let status = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<&Text, With<ContactDraftStatusText>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone()
+    };
+    press_face_editor_button(&mut app, "CaptureContactMasterButton");
+    assert!(app.world().resource::<SelectionState>().targets.is_empty());
+    assert!(status(&mut app).contains("Master: Cover · Face IDs 3–4"));
+    assert!(status(&mut app).contains("Master surface captured; select the slave surface"));
+
+    app.world_mut().resource_mut::<SelectionState>().targets =
+        vec![FemEntityRef::new(0, FemEntityId::Face(FaceId(1)))];
+    press_face_editor_button(&mut app, "CaptureContactSlaveButton");
+    assert!(app.world().resource::<FemModel>().contacts.is_empty());
+    let captured = status(&mut app);
+    assert!(captured.contains("Slave: Housing · Face IDs 1"));
+    assert!(captured.contains("Master: Cover · Face IDs 3–4"));
+    assert!(captured.contains("Both sides captured; create the contact pair"));
+
+    let pending = ContactDraftSlave::Nodes {
+        mesh_index: 0,
+        nodes: vec![NodeId(0)],
+    };
+    app.world_mut().resource_mut::<ContactDraftPreview>().slave = Some(pending.clone());
+    app.world_mut()
+        .resource_mut::<ContactDefinitionSettings>()
+        .pair_kind = ContactPairKind::NodeSurface;
+    app.world_mut().resource_mut::<SelectionState>().targets = targets.clone();
+    app.update();
+
+    press_face_editor_button(&mut app, "OpenFaceContact");
+    let contact = app.world().resource::<ContactDefinitionSettings>();
+    assert_eq!(contact.pair_kind, ContactPairKind::NodeSurface);
+    assert_eq!(contact.message, "Capture the selected faces as Master");
+    assert_eq!(
+        app.world().resource::<ContactDraftPreview>().slave,
+        Some(pending)
+    );
+    assert_eq!(app.world().resource::<SelectionState>().targets, targets);
 }
 
 #[test]

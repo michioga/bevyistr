@@ -1,6 +1,9 @@
 //! Shared viewport selection controls, growth modes, previews, and groups.
 
 use crate::{ButtonInteraction, InteractionButton};
+use crate::face_editor::{
+    FaceEditor, FaceEditorText, part_face_label, selected_face_parts, spawn_face_editor_text,
+};
 use bevy::ui_widgets::ScrollArea;
 use crate::layout::ChildSceneExt;
 use crate::layout::{RenderModeButton, SidebarPage};
@@ -129,6 +132,28 @@ pub(crate) fn spawn_selection_summary(parent: &mut ChildSpawnerCommands) {
             TextColor(TEXT_MAIN)
         })
         .insert(SelectionStatsText);
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
+        .with_children(|row| {
+            selection_action_button(
+                row,
+                "Set Pressure…",
+                FaceEditor::Pressure,
+                "OpenFacePressure",
+            );
+            selection_action_button(
+                row,
+                "Set Contact…",
+                FaceEditor::Contact,
+                "OpenFaceContact",
+            );
+        });
+    spawn_face_editor_text(parent, FaceEditorText::ContactHint);
     parent
         .spawn_scene(bsn! {
             Text::new("Nothing selected")
@@ -744,26 +769,79 @@ pub(crate) fn surface_selection_hint(
     }
 }
 
-/// Lists mesh-scoped IDs for small selections and reports counts for larger ones.
+/// Keeps the selection summary and both face editors tied to the live selection.
 pub(crate) fn update_selection_info_text(
     selection: Res<SelectionState>,
     model: Option<Res<FemModel>>,
-    mut query: Query<&mut Text, With<SelectionInfoText>>,
+    mut summaries: Query<&mut Text, (With<SelectionInfoText>, Without<FaceEditorText>)>,
+    mut editor_texts: Query<(&FaceEditorText, &mut Text, &mut Node), Without<FaceEditor>>,
+    mut buttons: Query<(&FaceEditor, &ButtonInteraction, &mut Node, &mut BackgroundColor)>,
 ) {
-    let count = selection.len();
-    let label = match count {
-        0 => "Nothing selected".to_owned(),
-        1..=3 if selection.targets.len() == count => selection
-            .targets.iter()
-            .map(|target| entity_label(*target, model.as_deref()))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => format!("{count} selected"),
-    };
-    for mut text in &mut query {
-        if **text != label {
-            **text = label.clone();
+    let refresh = selection.is_changed()
+        || model.as_ref().is_some_and(|model| model.is_changed())
+        || summaries.iter_mut().any(|text| text.is_added());
+    if refresh {
+        let parts = model
+            .as_deref()
+            .and_then(|model| selected_face_parts(model, &selection));
+        let part_count = parts.as_ref().map_or(0, BTreeMap::len);
+        let faces = parts.map(|parts| {
+            parts
+                .into_iter()
+                .map(|(mesh, ids)| part_face_label(model.as_deref(), mesh, ids))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        let count = selection.len();
+        let label = if let Some(faces) = &faces {
+            format!("{count} selected\n{faces}")
+        } else {
+            match count {
+                0 => "Nothing selected".to_owned(),
+                1..=3 if selection.targets.len() == count => selection
+                    .targets
+                    .iter()
+                    .map(|target| entity_label(*target, model.as_deref()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => format!("{count} selected"),
+            }
+        };
+
+        for mut text in &mut summaries {
+            text.set_if_neq(Text::new(label.clone()));
         }
+        for (editor, _, mut node, _) in &mut buttons {
+            let available = match editor {
+                FaceEditor::Pressure => part_count > 0,
+                FaceEditor::Contact => part_count == 1,
+            };
+            node.display = if available { Display::Flex } else { Display::None };
+        }
+        for (kind, mut text, mut node) in &mut editor_texts {
+            let value = match kind {
+                FaceEditorText::Targets => faces.as_deref(),
+                FaceEditorText::ContactHint if part_count > 1 => {
+                    Some("For contact, select faces on one part at a time")
+                }
+                FaceEditorText::ContactHint => None,
+            };
+            node.display = if let Some(value) = value {
+                text.set_if_neq(Text::new(value));
+                Display::Flex
+            } else {
+                Display::None
+            };
+        }
+    }
+
+    for (_, interaction, _, mut background) in &mut buttons {
+        let color = match interaction {
+            ButtonInteraction::None => BUTTON_NORMAL,
+            ButtonInteraction::Hovered => BUTTON_HOVERED,
+            ButtonInteraction::Pressed => BUTTON_PRESSED,
+        };
+        background.set_if_neq(BackgroundColor(color));
     }
 }
 
@@ -1079,7 +1157,7 @@ fn selection_level_label(level: SelectionLevel) -> &'static str {
     }
 }
 
-fn mesh_label(model: Option<&FemModel>, mesh_index: usize) -> String {
+pub(crate) fn mesh_label(model: Option<&FemModel>, mesh_index: usize) -> String {
     model
         .and_then(|model| {
             model

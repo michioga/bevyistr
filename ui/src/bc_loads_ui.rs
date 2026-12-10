@@ -4,6 +4,7 @@ use crate::boundary_editor::{
     BoundaryLoadEditorState, RotationalInputMode, spawn_constraint_exact_editor,
     spawn_dload_exact_editor, spawn_engineering_input_status, spawn_nodal_exact_editor,
 };
+use crate::face_editor::{FaceEditor, FaceEditorAnchor, FaceEditorText, spawn_face_editor_text};
 use crate::layout::{DeleteSetupEntry, SidebarPage, SidebarPageContent};
 use crate::load_direction::{LoadDirectionPickerButton, LoadDirectionPickerLabel};
 use crate::materials_ui::setup_entry_row;
@@ -301,6 +302,7 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                             id: SliderId::DloadMagnitude,
                         },
                     );
+                    spawn_face_editor_text(distributed, FaceEditorText::Targets);
                     distributed
                         .spawn_scene(bsn! {
                             InteractionButton
@@ -316,7 +318,7 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                             BorderColor::all(PANEL_BORDER)
                             Name::new("ApplyDloadButton")
                         })
-                        .insert(ApplyDloadButton)
+                        .insert((ApplyDloadButton, FaceEditorAnchor(FaceEditor::Pressure)))
                         .with_children(|button| {
                             let (_, label) = crate::ui_font::button_label(
                                 button,

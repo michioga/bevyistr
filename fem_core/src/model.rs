@@ -566,8 +566,12 @@ impl FemMesh {
     /// face. Surfaces with no matching boundary face (e.g. an internal face
     /// accidentally added to the set) are silently skipped.
     pub fn surface_set_targets(&self, set: &FemSurfaceSet) -> Vec<FemEntityId> {
-        let surfaces: std::collections::HashSet<ElementFaceRef> =
-            set.surfaces.iter().copied().collect();
+        self.surface_targets(&set.surfaces)
+    }
+
+    /// Resolves canonical element faces to the current mesh's boundary face IDs.
+    pub fn surface_targets(&self, surfaces: &[ElementFaceRef]) -> Vec<FemEntityId> {
+        let surfaces: std::collections::HashSet<_> = surfaces.iter().copied().collect();
 
         self.cached_boundary_faces()
             .iter()

@@ -997,6 +997,7 @@ fn segment_style(is_first: bool, is_last: bool) -> (BorderRadius, UiRect) {
 /// Handles sidebar page selection, paints the active page button, and resets
 /// the content scroll position whenever the task changes.
 pub(crate) fn sidebar_page_button_system(
+    face_editor: Res<crate::face_editor::FaceEditorRequest>,
     mut page: ResMut<SidebarPage>,
     mut tool: ResMut<ViewportTool>,
     mut measurement: ResMut<MeasurementBoxState>,
@@ -1013,7 +1014,7 @@ pub(crate) fn sidebar_page_button_system(
     mut scroll_areas: Query<&mut ScrollPosition, With<PanelScrollArea>>,
 ) {
     let setup_pages = SidebarPageContent::setup();
-    if let Some(next_page) = buttons.iter().find_map(|(interaction, _, _, button)| {
+    let page_button = buttons.iter().find_map(|(interaction, _, _, button)| {
         if *interaction != ButtonInteraction::Pressed || !interaction.is_changed() {
             return None;
         }
@@ -1021,16 +1022,18 @@ pub(crate) fn sidebar_page_button_system(
             SidebarPageButton::Page(target) => target,
             SidebarPageButton::Setup => last_setup_page.unwrap_or(SidebarPage::Materials),
         })
-    }) {
-        if *page != next_page {
-            *page = next_page;
+    });
+    let requested_page = face_editor.0.map(crate::face_editor::FaceEditor::page);
+    if let Some(next_page) = requested_page.or(page_button) {
+        if *page != next_page || requested_page.is_some() {
             measurement.clear();
         }
+        page.set_if_neq(next_page);
         if setup_pages.contains(next_page) {
             *last_setup_page = Some(next_page);
         }
-        if !page_supports_tool(next_page, *tool) {
-            *tool = ViewportTool::Selection;
+        if requested_page.is_some() || !page_supports_tool(next_page, *tool) {
+            tool.set_if_neq(ViewportTool::Selection);
         }
         for mut scroll in &mut scroll_areas {
             scroll.0.y = 0.0;

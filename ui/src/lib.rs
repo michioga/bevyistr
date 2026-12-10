@@ -5,6 +5,7 @@ mod bc_loads_ui;
 mod boundary_editor;
 mod button_interaction;
 mod contact_ui;
+mod face_editor;
 mod layout;
 pub use layout::WorkspaceIcon;
 mod load_direction;
@@ -192,6 +193,7 @@ impl Plugin for UiPlugin {
             (
                 slider::sync_slider_visuals.before(bevy::ui::UiSystems::Layout),
                 popup_select::reveal_focused_row.after(bevy::ui::UiSystems::Layout),
+                face_editor::reveal_opened_editor.after(bevy::ui::UiSystems::Layout),
             ),
         );
         if !app.is_plugin_added::<bevy::input_focus::tab_navigation::TabNavigationPlugin>() {
@@ -281,6 +283,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<visualization::MaterialColorMode>();
         app.init_resource::<SurfaceSelectionSettings>();
         app.init_resource::<ContactDefinitionSettings>();
+        app.init_resource::<face_editor::FaceEditorRequest>();
         app.init_resource::<MpcEquationEditorState>();
         app.init_resource::<MpcPairDraftState>();
         app.init_resource::<SolverEditorState>();
@@ -404,6 +407,12 @@ impl Plugin for UiPlugin {
         );
         app.add_systems(
             Update,
+            face_editor::open_from_selected_faces
+                .after(mesh_load_system)
+                .before(sidebar_page_button_system),
+        );
+        app.add_systems(
+            Update,
             update_selection_context
                 .after(sidebar_page_button_system)
                 .after(mesh_load_system)
@@ -496,7 +505,7 @@ impl Plugin for UiPlugin {
         app.add_systems(
             Update,
             (
-                contact_pair_kind_button_system,
+                contact_pair_kind_button_system.after(face_editor::open_from_selected_faces),
                 contact_behavior_button_system.after(contact_pair_kind_button_system),
                 contact_penalty_toggle_button_system.after(contact_behavior_button_system),
                 contact_parameter_button_system.after(contact_penalty_toggle_button_system),
@@ -555,9 +564,10 @@ impl Plugin for UiPlugin {
                 load_direction_button_system,
                 load_direction_picker_button_system.in_set(InteractionSystems::UiInput),
                 apply_load_button_system,
-                dload_kind_button_system,
+                dload_kind_button_system.after(face_editor::open_from_selected_faces),
                 apply_dload_button_system,
                 sync_load_measurement_box
+                    .after(sidebar_page_button_system)
                     .after(load_direction_button_system)
                     .after(dload_kind_button_system)
                     .after(sync_quick_load_controls)
@@ -657,7 +667,10 @@ impl Plugin for UiPlugin {
                 undo_redo_system
                     .after(push_undo_before_setup_change)
                     .after(update_ui_keyboard_state),
-                update_selection_info_text,
+                update_selection_info_text
+                    .after(InteractionSystems::Selection)
+                    .after(capture_contact_side_button_system)
+                    .after(set_button_system),
                 update_surface_selection_hint.after(update_selection_context),
                 update_constraint_button_labels,
                 update_apply_load_label,
