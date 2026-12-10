@@ -3,7 +3,15 @@
 //! never turn into plausible zero results when joining MPI partitions.
 use bevy::prelude::Vec3;
 use fem_core::{ElementId, NodeId, ResultField, StepResult};
-use std::collections::HashMap;
+use std::{collections::HashMap, str::FromStr};
+
+/// Ordinary numbers are parsed directly; Fortran D exponents need normalization.
+pub(crate) fn parse_result_number<T: FromStr>(token: &str) -> Result<T, T::Err> {
+    match token.parse() {
+        Err(_) if token.contains(['D', 'd']) => token.replace(['D', 'd'], "E").parse(),
+        parsed => parsed,
+    }
+}
 
 #[cfg(test)]
 #[path = "native_result_parse_tests.rs"]
@@ -38,14 +46,7 @@ impl<'a> Tokens<'a> {
     }
     fn number(&mut self) -> Result<f32, String> {
         let token = self.next()?;
-        // Most files already use E notation. Allocate a normalized string
-        // only for Fortran D exponents, not once per ordinary result value.
-        let parsed = if token.contains(['D', 'd']) {
-            token.replace(['D', 'd'], "E").parse::<f32>()
-        } else {
-            token.parse::<f32>()
-        };
-        parsed
+        parse_result_number::<f32>(token)
             .ok()
             .filter(|v| v.is_finite())
             .ok_or_else(|| format!("Invalid/non-finite result value {token:?}"))
@@ -140,7 +141,7 @@ impl NativeResult {
                         return Err("EIGENVALUE must be a unique scalar".into());
                     }
                     let token = tokens.next()?;
-                    let value: f64 = token.replace(['D', 'd'], "E").parse()
+                    let value: f64 = parse_result_number(token)
                         .map_err(|_| "Invalid EIGENVALUE")?;
                     if !value.is_finite() { return Err("Non-finite EIGENVALUE".into()); }
                     eigenvalue = Some(value);

@@ -1,5 +1,6 @@
 //! VTU fields in inline ASCII or FrontISTR raw appended format.
 //! Multi-piece PVTU requires global-node mapping; concatenation is unsafe.
+use crate::native_result::parse_result_number;
 use bevy::prelude::Vec3;
 use fem_core::{NodeId, ResultField, StepResult};
 use std::{collections::HashMap, io, path::Path};
@@ -127,7 +128,8 @@ fn global_scalar(source: &str, names: &[&str]) -> Result<Option<f64>, VtuError> 
             || attr_value(head,"NumberOfTuples").is_some_and(|c| c != "1") {
             return Err(VtuError::Parse(format!("{} must be a unique scalar", names[0])));
         }
-        let value: f64 = tokens[0].replace(['D','d'],"E").parse().map_err(|_| VtuError::Parse(format!("Invalid {}", names[0])))?;
+        let value: f64 = parse_result_number(tokens[0])
+            .map_err(|_| VtuError::Parse(format!("Invalid {}", names[0])))?;
         if !value.is_finite() { return Err(VtuError::Parse(format!("Non-finite {}", names[0]))); }
         result = Some(value);
     }
@@ -312,8 +314,7 @@ impl VtuPiece<'_> {
                 "ascii" => body
                     .split_whitespace()
                     .map(|s| {
-                        s.replace(['D', 'd'], "E")
-                            .parse::<f32>()
+                        parse_result_number::<f32>(s)
                             .ok()
                             .filter(|v| v.is_finite())
                             .ok_or_else(|| VtuError::Parse(format!("Invalid value in {name}: {s}")))

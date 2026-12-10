@@ -1,5 +1,7 @@
 //! Standalone VTK result geometry, never installed into the pre-model.
-use crate::result_series::{FrameSelection, detect_result_series, selected_vtk_frame};
+use crate::result_series::{
+    FrameSelection, detect_result_series, read_ordered_frames, selected_vtk_frame,
+};
 use crate::vtk_partitions::PieceGeometry;
 use crate::vtu::{VtuPiece, attr_value, parse_vtu_piece, section};
 use fem_core::{
@@ -234,48 +236,54 @@ pub fn load_scene_frames(
     let total = files.len();
     progress(0, total);
     let mut scene: Option<ResultScene> = None;
-    for (index, (number, file)) in files.into_iter().enumerate() {
-        let mut parts = read_parts(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        crate::vtk_partitions::validate_and_share_ranges(&mut parts)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        if parts.iter().all(|(m, _)| m.elements.is_empty()) {
-            return Err("No visible VTK cells after ghost filtering".into());
-        }
-        if let Some(scene) = &mut scene {
-            if scene.model.meshes.len() != parts.len() {
-                return Err("VTK piece count changes across steps".into());
+    read_ordered_frames(
+        &files,
+        |(number, file)| {
+            let mut parts = read_parts(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            crate::vtk_partitions::validate_and_share_ranges(&mut parts)
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+            if parts.iter().all(|(m, _)| m.elements.is_empty()) {
+                return Err("No visible VTK cells after ghost filtering".into());
             }
-            for (i, (mesh, mut step)) in parts.into_iter().enumerate() {
-                let original = &scene.model.meshes[i];
-                if original.nodes != mesh.nodes || original.elements != mesh.elements {
-                    return Err(
-                        "VTK geometry/topology changes across steps; load a fixed-mesh series"
-                            .into(),
-                    );
+            Ok((*number, parts))
+        },
+        |index, (number, parts)| {
+            if let Some(scene) = &mut scene {
+                if scene.model.meshes.len() != parts.len() {
+                    return Err("VTK piece count changes across steps".into());
                 }
-                step.step = number;
-                scene.steps[i].push(step);
+                for (i, (mesh, mut step)) in parts.into_iter().enumerate() {
+                    let original = &scene.model.meshes[i];
+                    if original.nodes != mesh.nodes || original.elements != mesh.elements {
+                        return Err(
+                            "VTK geometry/topology changes across steps; load a fixed-mesh series"
+                                .into(),
+                        );
+                    }
+                    step.step = number;
+                    scene.steps[i].push(step);
+                }
+            } else {
+                let mut model = FemModel::default();
+                let mut steps = Vec::with_capacity(parts.len());
+                for (i, (mesh, mut step)) in parts.into_iter().enumerate() {
+                    // Only the first frame builds topology after ghost filtering.
+                    let mesh = mesh.into_mesh();
+                    model.parts.push(fem_core::Part::from_mesh(
+                        format!("VTK piece {} (local IDs)", i + 1),
+                        i,
+                        &mesh,
+                    ));
+                    model.meshes.push(mesh);
+                    step.step = number;
+                    steps.push(vec![step]);
+                }
+                scene = Some(ResultScene { model, steps });
             }
-        } else {
-            let mut model = FemModel::default();
-            let mut steps = Vec::with_capacity(parts.len());
-            for (i, (mesh, mut step)) in parts.into_iter().enumerate() {
-                // Build topology only after ghost filtering and only for the
-                // first frame. Later frames still compare all nodes/elements.
-                let mesh = mesh.into_mesh();
-                model.parts.push(fem_core::Part::from_mesh(
-                    format!("VTK piece {} (local IDs)", i + 1),
-                    i,
-                    &mesh,
-                ));
-                model.meshes.push(mesh);
-                step.step = number;
-                steps.push(vec![step]);
-            }
-            scene = Some(ResultScene { model, steps });
-        }
-        progress(index + 1, total);
-    }
+            progress(index + 1, total);
+            Ok(())
+        },
+    )?;
     scene.ok_or("No result steps".into())
 }
 

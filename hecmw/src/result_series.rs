@@ -144,6 +144,48 @@ pub enum FrameSelection {
     Selected,
 }
 
+/// Decode a few frames concurrently and commit them in timeline order.
+pub(crate) fn read_ordered_frames<F: Sync, T: Send>(
+    frames: &[F],
+    load: impl Fn(&F) -> Result<T, String> + Sync,
+    mut accept: impl FnMut(usize, T) -> Result<(), String>,
+) -> Result<(), String> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |count| count.get().saturating_sub(1).clamp(1, 4));
+    let mut index = 0;
+    for batch in frames.chunks(workers) {
+        if let [frame] = batch {
+            accept(index, load(frame)?)?;
+            index += 1;
+            continue;
+        }
+        // Joining in source order makes progress and error selection deterministic.
+        std::thread::scope(|scope| -> Result<(), String> {
+            let load = &load;
+            let jobs: Vec<_> = batch
+                .iter()
+                .map(|input| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || load(input))
+                        .ok()
+                })
+                .collect();
+            for (job, input) in jobs.into_iter().zip(batch) {
+                let loaded = match job {
+                    Some(job) => job
+                        .join()
+                        .map_err(|_| "Result frame reader stopped unexpectedly")?,
+                    None => load(input),
+                };
+                accept(index, loaded?)?;
+                index += 1;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// Read the whole timeline or just the selected output step. An MPI step
 /// always includes every rank. Progress counts complete, validated steps.
 pub fn load_mesh_result_frames(
@@ -164,10 +206,10 @@ pub fn load_mesh_result_frames(
     }
     let total = files.len();
     progress(0, total);
-    files
-        .iter()
-        .enumerate()
-        .map(|(index, (number, file))| {
+    let mut steps = Vec::with_capacity(total);
+    read_ordered_frames(
+        &files,
+        |(number, file)| {
             let result = if file
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("vtu") || s.eq_ignore_ascii_case("pvtu"))
@@ -191,11 +233,15 @@ pub fn load_mesh_result_frames(
                         }
                     })
             };
-            let step = result.map_err(|e| format!("{}: {e}", file.display()))?;
+            result.map_err(|e| format!("{}: {e}", file.display()))
+        },
+        |index, step| {
+            steps.push(step);
             progress(index + 1, total);
-            Ok(step)
-        })
-        .collect()
+            Ok(())
+        },
+    )?;
+    Ok(steps)
 }
 
 /// A rank result has no geometry. When the control file identifies this
@@ -315,10 +361,11 @@ fn load_distributed_series(
     progress(0, total);
     let owners =
         crate::distributed_nodes::read_partition_owners(&ranks.into_values().collect::<Vec<_>>())?;
-    frames
-        .into_iter()
-        .enumerate()
-        .map(|(index, (number, paths))| {
+    let frames: Vec<_> = frames.into_iter().collect();
+    let mut steps = Vec::with_capacity(total);
+    read_ordered_frames(
+        &frames,
+        |(number, paths)| {
             if paths.len() != count {
                 return Err(format!(
                     "Step {number}: expected {count} MPI rank results, found {}.",
@@ -326,14 +373,17 @@ fn load_distributed_series(
                 ));
             }
             let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
-            let step = crate::distributed_nodes::read_partitioned_step(&files, Some(&owners))?
-                .step_for_mesh(mesh, number)
-                .map_err(|e| format!("Step {number}: {e}"))?;
+            crate::distributed_nodes::read_partitioned_step(&files, Some(&owners))?
+                .step_for_mesh(mesh, *number)
+                .map_err(|e| format!("Step {number}: {e}"))
+        },
+        |index, step| {
+            steps.push(step);
             progress(index + 1, total);
-            Ok(step)
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
+            Ok(())
+        },
+    )?;
+    Ok(Some(steps))
 }
 
 #[cfg(test)]
@@ -369,6 +419,29 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn reports_the_first_invalid_frame_and_accepts_only_earlier_frames() {
+        let mut accepted = Vec::new();
+        let error = read_ordered_frames(
+            &[0, 100, 300, 500, 700],
+            |&step| {
+                if step == 300 || step == 500 {
+                    Err(format!("invalid frame {step}"))
+                } else {
+                    Ok(step)
+                }
+            },
+            |index, step| {
+                accepted.push((index, step));
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(accepted, [(0, 0), (1, 100)]);
+        assert_eq!(error, "invalid frame 300");
     }
 
     #[test]
