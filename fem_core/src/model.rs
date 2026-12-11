@@ -543,10 +543,11 @@ impl FemMesh {
         for target in targets {
             match *target {
                 FemEntityId::Face(id) => {
-                    if let Some(surface) = self
-                        .cached_boundary_faces()
-                        .iter()
-                        .find(|face| face.id == id)
+                    let faces = self.cached_boundary_faces();
+                    if let Some(surface) = faces
+                        .get(id.0 as usize)
+                        .filter(|face| face.id == id)
+                        .or_else(|| faces.iter().find(|face| face.id == id))
                         .and_then(FemFace::element_face_ref)
                     {
                         refs.insert(surface);

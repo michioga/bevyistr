@@ -6,6 +6,7 @@ mod boundary_editor;
 mod button_interaction;
 mod contact_ui;
 mod face_editor;
+mod surface_group_editor;
 mod layout;
 pub use layout::WorkspaceIcon;
 mod load_direction;
@@ -383,7 +384,9 @@ impl Plugin for UiPlugin {
                 save_step_mesh_button_system
                     .after(mesh_load_system)
                     .after(assembly_part_button_system),
-                rebuild_sets_list.after(mesh_load_system),
+                rebuild_sets_list
+                    .after(mesh_load_system)
+                    .after(surface_group_editor::update_surface_group_editor),
                 set_button_system,
                 make_node_group_button_system,
                 make_element_group_button_system,
@@ -407,6 +410,10 @@ impl Plugin for UiPlugin {
                     .after(sidebar_page_button_system)
                     .after(InteractionSystems::Navigation),
             ),
+        );
+        app.add_systems(
+            Update,
+            surface_group_editor::update_surface_group_editor.after(update_selection_info_text),
         );
         app.add_systems(
             Update,

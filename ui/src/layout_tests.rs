@@ -495,8 +495,9 @@ fn face_editor_app() -> App {
             add_section_button_system, egrp_select_button_system, material_select_button_system,
             rebuild_section_def_panel, update_material_workflow,
         },
-        selection_ui::{update_selection_context, update_selection_info_text},
+        selection_ui::{rebuild_sets_list, update_selection_context, update_selection_info_text},
         step_import::StepImport,
+        surface_group_editor::update_surface_group_editor,
     };
     use bevy::prelude::*;
     use bevy::ui_widgets::ScrollAreaPlugin;
@@ -533,6 +534,7 @@ fn face_editor_app() -> App {
         .init_resource::<bevy::picking::events::PointerState>()
         .init_resource::<bevy::input::mouse::MouseScrollPixelsPerLine>()
         .init_resource::<FaceEditorRequest>()
+        .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<FemModelVersion>()
         .init_resource::<MaterialFaceSource>()
         .init_resource::<MaterialLibraryState>()
@@ -572,6 +574,8 @@ fn face_editor_app() -> App {
                 material_assignment_tool,
                 capture_contact_side_button_system,
                 update_selection_info_text,
+                update_surface_group_editor,
+                rebuild_sets_list,
                 update_contact_draft_status,
                 sync_load_measurement_box,
                 update_dload_exact_field_visibility,
@@ -1070,6 +1074,184 @@ fn material_shortcut_requires_faces_from_one_part() {
     );
     press_face_editor_button(&mut app, "OpenFaceMaterial");
     assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Model);
+}
+
+#[test]
+fn selected_faces_save_named_groups_on_their_parts_and_round_trip() {
+    use bevy::{
+        prelude::{Node, Text},
+        text::EditableText,
+    };
+    use fem_core::{FaceId, FemSurfaceSet};
+
+    let mut app = face_editor_app();
+    app.world_mut().resource_mut::<FemModel>().meshes[1]
+        .surface_sets
+        .push(FemSurfaceSet::new("Existing"));
+    let targets = vec![
+        FemEntityRef::new(0, FemEntityId::Face(FaceId(3))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(3))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(4))),
+    ];
+    app.world_mut().resource_mut::<SelectionState>().targets = targets.clone();
+    app.update();
+    press_face_editor_button(&mut app, "OpenSurfaceGroup");
+
+    let form = named_entity(&mut app, "SurfaceGroupForm");
+    let input = named_entity(&mut app, "SurfaceGroupName");
+    let status = named_entity(&mut app, "SurfaceGroupStatus");
+    assert_eq!(
+        app.world().get::<Node>(form).unwrap().display,
+        Display::Flex
+    );
+    let summary = app
+        .world_mut()
+        .query_filtered::<&Text, bevy::prelude::With<crate::selection_ui::SelectionInfoText>>()
+        .single(app.world())
+        .unwrap();
+    assert!(summary.0.contains("Housing · Face IDs 3"));
+    assert!(summary.0.contains("Cover · Face IDs 3–4"));
+    assert!(
+        app.world().resource::<FemModel>().meshes[0]
+            .surface_sets
+            .is_empty()
+    );
+
+    for (name, expected_error) in [
+        ("", "Start with a letter or underscore"),
+        ("a,b", "Start with a letter or underscore"),
+        ("SGRP", "is reserved by the HEC-MW mesh format"),
+        ("existing", "Cover already has a surface group"),
+    ] {
+        app.world_mut()
+            .get_mut::<EditableText>(input)
+            .unwrap()
+            .editor_mut()
+            .set_text(name);
+        press_face_editor_button(&mut app, "SaveSurfaceGroup");
+        assert!(
+            app.world()
+                .get::<Text>(status)
+                .unwrap()
+                .0
+                .contains(expected_error)
+        );
+        let model = app.world().resource::<FemModel>();
+        assert!(model.meshes[0].surface_sets.is_empty());
+        assert_eq!(model.meshes[1].surface_sets.len(), 1);
+    }
+
+    app.world_mut()
+        .get_mut::<EditableText>(input)
+        .unwrap()
+        .editor_mut()
+        .set_text("Bolt_Seats");
+    press_face_editor_button(&mut app, "SaveSurfaceGroup");
+    assert_eq!(
+        app.world().get::<Node>(form).unwrap().display,
+        Display::None
+    );
+    assert!(
+        app.world()
+            .get::<Text>(status)
+            .unwrap()
+            .0
+            .contains("Saved Bolt_Seats")
+    );
+    assert_eq!(app.world().resource::<SelectionState>().targets, targets);
+    named_entity(&mut app, "SetButton_[1] [S] Bolt_Seats  (1 faces)");
+    named_entity(&mut app, "SetButton_[2] [S] Bolt_Seats  (2 faces)");
+
+    let model = app.world().resource::<FemModel>();
+    let housing = &model.meshes[0];
+    let cover = &model.meshes[1];
+    assert_eq!(
+        housing.surface_set_targets(&housing.surface_sets[0]),
+        [targets[0].entity]
+    );
+    assert_eq!(
+        cover.surface_set_targets(&cover.surface_sets[1]),
+        [targets[1].entity, targets[2].entity]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("surface-groups.msh");
+    hecmw::write_msh_assembly(&path, model).unwrap();
+    let reloaded = hecmw::load_mesh_file(path).unwrap();
+    let offsets = hecmw::assembly_id_offsets(model);
+    for (mesh_index, prefix, group) in [
+        (0, "HOUSING", &housing.surface_sets[0]),
+        (1, "COVER", &cover.surface_sets[1]),
+    ] {
+        let exported = reloaded
+            .surface_sets
+            .iter()
+            .find(|set| {
+                set.name
+                    .eq_ignore_ascii_case(&format!("{prefix}_{}", group.name))
+            })
+            .unwrap();
+        let refs = group
+            .surfaces
+            .iter()
+            .copied()
+            .map(|mut face| {
+                face.element = hecmw::remap_element(&offsets, mesh_index, face.element);
+                face
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exported.surfaces, refs);
+    }
+}
+
+#[test]
+fn surface_group_review_cancels_on_selection_change_or_cancel() {
+    use bevy::{prelude::Node, text::EditableText};
+    use fem_core::FaceId;
+
+    let mut app = face_editor_app();
+    let open = named_entity(&mut app, "OpenSurfaceGroup");
+    let form = named_entity(&mut app, "SurfaceGroupForm");
+    let input = named_entity(&mut app, "SurfaceGroupName");
+    assert_eq!(
+        app.world().get::<Node>(open).unwrap().display,
+        Display::None
+    );
+    app.world_mut().resource_mut::<SelectionState>().targets =
+        vec![FemEntityRef::new(0, FemEntityId::Face(FaceId(3)))];
+    app.update();
+    press_face_editor_button(&mut app, "OpenSurfaceGroup");
+    app.world_mut()
+        .get_mut::<EditableText>(input)
+        .unwrap()
+        .editor_mut()
+        .set_text("OldSelection");
+
+    app.world_mut().resource_mut::<SelectionState>().targets =
+        vec![FemEntityRef::new(1, FemEntityId::Face(FaceId(3)))];
+    press_face_editor_button(&mut app, "SaveSurfaceGroup");
+    assert_eq!(
+        app.world().get::<Node>(form).unwrap().display,
+        Display::None
+    );
+
+    press_face_editor_button(&mut app, "OpenSurfaceGroup");
+    assert_eq!(
+        app.world().get::<Node>(form).unwrap().display,
+        Display::Flex
+    );
+    press_face_editor_button(&mut app, "CancelSurfaceGroup");
+    assert_eq!(
+        app.world().get::<Node>(form).unwrap().display,
+        Display::None
+    );
+    assert!(
+        app.world()
+            .resource::<FemModel>()
+            .meshes
+            .iter()
+            .all(|mesh| mesh.surface_sets.is_empty())
+    );
 }
 
 #[test]

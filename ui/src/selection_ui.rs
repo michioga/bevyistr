@@ -8,6 +8,7 @@ use bevy::ui_widgets::ScrollArea;
 use crate::layout::ChildSceneExt;
 use crate::layout::{RenderModeButton, SidebarPage};
 use crate::slider::{SliderId, SliderState, SliderTrack};
+use crate::surface_group_editor::{OpenSurfaceGroupButton, spawn_surface_group_form};
 use bevy::prelude::*;
 use bevy::ui::ScrollPosition;
 use fem_core::{
@@ -166,6 +167,12 @@ pub(crate) fn spawn_selection_summary(parent: &mut ChildSpawnerCommands) {
                 FaceEditor::Material,
                 "OpenFaceMaterial",
             );
+            selection_action_button(
+                row,
+                "Save Face Group…",
+                OpenSurfaceGroupButton,
+                "OpenSurfaceGroup",
+            );
         });
     spawn_face_editor_text(parent, FaceEditorText::SinglePartHint);
     parent
@@ -175,6 +182,7 @@ pub(crate) fn spawn_selection_summary(parent: &mut ChildSpawnerCommands) {
             TextColor(Color::srgba(0.50, 0.78, 0.95, 0.90))
         })
         .insert(SelectionInfoText);
+    spawn_surface_group_form(parent);
 }
 
 pub(crate) fn spawn_model_selection_ui(parent: &mut ChildSpawnerCommands) {
@@ -235,7 +243,7 @@ fn spawn_sets_list(parent: &mut ChildSpawnerCommands, scope: SetsListContainer) 
         .insert((ScrollPosition::default(), scope));
 }
 
-fn selection_action_button(
+pub(crate) fn selection_action_button(
     parent: &mut ChildSpawnerCommands,
     label: &'static str,
     marker: impl Bundle,
@@ -788,8 +796,14 @@ pub(crate) fn update_selection_info_text(
     selection: Res<SelectionState>,
     model: Option<Res<FemModel>>,
     mut summaries: Query<&mut Text, (With<SelectionInfoText>, Without<FaceEditorText>)>,
-    mut editor_texts: Query<(&FaceEditorText, &mut Text, &mut Node), Without<FaceEditor>>,
-    mut buttons: Query<(&FaceEditor, &ButtonInteraction, &mut Node, &mut BackgroundColor)>,
+    mut editor_texts: Query<(&FaceEditorText, &mut Text, &mut Node)>,
+    mut buttons: Query<
+        (Option<&FaceEditor>, &ButtonInteraction, &mut Node, &mut BackgroundColor),
+        (
+            Or<(With<FaceEditor>, With<OpenSurfaceGroupButton>)>,
+            Without<FaceEditorText>,
+        ),
+    >,
 ) {
     let refresh = selection.is_changed()
         || model.as_ref().is_some_and(|model| model.is_changed())
@@ -827,8 +841,8 @@ pub(crate) fn update_selection_info_text(
         }
         for (editor, _, mut node, _) in &mut buttons {
             let available = match editor {
-                FaceEditor::FixedConstraint | FaceEditor::Pressure => part_count > 0,
-                FaceEditor::Contact | FaceEditor::Material => part_count == 1,
+                Some(FaceEditor::Contact | FaceEditor::Material) => part_count == 1,
+                _ => part_count > 0,
             };
             node.display = if available { Display::Flex } else { Display::None };
         }
@@ -850,12 +864,15 @@ pub(crate) fn update_selection_info_text(
     }
 
     for (_, interaction, _, mut background) in &mut buttons {
-        let color = match interaction {
-            ButtonInteraction::None => BUTTON_NORMAL,
-            ButtonInteraction::Hovered => BUTTON_HOVERED,
-            ButtonInteraction::Pressed => BUTTON_PRESSED,
-        };
-        background.set_if_neq(BackgroundColor(color));
+        background.set_if_neq(BackgroundColor(selection_button_color(*interaction)));
+    }
+}
+
+pub(crate) fn selection_button_color(interaction: ButtonInteraction) -> Color {
+    match interaction {
+        ButtonInteraction::None => BUTTON_NORMAL,
+        ButtonInteraction::Hovered => BUTTON_HOVERED,
+        ButtonInteraction::Pressed => BUTTON_PRESSED,
     }
 }
 

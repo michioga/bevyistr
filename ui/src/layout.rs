@@ -158,7 +158,7 @@ impl SidebarPageContent {
         Self(Self::LOADS | Self::MATERIALS | Self::SOLVE)
     }
 
-    const fn selection_summary() -> Self {
+    pub(crate) const fn selection_summary() -> Self {
         Self(Self::MODEL | Self::CONTACT | Self::LOADS)
     }
 
