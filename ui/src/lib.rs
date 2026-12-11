@@ -275,6 +275,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<ActiveLoadEditor>();
         app.init_resource::<SelectedSectionType>();
         app.init_resource::<SelectedEgrp>();
+        app.init_resource::<materials_ui::MaterialFaceSource>();
         app.init_resource::<SelectedMaterialForSection>();
         app.init_resource::<MaterialEditorState>();
         app.init_resource::<plasticity_editor::PlasticityEditor>();
@@ -584,7 +585,7 @@ impl Plugin for UiPlugin {
                 delete_setup_entry_button_system,
                 clear_all_bc_loads_button_system,
                 section_type_button_system,
-                egrp_select_button_system,
+                egrp_select_button_system.after(sidebar_page_button_system),
                 add_section_button_system.after(egrp_select_button_system),
             ),
         );
@@ -637,7 +638,10 @@ impl Plugin for UiPlugin {
                 rebuild_section_def_panel
                     .after(material_numeric_input_system)
                     .before(add_section_button_system),
-                update_material_workflow.after(rebuild_section_def_panel).after(egrp_select_button_system),
+                update_material_workflow
+                    .after(rebuild_section_def_panel)
+                    .after(egrp_select_button_system)
+                    .after(material_assignment_click),
                 rebuild_boundary_loads_list,
                 rebuild_materials_sections_list.after(material_numeric_input_system),
                 toggle_constraints_button_system,

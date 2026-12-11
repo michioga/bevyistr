@@ -30,6 +30,7 @@ fn app() -> App {
         .init_resource::<MaterialViewportHover>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<SelectedEgrp>()
+        .init_resource::<MaterialFaceSource>()
         .init_resource::<SelectedSectionType>()
         .init_resource::<FemModelVersion>()
         .init_resource::<ButtonInput<KeyCode>>()

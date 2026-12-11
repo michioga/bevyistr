@@ -488,6 +488,13 @@ fn face_editor_app() -> App {
         },
         contact_ui::{capture_contact_side_button_system, update_contact_draft_status},
         face_editor::{FaceEditorRequest, open_from_selected_faces, reveal_opened_editor},
+        material_assignment::{MaterialViewportHover, material_assignment_tool},
+        material_library::MaterialLibraryState,
+        materials_ui::{
+            MaterialFaceSource, SelectedEgrp, SelectedMaterialForSection, SelectedSectionType,
+            add_section_button_system, egrp_select_button_system, material_select_button_system,
+            rebuild_section_def_panel, update_material_workflow,
+        },
         selection_ui::{update_selection_context, update_selection_info_text},
         step_import::StepImport,
     };
@@ -526,6 +533,14 @@ fn face_editor_app() -> App {
         .init_resource::<bevy::picking::events::PointerState>()
         .init_resource::<bevy::input::mouse::MouseScrollPixelsPerLine>()
         .init_resource::<FaceEditorRequest>()
+        .init_resource::<FemModelVersion>()
+        .init_resource::<MaterialFaceSource>()
+        .init_resource::<MaterialLibraryState>()
+        .init_resource::<MaterialViewportHover>()
+        .init_resource::<HoverPreviewTargets>()
+        .init_resource::<SelectedEgrp>()
+        .init_resource::<SelectedMaterialForSection>()
+        .init_resource::<SelectedSectionType>()
         .init_resource::<SidebarPage>()
         .init_resource::<ViewportTool>()
         .init_resource::<StepImport>()
@@ -554,6 +569,7 @@ fn face_editor_app() -> App {
                 super::sidebar_page_button_system,
                 super::update_sidebar_page_visibility,
                 update_selection_context,
+                material_assignment_tool,
                 capture_contact_side_button_system,
                 update_selection_info_text,
                 update_contact_draft_status,
@@ -562,6 +578,11 @@ fn face_editor_app() -> App {
                 apply_dload_button_system,
                 apply_constraint_button_system,
                 update_apply_constraint_label,
+                egrp_select_button_system,
+                material_select_button_system,
+                rebuild_section_def_panel,
+                add_section_button_system,
+                update_material_workflow,
             )
                 .chain(),
         )
@@ -944,6 +965,111 @@ fn selected_faces_open_contact_and_show_captured_face_ids() {
         Some(pending)
     );
     assert_eq!(app.world().resource::<SelectionState>().targets, targets);
+}
+
+#[test]
+fn selected_faces_open_existing_material_editor_with_part_and_group_targets() {
+    use bevy::prelude::{Node, Text, With};
+    use bevy::ui::ScrollPosition;
+    use fem_core::{FaceId, FemElementSet};
+
+    let mut app = face_editor_app();
+    app.world_mut().resource_mut::<FemModel>().meshes[1]
+        .element_sets
+        .push(FemElementSet {
+            name: "PATCH".into(),
+            elements: vec![ElementId(1)],
+        });
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .add_material("STEEL", Some(210e9), Some(0.3), Some(7850.0));
+    let cover_faces = vec![
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(3))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(4))),
+    ];
+    app.world_mut().resource_mut::<SelectionState>().targets = cover_faces.clone();
+    app.update();
+
+    let button = named_entity(&mut app, "OpenFaceMaterial");
+    let status = named_entity(&mut app, "MaterialTargetStatus");
+    let pane = prepare_face_editor_scroll(&mut app, "MaterialTargetStatus");
+    assert_eq!(
+        app.world().get::<Node>(button).unwrap().display,
+        Display::Flex
+    );
+    press_face_editor_button(&mut app, "OpenFaceMaterial");
+
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Materials);
+    assert_eq!(
+        *app.world().resource::<ViewportTool>(),
+        ViewportTool::MaterialAssignment
+    );
+    assert!(app.world().resource::<SelectionState>().targets.is_empty());
+    assert!(app.world().get::<ScrollPosition>(pane).unwrap().0.y > 0.0);
+    assert_eq!(
+        app.world().get::<Text>(status).unwrap().0,
+        "Selected faces: Cover · Face IDs 3–4\nAssignment target: [2] Cover / whole part"
+    );
+    assert!(app.world().resource::<AnalysisSetup>().sections.is_empty());
+
+    press_face_editor_button(&mut app, "Assignment_1_GROUP_PATCH");
+    assert_eq!(
+        app.world().get::<Text>(status).unwrap().0,
+        "Selected faces: Cover · Face IDs 3–4\nAssignment target: [2] Cover / PATCH"
+    );
+    press_face_editor_button(&mut app, "MatSel_STEEL");
+    let confirmation = app
+        .world_mut()
+        .query_filtered::<&Text, With<crate::materials_ui::AddSectionLabel>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(confirmation.0, "Confirm: STEEL -> [2] Cover / PATCH");
+    assert!(app.world().resource::<AnalysisSetup>().sections.is_empty());
+    press_face_editor_button(&mut app, "AddSectionButton");
+    let sections = &app.world().resource::<AnalysisSetup>().sections;
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].mesh_index, 1);
+    assert_eq!(sections[0].element_set_name.as_deref(), Some("PATCH"));
+    assert_eq!(sections[0].material_name, "STEEL");
+
+    press_face_editor_button(&mut app, "Assignment_0_WHOLE");
+    assert_eq!(
+        app.world().get::<Text>(status).unwrap().0,
+        "Assignment target: [1] Housing / whole part"
+    );
+    press_face_editor_button(&mut app, "Assignment_1_WHOLE");
+    assert_eq!(
+        app.world().get::<Text>(status).unwrap().0,
+        "Assignment target: [2] Cover / whole part"
+    );
+}
+
+#[test]
+fn material_shortcut_requires_faces_from_one_part() {
+    use crate::face_editor::FaceEditorText;
+    use bevy::prelude::{Node, Text};
+    use fem_core::FaceId;
+
+    let mut app = face_editor_app();
+    let button = named_entity(&mut app, "OpenFaceMaterial");
+    assert_eq!(app.world().get::<Node>(button).unwrap().display, Display::None);
+
+    app.world_mut().resource_mut::<SelectionState>().targets = vec![
+        FemEntityRef::new(0, FemEntityId::Face(FaceId(3))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(3))),
+    ];
+    app.update();
+    assert_eq!(app.world().get::<Node>(button).unwrap().display, Display::None);
+    assert!(
+        app.world_mut()
+            .query::<(&FaceEditorText, &Text, &Node)>()
+            .iter(app.world())
+            .any(|(kind, text, node)| matches!(kind, FaceEditorText::SinglePartHint)
+                && text.0.contains("material assignment")
+                && node.display == Display::Flex)
+    );
+    press_face_editor_button(&mut app, "OpenFaceMaterial");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Model);
 }
 
 #[test]

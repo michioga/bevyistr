@@ -1,3 +1,4 @@
+use crate::face_editor::{FaceEditor, FaceEditorAnchor};
 use crate::{ButtonInteraction, InteractionButton};
 use bevy::ui_widgets::ScrollArea;
 use crate::layout::ChildSceneExt;
@@ -32,6 +33,15 @@ pub(crate) enum SelectedSectionType {
 
 #[derive(Resource, Debug, Clone, Default)]
 pub(crate) struct SelectedEgrp(pub Option<AssignmentTarget>);
+
+#[derive(Resource, Default)]
+pub(crate) struct MaterialFaceSource(pub Option<MaterialFaceSourceDetails>);
+
+pub(crate) struct MaterialFaceSourceDetails {
+    pub mesh_index: usize,
+    pub model_version: u64,
+    pub label: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AssignmentTarget {
@@ -91,6 +101,9 @@ fn target_label(target: &AssignmentTarget, model: &FemModel) -> String {
 }
 
 pub(crate) fn update_material_workflow(
+    page: Res<SidebarPage>,
+    version: Res<FemModelVersion>,
+    mut source: ResMut<MaterialFaceSource>,
     target: Res<SelectedEgrp>,
     model: Option<Res<FemModel>>,
     setup: Res<fem_core::AnalysisSetup>,
@@ -143,9 +156,26 @@ pub(crate) fn update_material_workflow(
             Display::Flex
         };
     }
-    let text = target
-        .map(|t| format!("Selected: {}", target_label(t, model.as_deref().unwrap())))
-        .unwrap_or_else(|| "Click a part in the viewport, or choose a part/group below".into());
+    if source.0.as_ref().is_some_and(|source| {
+        *page != SidebarPage::Materials
+            || source.model_version != version.value
+            || target.is_none_or(|target| target.mesh_index != source.mesh_index)
+    }) {
+        source.0 = None;
+    }
+    let text = if let Some(target) = target {
+        let label = target_label(target, model.as_deref().unwrap());
+        if let Some(source) = &source.0 {
+            format!(
+                "Selected faces: {}\nAssignment target: {label}",
+                source.label
+            )
+        } else {
+            format!("Assignment target: {label}")
+        }
+    } else {
+        "Click a part in the viewport, or choose a part/group below".into()
+    };
     for mut label in &mut labels {
         label.set_if_neq(Text::new(&text));
     }
@@ -222,8 +252,9 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                     Text::new("Click a part in the viewport, or choose a part/group below")
                     TextFont { font_size: FontSize::Px(10.0) }
                     TextColor(TEXT_MAIN)
+                    Name::new("MaterialTargetStatus")
                 })
-                .insert(MaterialTargetStatus);
+                .insert((MaterialTargetStatus, FaceEditorAnchor(FaceEditor::Material)));
             panel
                 .spawn_scene(bsn! {
                     Node {

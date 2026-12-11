@@ -160,8 +160,14 @@ pub(crate) fn spawn_selection_summary(parent: &mut ChildSpawnerCommands) {
                 FaceEditor::Contact,
                 "OpenFaceContact",
             );
+            selection_action_button(
+                row,
+                "Assign Material…",
+                FaceEditor::Material,
+                "OpenFaceMaterial",
+            );
         });
-    spawn_face_editor_text(parent, FaceEditorText::ContactHint);
+    spawn_face_editor_text(parent, FaceEditorText::SinglePartHint);
     parent
         .spawn_scene(bsn! {
             Text::new("Nothing selected")
@@ -822,17 +828,17 @@ pub(crate) fn update_selection_info_text(
         for (editor, _, mut node, _) in &mut buttons {
             let available = match editor {
                 FaceEditor::FixedConstraint | FaceEditor::Pressure => part_count > 0,
-                FaceEditor::Contact => part_count == 1,
+                FaceEditor::Contact | FaceEditor::Material => part_count == 1,
             };
             node.display = if available { Display::Flex } else { Display::None };
         }
         for (kind, mut text, mut node) in &mut editor_texts {
             let value = match kind {
                 FaceEditorText::Targets => faces.as_deref(),
-                FaceEditorText::ContactHint if part_count > 1 => {
-                    Some("For contact, select faces on one part at a time")
+                FaceEditorText::SinglePartHint if part_count > 1 => {
+                    Some("For contact or material assignment, select faces on one part at a time")
                 }
-                FaceEditorText::ContactHint => None,
+                FaceEditorText::SinglePartHint => None,
             };
             node.display = if let Some(value) = value {
                 text.set_if_neq(Text::new(value));

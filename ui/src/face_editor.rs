@@ -3,11 +3,16 @@ use crate::bc_loads_ui::{ActiveLoadEditor, SelectedDloadKind};
 use crate::boundary_editor::BoundaryLoadEditorState;
 use crate::contact_ui::{ContactDefinitionSettings, ContactPairKind};
 use crate::layout::{ChildSceneExt, SidebarPage};
+use crate::material_library::MaterialLibraryState;
+use crate::materials_ui::{
+    AssignmentTarget, MaterialFaceSource, MaterialFaceSourceDetails, SelectedEgrp,
+    SelectedMaterialForSection, choose_assignment_target,
+};
 use crate::selection_ui::mesh_label;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollIntoView;
-use fem_core::{FaceId, FemEntityId, FemModel};
+use fem_core::{FaceId, FemEntityId, FemModel, FemModelVersion};
 use selection::SelectionState;
 use std::collections::BTreeMap;
 use visualization::ContactDraftPreview;
@@ -17,6 +22,7 @@ pub(crate) enum FaceEditor {
     FixedConstraint,
     Pressure,
     Contact,
+    Material,
 }
 
 impl FaceEditor {
@@ -24,6 +30,7 @@ impl FaceEditor {
         match self {
             Self::FixedConstraint | Self::Pressure => SidebarPage::Loads,
             Self::Contact => SidebarPage::Contact,
+            Self::Material => SidebarPage::Materials,
         }
     }
 }
@@ -38,7 +45,7 @@ pub(crate) struct FaceEditorAnchor(pub FaceEditor);
 #[derive(Component)]
 pub(crate) enum FaceEditorText {
     Targets,
-    ContactHint,
+    SinglePartHint,
 }
 
 pub(crate) fn spawn_face_editor_text(parent: &mut ChildSpawnerCommands, kind: FaceEditorText) {
@@ -63,6 +70,11 @@ pub(crate) fn open_from_selected_faces(
     mut focus: ResMut<InputFocus>,
     mut contact: ResMut<ContactDefinitionSettings>,
     draft: Res<ContactDraftPreview>,
+    version: Res<FemModelVersion>,
+    mut material_source: ResMut<MaterialFaceSource>,
+    mut target: ResMut<SelectedEgrp>,
+    mut material: ResMut<SelectedMaterialForSection>,
+    mut library: ResMut<MaterialLibraryState>,
 ) {
     let Some(editor) = buttons.iter().find_map(|(&editor, node, interaction)| {
         (node.display != Display::None
@@ -100,7 +112,26 @@ pub(crate) fn open_from_selected_faces(
                 ContactPairKind::NodeSurface => "Capture the selected faces as Master".to_owned(),
             };
         }
-        FaceEditor::Contact => return,
+        FaceEditor::Material if parts.len() == 1 => {
+            let (mesh_index, faces) = parts.into_iter().next().unwrap();
+            focus.clear();
+            choose_assignment_target(
+                &mut target,
+                Some(AssignmentTarget {
+                    mesh_index,
+                    group: None,
+                }),
+                &mut material,
+                &mut library,
+            );
+            // The Materials viewport switches to part picking and clears the face selection.
+            material_source.0 = Some(MaterialFaceSourceDetails {
+                mesh_index,
+                model_version: version.value,
+                label: part_face_label(model.as_deref(), mesh_index, faces),
+            });
+        }
+        FaceEditor::Contact | FaceEditor::Material => return,
     }
 
     request.0 = Some(editor);
