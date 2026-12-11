@@ -137,9 +137,17 @@ pub(crate) fn spawn_selection_summary(parent: &mut ChildSpawnerCommands) {
             Node {
                 flex_direction: FlexDirection::Row,
                 column_gap: px(6.0),
+                row_gap: px(4.0),
+                flex_wrap: FlexWrap::Wrap,
             }
         })
         .with_children(|row| {
+            selection_action_button(
+                row,
+                "Set Fixed BC…",
+                FaceEditor::FixedConstraint,
+                "OpenFaceFixedConstraint",
+            );
             selection_action_button(
                 row,
                 "Set Pressure…",
@@ -769,7 +777,7 @@ pub(crate) fn surface_selection_hint(
     }
 }
 
-/// Keeps the selection summary and both face editors tied to the live selection.
+/// Keeps the selection summary and face editors tied to the live selection.
 pub(crate) fn update_selection_info_text(
     selection: Res<SelectionState>,
     model: Option<Res<FemModel>>,
@@ -813,7 +821,7 @@ pub(crate) fn update_selection_info_text(
         }
         for (editor, _, mut node, _) in &mut buttons {
             let available = match editor {
-                FaceEditor::Pressure => part_count > 0,
+                FaceEditor::FixedConstraint | FaceEditor::Pressure => part_count > 0,
                 FaceEditor::Contact => part_count == 1,
             };
             node.display = if available { Display::Flex } else { Display::None };

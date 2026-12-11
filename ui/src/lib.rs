@@ -327,7 +327,9 @@ impl Plugin for UiPlugin {
                     .before(selection::selection_filter_shortcut_system)
                     .before(selection::clear_selection_shortcut_system),
                 measurement_box_input_system,
-                engineering_numeric_input_system.after(update_ui_keyboard_state),
+                engineering_numeric_input_system
+                    .after(update_ui_keyboard_state)
+                    .after(face_editor::open_from_selected_faces),
                 solver_numeric_input_system.after(update_ui_keyboard_state),
                 output_interval::update.after(update_ui_keyboard_state).after(sidebar_page_button_system),
             )
@@ -560,7 +562,7 @@ impl Plugin for UiPlugin {
             (
                 export_button_system,
                 open_setup_button_system,
-                constraint_preset_button_system,
+                constraint_preset_button_system.after(face_editor::open_from_selected_faces),
                 load_direction_button_system,
                 load_direction_picker_button_system.in_set(InteractionSystems::UiInput),
                 apply_load_button_system,
@@ -777,6 +779,7 @@ impl Plugin for UiPlugin {
                     .after(dload_kind_button_system)
                     .after(slider::update_sliders),
                 update_apply_constraint_label
+                    .after(update_selection_info_text)
                     .after(constraint_preset_button_system)
                     .after(constraint_dof_toggle_system)
                     .after(rotational_input_mode_button_system)

@@ -270,6 +270,33 @@ impl FemMesh {
         &self.topology.boundary_faces
     }
 
+    /// Returns all nodes on a boundary face, including higher-order nodes
+    /// omitted by the corner-only geometry used for rendering and picking.
+    pub fn boundary_face_node_ids(&self, id: FaceId) -> impl Iterator<Item = NodeId> + '_ {
+        let index = id.0 as usize;
+        self.cached_boundary_faces()
+            .get(index)
+            .into_iter()
+            .flat_map(move |face| {
+                let additional = self
+                    .topology
+                    .boundary_face_owners
+                    .get(index)
+                    .and_then(|&owner| self.elements.get(owner))
+                    .and_then(|element| {
+                        let indices = element.additional_face_node_indices(face.local_face?);
+                        Some(
+                            indices
+                                .iter()
+                                .filter_map(move |&index| element.nodes.get(index)),
+                        )
+                    })
+                    .into_iter()
+                    .flatten();
+                face.nodes.iter().chain(additional).copied()
+            })
+    }
+
     /// Returns whether a coincident sheet covers this boundary face in the viewport.
     pub fn boundary_face_is_covered(&self, face_id: FaceId) -> bool {
         self.topology
@@ -613,6 +640,8 @@ pub struct TopologyCache {
 
     pub boundary_faces: Vec<FemFace>,
 
+    boundary_face_owners: Vec<usize>,
+
     covered_boundary_faces: Vec<bool>,
 
     pub boundary_edges: Vec<FemEdge>,
@@ -679,6 +708,7 @@ impl TopologyCache {
         let edges = derive_edges(elements);
         let BoundaryFaces {
             faces: boundary_faces,
+            owners: boundary_face_owners,
             covered: covered_boundary_faces,
         } = derive_boundary_faces(elements, node_position);
         let boundary_edges = derive_boundary_edges_from_faces(&edges, &boundary_faces);
@@ -746,6 +776,7 @@ impl TopologyCache {
             edges,
             faces: derive_faces(elements),
             boundary_faces,
+            boundary_face_owners,
             covered_boundary_faces,
             boundary_edges,
             feature_edge_ids,
@@ -1057,6 +1088,45 @@ impl FemElement {
             ]),
             ElementType::Unsupported(_) => Vec::new(),
         }
+    }
+
+    // HECMW local-face ordering, with zero-based connectivity indices.
+    fn additional_face_node_indices(&self, face: LocalFaceId) -> &'static [usize] {
+        let nodes: &[&[usize]] = match &self.element_type {
+            ElementType::Tri6 | ElementType::ShellTri6 => &[&[3, 4, 5]],
+            ElementType::Quad8 => &[&[4, 5, 6, 7]],
+            ElementType::ShellQuad9 => &[&[4, 5, 6, 7, 8]],
+            ElementType::Tet10 => &[&[4, 5, 6], &[8, 7, 6], &[9, 8, 4], &[7, 9, 5]],
+            ElementType::Prism15 => &[
+                &[6, 7, 8],
+                &[9, 10, 11],
+                &[8, 13, 11, 12],
+                &[6, 14, 9, 13],
+                &[7, 12, 10, 14],
+            ],
+            ElementType::Hex20 => &[
+                &[8, 9, 10, 11],
+                &[12, 13, 14, 15],
+                &[8, 17, 12, 16],
+                &[9, 18, 13, 17],
+                &[10, 19, 14, 18],
+                &[11, 16, 15, 19],
+            ],
+            ElementType::InterfaceQuad8 => &[
+                &[4, 5, 6, 7],
+                &[12, 13, 14, 15],
+                &[4, 12],
+                &[5, 13],
+                &[6, 14],
+                &[7, 15],
+            ],
+            _ => return &[],
+        };
+        face.0
+            .checked_sub(1)
+            .and_then(|index| nodes.get(index as usize))
+            .copied()
+            .unwrap_or_default()
     }
 
     fn corner_edges(&self, edge_indices: &[(usize, usize)]) -> Vec<[NodeId; 2]> {
@@ -1613,6 +1683,7 @@ fn derive_faces(elements: &[FemElement]) -> Vec<FemFace> {
 
 struct BoundaryFaces {
     faces: Vec<FemFace>,
+    owners: Vec<usize>,
     covered: Vec<bool>,
 }
 
@@ -1622,13 +1693,13 @@ fn derive_boundary_faces(
 ) -> BoundaryFaces {
     let mut face_counts = BTreeMap::new();
 
-    for element in elements {
+    for (index, element) in elements.iter().enumerate() {
         let is_sheet = element.element_type.is_shell();
         for (local_index, nodes) in element.face_node_ids().into_iter().enumerate() {
             let mut key = nodes.clone();
             key.sort_unstable();
 
-            let (_, count) = face_counts.entry((key, is_sheet)).or_insert((
+            let (_, count, _) = face_counts.entry((key, is_sheet)).or_insert((
                 FemFace {
                     id: FaceId(0),
                     nodes,
@@ -1636,6 +1707,7 @@ fn derive_boundary_faces(
                     local_face: Some(LocalFaceId((local_index + 1) as u32)),
                 },
                 0,
+                index,
             ));
             *count += 1;
         }
@@ -1643,7 +1715,7 @@ fn derive_boundary_faces(
 
     let sheet_triangles: BTreeSet<[NodeId; 3]> = face_counts
         .iter()
-        .filter_map(|((key, is_sheet), (_, count))| {
+        .filter_map(|((key, is_sheet), (_, count, _))| {
             if !is_sheet || *count != 1 {
                 return None;
             }
@@ -1652,9 +1724,10 @@ fn derive_boundary_faces(
         .collect();
 
     let mut faces = Vec::new();
+    let mut owners = Vec::new();
     let mut covered = Vec::new();
     let mut occurrences = face_counts.into_iter().peekable();
-    while let Some(((key, is_sheet), (mut face, count))) = occurrences.next() {
+    while let Some(((key, is_sheet), (mut face, count, owner))) = occurrences.next() {
         if count != 1 {
             continue;
         }
@@ -1663,7 +1736,7 @@ fn derive_boundary_faces(
         let covered_by_sheet = !is_sheet
             && (occurrences
                 .peek()
-                .is_some_and(|((next_key, next_is_sheet), (_, next_count))| {
+                .is_some_and(|((next_key, next_is_sheet), (_, next_count, _))| {
                     *next_is_sheet && *next_count == 1 && *next_key == key
                 })
                 || (!sheet_triangles.is_empty()
@@ -1674,10 +1747,15 @@ fn derive_boundary_faces(
                     )));
         face.id = FaceId(faces.len() as u32);
         faces.push(face);
+        owners.push(owner);
         covered.push(covered_by_sheet);
     }
 
-    BoundaryFaces { faces, covered }
+    BoundaryFaces {
+        faces,
+        owners,
+        covered,
+    }
 }
 
 fn quad_covered_by_sheet_triangles(
@@ -1747,6 +1825,43 @@ fn derive_boundary_edges_from_faces(edges: &[FemEdge], faces: &[FemFace]) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quadratic_boundary_faces_include_their_complete_connectivity() {
+        let cases: &[(ElementType, u32, &[u32])] = &[
+            (ElementType::Tet10, 2, &[0, 1, 3, 6, 7, 8]),
+            (ElementType::Prism15, 3, &[0, 1, 3, 4, 8, 11, 12, 13]),
+            (ElementType::Hex20, 3, &[0, 1, 4, 5, 8, 12, 16, 17]),
+            (ElementType::ShellQuad9, 1, &[0, 1, 2, 3, 4, 5, 6, 7, 8]),
+            (ElementType::InterfaceQuad8, 3, &[0, 1, 4, 8, 9, 12]),
+        ];
+
+        for (kind, side, expected) in cases {
+            let ids = (0..kind.node_count().unwrap() as u32)
+                .map(NodeId)
+                .collect::<Vec<_>>();
+            let nodes = ids
+                .iter()
+                .map(|&id| FemNode::from_xyz(id, id.0 as f32, (id.0 % 3) as f32, 0.0))
+                .collect();
+            let mesh = FemMesh::new(
+                nodes,
+                vec![FemElement::new(ElementId(27), kind.clone(), ids)],
+            );
+            let face = mesh
+                .cached_boundary_faces()
+                .iter()
+                .find(|face| face.local_face == Some(LocalFaceId(*side)))
+                .unwrap();
+            assert!(face.nodes.len() < expected.len());
+            assert_eq!(
+                mesh.boundary_face_node_ids(face.id)
+                    .collect::<BTreeSet<_>>(),
+                expected.iter().copied().map(NodeId).collect(),
+                "{kind:?} face {side}",
+            );
+        }
+    }
 
     #[test]
     fn boundary_edges_preserve_complete_topology_ids() {

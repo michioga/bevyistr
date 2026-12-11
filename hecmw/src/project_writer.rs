@@ -5,12 +5,12 @@
 //! remapping analysis targets into the flattened ID space. Keeping this out
 //! of the UI makes export behaviour testable without Bevy systems.
 
-use std::{collections::{BTreeSet, HashMap}, fmt, io, path::Path};
+use std::{collections::{BTreeSet, HashMap}, fmt, io, ops::Range, path::Path};
 
 use fem_core::{
     AnalysisSetup, AnalysisType, BoundaryCondition, ContactSlaveRef, DistributedLoad,
     DistributedLoadKind, DistributedLoadTarget, ElementFaceRef, ElementType, FemModel, NodalLoad,
-    RotationCenter, SectionKind,
+    OutputSettings, OutputTarget, RotationCenter, SectionKind,
 };
 
 use crate::msh_writer::{element_type_code, part_group_prefixes, validate_single_mesh_all_groups};
@@ -166,11 +166,18 @@ pub fn validate_frontistr_project(
     model: &FemModel,
     setup: &AnalysisSetup,
 ) -> FrontistrValidationReport {
+    validate_project_and_output_groups(model, setup).0
+}
+
+fn validate_project_and_output_groups(
+    model: &FemModel,
+    setup: &AnalysisSetup,
+) -> (FrontistrValidationReport, Vec<OutputGroupRewrite>) {
     let mut report = FrontistrValidationReport::default();
 
     if model.meshes.is_empty() {
         report.error("Model", "no meshes are loaded");
-        return report;
+        return (report, Vec::new());
     }
 
     for (mesh_index, mesh) in model.meshes.iter().enumerate() {
@@ -287,6 +294,7 @@ pub fn validate_frontistr_project(
     }
 
     validate_analysis_setup(model, setup, &mut report);
+    let output_group_rewrites = validate_output_groups(model, &setup.output, &mut report);
     validate_flow_mesh(model, setup, &mut report);
     validate_contacts(model, setup, &mut report);
     for blocker in crate::cnt_writer::step_contact_blockers(setup, &model.contacts) {
@@ -305,7 +313,108 @@ pub fn validate_frontistr_project(
             );
         }
     }
-    report
+    (report, output_group_rewrites)
+}
+
+struct OutputGroupRewrite {
+    target: OutputTarget,
+    card_index: usize,
+    header: String,
+}
+
+/// Finds the byte range of the group name so a rewrite preserves the rest of
+/// the imported card, including unfamiliar parameters, whitespace, and comments.
+fn output_group_range(header: &str) -> Result<Option<Range<usize>>, &'static str> {
+    let body = header.split_once('#').map_or(header, |(body, _)| body);
+    let Some((keyword, parameters)) = body.split_once(',') else {
+        return Ok(None);
+    };
+    let mut offset = keyword.len() + 1;
+    let mut group = None;
+    for parameter in parameters.split(',') {
+        let (key, value) = parameter.split_once('=').unwrap_or((parameter, ""));
+        if key.trim().eq_ignore_ascii_case("GROUP") {
+            if group.is_some() {
+                return Err("GROUP is specified more than once. Keep one GROUP reference in this CNT card.");
+            }
+            let name = value.trim();
+            if name.is_empty() {
+                return Err("GROUP has no value. Use a node group name or GROUP=ALL in this CNT card.");
+            }
+            let start = offset + key.len() + 1 + value.len() - value.trim_start().len();
+            group = Some(start..start + name.len());
+        }
+        offset += parameter.len() + 1;
+    }
+    Ok(group)
+}
+
+fn validate_output_groups(
+    model: &FemModel,
+    output: &OutputSettings,
+    report: &mut FrontistrValidationReport,
+) -> Vec<OutputGroupRewrite> {
+    let prefixes = (model.meshes.len() > 1).then(|| part_group_prefixes(model));
+    let mut rewrites = Vec::new();
+
+    for target in [OutputTarget::Res, OutputTarget::Vis] {
+        for (card_index, card) in output.get(target).cards.iter().enumerate() {
+            let location = || format!("{} card {}", target.keyword(), card_index + 1);
+            let range = match output_group_range(&card.header) {
+                Ok(Some(range)) => range,
+                Ok(None) => continue,
+                Err(error) => {
+                    report.error(location(), error);
+                    continue;
+                }
+            };
+            let name = &card.header[range.clone()];
+            if name.eq_ignore_ascii_case("ALL") {
+                continue;
+            }
+            let matches: Vec<_> = model
+                .meshes
+                .iter()
+                .enumerate()
+                .flat_map(|(mesh_index, mesh)| {
+                    mesh.node_sets
+                        .iter()
+                        .filter(|set| set.name.eq_ignore_ascii_case(name))
+                        .map(move |set| (mesh_index, set))
+                })
+                .collect();
+            match matches.as_slice() {
+                [] => report.error(
+                    location(),
+                    format!("Output GROUP '{name}' is missing. Use an existing node group name in this CNT card."),
+                ),
+                [(mesh_index, set)] => {
+                    if let Some(prefixes) = &prefixes {
+                        let mut header = card.header.clone();
+                        header.replace_range(range, &format!("{}_{}", prefixes[*mesh_index], set.name));
+                        rewrites.push(OutputGroupRewrite { target, card_index, header });
+                    }
+                }
+                _ => {
+                    let parts = matches
+                        .iter()
+                        .map(|(mesh_index, _)| {
+                            let index = mesh_index + 1;
+                            model.parts.iter()
+                                .find(|part| part.mesh_index == *mesh_index)
+                                .map_or_else(|| format!("part {index}"), |part| format!("{} (part {index})", part.name))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    report.error(
+                        location(),
+                        format!("Output GROUP '{name}' matches multiple node groups in {parts}. Give the intended node group a unique name and update GROUP in this CNT card."),
+                    );
+                }
+            }
+        }
+    }
+    rewrites
 }
 
 fn validate_flow_mesh(
@@ -652,32 +761,6 @@ fn validate_analysis_setup(
         }
     }
 
-    for target in [fem_core::OutputTarget::Res, fem_core::OutputTarget::Vis] {
-        for card in &setup.output.get(target).cards {
-            for parameter in card.header.split(',').skip(1) {
-                let Some((key, group)) = parameter.split_once('=') else {
-                    continue;
-                };
-                if key.trim().eq_ignore_ascii_case("GROUP")
-                    && !group.trim().eq_ignore_ascii_case("ALL")
-                {
-                    if model.meshes.len() > 1 {
-                        report.error(target.keyword(), "named output GROUP cannot yet be remapped across assembly parts; review the imported CNT output controls");
-                    } else if !model.meshes[0]
-                        .node_sets
-                        .iter()
-                        .any(|set| set.name == group.trim())
-                    {
-                        report.error(
-                            target.keyword(),
-                            format!("output GROUP {} is not a mesh node group", group.trim()),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
     if setup.solver.substeps == 0 || setup.solver.substeps > i32::MAX as u32 {
         report.error("Solver", "substeps must be in 1..=2147483647");
     }
@@ -879,7 +962,7 @@ fn write_project_inputs(
     setup: &AnalysisSetup,
     parallel: Option<(&str, u16)>,
 ) -> Result<FrontistrExportSummary, FrontistrExportError> {
-    let validation = validate_frontistr_project(model, setup);
+    let (validation, output_group_rewrites) = validate_project_and_output_groups(model, setup);
     if validation.has_errors() {
         return Err(FrontistrExportError::validation(&validation));
     }
@@ -919,6 +1002,10 @@ fn write_project_inputs(
     let setup = if part_count > 1 {
         remapped_setup = remap_setup_for_assembly(setup, &assembly_id_offsets(model));
         prefix_assembly_group_references(&mut remapped_setup, model);
+        for rewrite in output_group_rewrites {
+            remapped_setup.output.get_mut(rewrite.target).cards[rewrite.card_index].header =
+                rewrite.header;
+        }
         &remapped_setup
     } else {
         setup
@@ -1142,23 +1229,104 @@ mod tests {
     }
 
     #[test]
-    fn assembly_output_group_is_not_silently_exported_with_a_stale_name() {
-        let mut model = fem_core::FemModel::demo_hex8();
-        model.add_mesh("second", model.meshes[0].clone());
+    fn named_output_groups_follow_unique_assembly_node_groups() {
+        let mut model = FemModel::single_mesh("Housing", fem_core::FemMesh::demo_hex8());
+        model.add_mesh("Cover plate", fem_core::FemMesh::demo_hex8());
+        for (part, name, node) in [(0, "SUPPORT", NodeId(2)), (1, "FIX", NodeId(1))] {
+            model.meshes[part].node_sets.push(fem_core::FemNodeSet {
+                name: name.into(),
+                nodes: vec![node],
+            });
+        }
         let mut setup = AnalysisSetup::default();
+        let res = "!OUTPUT_RES, group = Fix  , ACTION=SUM # GROUP=ignored";
+        let vis = "!OUTPUT_VIS, ACTION=FUTURE, GROUP=SUPPORT";
+        let all = "!OUTPUT_VIS, GROUP=all";
+        let lines = vec!["REACTION, ON".into(), "!! preserve this line".into()];
+        for (target, header) in [
+            (OutputTarget::Res, res),
+            (OutputTarget::Vis, vis),
+            (OutputTarget::Vis, all),
+        ] {
+            setup.output.get_mut(target).cards.push(fem_core::OutputCard {
+                header: header.into(),
+                lines: lines.clone(),
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        write_frontistr_project(dir.path(), "outputs", &model, &setup).unwrap();
+        let mesh = crate::load_mesh_project(dir.path().join("outputs.msh")).unwrap().mesh;
+        let control = crate::load_cnt_file(dir.path().join("outputs.cnt"), &mesh, 0).unwrap();
+        assert!(control.import_issues.is_empty(), "{:?}", control.import_issues);
+
+        for (target, index, expected_header) in [
+            (OutputTarget::Res, 1, "!OUTPUT_RES, group = COVER_PLATE_FIX  , ACTION=SUM # GROUP=ignored"),
+            (OutputTarget::Vis, 1, "!OUTPUT_VIS, ACTION=FUTURE, GROUP=HOUSING_SUPPORT"),
+            (OutputTarget::Vis, 2, all),
+        ] {
+            let card = &control.output.get(target).cards[index];
+            assert_eq!(card.header, expected_header);
+            assert_eq!(card.lines, lines);
+        }
+        for (part, group, node) in [(0, "HOUSING_SUPPORT", NodeId(2)), (1, "COVER_PLATE_FIX", NodeId(1))] {
+            let nodes = &mesh.node_sets.iter().find(|set| set.name == group).unwrap().nodes;
+            assert_eq!(nodes, &[remap_node(&assembly_id_offsets(&model), part, node)]);
+        }
+        assert_eq!(setup.output.res.cards[1].header, res);
+        assert_eq!(setup.output.vis.cards[1].header, vis);
+    }
+
+    #[test]
+    fn unresolved_output_group_reports_the_card_without_staging_files() {
+        let mut model = FemModel::single_mesh("Housing", fem_core::FemMesh::demo_hex8());
+        model.add_mesh("Cover", fem_core::FemMesh::demo_hex8());
+        for mesh in &mut model.meshes {
+            mesh.node_sets.push(fem_core::FemNodeSet {
+                name: "FIX".into(),
+                nodes: vec![NodeId(1)],
+            });
+        }
+        let mut setup = AnalysisSetup::default();
+        let dir = tempfile::tempdir().unwrap();
+        for (parameters, diagnostic) in [
+            ("GROUP=FIX", "matches multiple node groups in Housing (part 1), Cover (part 2)"),
+            ("GROUP=MISSING", "Output GROUP 'MISSING' is missing"),
+            ("GROUP=FIX, GROUP=ALL", "GROUP is specified more than once"),
+            ("GROUP", "GROUP has no value"),
+        ] {
+            setup.output.res.cards.truncate(1);
+            setup.output.res.cards.push(fem_core::OutputCard {
+                header: format!("!OUTPUT_RES, {parameters}"),
+                lines: vec!["REACTION, ON".into()],
+            });
+            let error = write_frontistr_project(dir.path(), "blocked", &model, &setup)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("!OUTPUT_RES card 2"), "{error}");
+            assert!(error.contains(diagnostic), "{error}");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn single_part_output_group_keeps_its_header() {
+        let mut model = FemModel::demo_hex8();
+        model.meshes[0].node_sets.push(fem_core::FemNodeSet {
+            name: "FIX".into(),
+            nodes: vec![NodeId(1)],
+        });
+        let mut setup = AnalysisSetup::default();
+        let header = "!OUTPUT_RES, GROUP=FIX, ACTION=SUM";
         setup.output.res.cards.push(fem_core::OutputCard {
-            header: "!OUTPUT_RES, GROUP=FIX".into(),
+            header: header.into(),
             lines: vec!["REACTION, ON".into()],
         });
-        let report = validate_frontistr_project(&model, &setup);
-        assert!(report.has_errors());
-        assert!(
-            report
-                .summary(100)
-                .contains("named output GROUP cannot yet be remapped")
-        );
-        let remapped = remap_setup_for_assembly(&setup, &[(0, 0), (100, 100)]);
-        assert_eq!(remapped.output, setup.output);
+
+        let dir = tempfile::tempdir().unwrap();
+        write_frontistr_project(dir.path(), "single", &model, &setup).unwrap();
+        let cnt = std::fs::read_to_string(dir.path().join("single.cnt")).unwrap();
+        assert!(cnt.lines().any(|line| line == header));
     }
 
     #[test]

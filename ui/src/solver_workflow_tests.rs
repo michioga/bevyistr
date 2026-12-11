@@ -20,7 +20,7 @@ const NODAL_FORCE: f32 = 1.0;
 
 // Unit cross section, Poisson ratio zero, uniform end traction. The exact
 // displacement is Ux = 4 * nodal_force * x / E, with Uy and Uz zero.
-fn write_reference_project(directory: &Path) {
+fn reference_bar(mesh_index: usize) -> (FemMesh, AnalysisSetup) {
     let id = |x: u32, y: u32, z: u32| NodeId(1 + 4 * x + 2 * z + y);
     let mut nodes = Vec::new();
     for x in 0..=LENGTH {
@@ -60,7 +60,7 @@ fn write_reference_project(directory: &Path) {
     });
     setup.sections.push(Section {
         name: "BAR".into(),
-        mesh_index: 0,
+        mesh_index,
         material_name: "BAR".into(),
         element_set_name: None,
         kind: SectionKind::Solid,
@@ -68,7 +68,7 @@ fn write_reference_project(directory: &Path) {
     setup.boundary_conditions.push(BoundaryCondition {
         group_id: 1,
         name: "Fixed end".into(),
-        mesh_index: 0,
+        mesh_index,
         nodes: nodes
             .iter()
             .filter(|node| node.position.x == 0.0)
@@ -87,7 +87,7 @@ fn write_reference_project(directory: &Path) {
             .map(|node| NodalLoad {
                 group_id: 1,
                 name: "End traction".into(),
-                mesh_index: 0,
+                mesh_index,
                 node: node.id,
                 ngrp_name: None,
                 rotation_center: None,
@@ -96,7 +96,12 @@ fn write_reference_project(directory: &Path) {
             }),
     );
     setup.output.write_vis.enabled = false;
-    let model = FemModel::single_mesh("Elastic bar", FemMesh::new(nodes, elements));
+    (FemMesh::new(nodes, elements), setup)
+}
+
+fn write_reference_project(directory: &Path) {
+    let (mesh, setup) = reference_bar(0);
+    let model = FemModel::single_mesh("Elastic bar", mesh);
     hecmw::write_frontistr_project(directory, "bar", &model, &setup).unwrap();
 }
 
@@ -433,6 +438,116 @@ fn installed_run(launch_mode: SolverLaunchMode) -> FrontistrRunState {
 #[ignore = "Requires installed FrontISTR"]
 fn installed_frontistr_workflow_direct() {
     check_latest_results(installed_run(SolverLaunchMode::Direct), false);
+}
+
+#[test]
+#[ignore = "Requires installed FrontISTR, a matching MPI launcher and hecmw_part1"]
+fn installed_frontistr_named_output_groups_round_trip() {
+    use fem_core::{FemNodeSet, OutputCard};
+    use std::collections::BTreeSet;
+
+    const STEM: &str = "named_groups";
+    const RES: &str = "!OUTPUT_RES, GROUP=BASE_BAR_CLAMP, ACTION=SUM";
+    const VIS: &str = "!OUTPUT_VIS, GROUP=UPPER_BAR_TIP";
+
+    let (mut base, mut setup) = reference_bar(0);
+    let (mut upper, upper_setup) = reference_bar(1);
+    base.node_sets.push(FemNodeSet {
+        name: "CLAMP".into(),
+        nodes: (1..=4).map(NodeId).collect(),
+    });
+    upper.node_sets.push(FemNodeSet {
+        name: "TIP".into(),
+        nodes: (17..=20).map(NodeId).collect(),
+    });
+    let mut model = FemModel::single_mesh("Base bar", base);
+    model.add_mesh("Upper bar", upper);
+    assert!(model.translate_part(1, 3.0 * Vec3::Y));
+
+    setup.sections.extend(upper_setup.sections);
+    setup
+        .boundary_conditions
+        .extend(upper_setup.boundary_conditions);
+    setup.nodal_loads.extend(upper_setup.nodal_loads);
+    setup.output.write_vis.enabled = true;
+    setup.output.res.cards.push(OutputCard {
+        header: "!OUTPUT_RES, GROUP=CLAMP, ACTION=SUM".into(),
+        lines: vec!["DISP, ON".into(), "REACTION, ON".into()],
+    });
+    setup.output.vis.cards.push(OutputCard {
+        header: "!OUTPUT_VIS, GROUP=TIP".into(),
+        lines: vec!["DISP, ON".into()],
+    });
+
+    let check_export = |directory: &Path| {
+        let mesh = hecmw::load_mesh_project(directory.join(format!("{STEM}.msh"))).unwrap();
+        let cnt_path = directory.join(format!("{STEM}.cnt"));
+        let text = std::fs::read_to_string(&cnt_path).unwrap();
+        assert!(!text.lines().any(|line| {
+            line.starts_with("!WRITE")
+                && line.split(',').any(|parameter| parameter.trim() == "UTABLE")
+        }));
+        let cnt = hecmw::load_cnt_file(cnt_path, &mesh.mesh, 0).unwrap();
+        assert!(mesh.import_issues.is_empty(), "{:?}", mesh.import_issues);
+        assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
+        assert_eq!((mesh.mesh.nodes.len(), mesh.mesh.elements.len()), (40, 8));
+        assert!(cnt.output.res.cards.iter().any(|card| {
+            card.header == RES && card.lines.iter().any(|line| line == "REACTION, ON")
+        }));
+        assert!(cnt.output.vis.cards.iter().any(|card| card.header == VIS));
+        for (name, expected) in [("BASE_BAR_CLAMP", 1..=4), ("UPPER_BAR_TIP", 38..=41)] {
+            let group = mesh
+                .mesh
+                .node_sets
+                .iter()
+                .find(|group| group.name == name)
+                .unwrap();
+            assert_eq!(group.nodes, expected.map(NodeId).collect::<Vec<_>>());
+        }
+    };
+
+    let input = tempfile::tempdir().unwrap();
+    let summary = hecmw::write_frontistr_project(input.path(), STEM, &model, &setup).unwrap();
+    assert_eq!(summary.part_count, 2);
+    check_export(input.path());
+    println!("Assembly export: {RES} -> nodes 1–4; {VIS} -> nodes 38–41");
+
+    for mode in [SolverLaunchMode::Direct, SolverLaunchMode::Mpi] {
+        let output = tempfile::tempdir().unwrap();
+        let (mut app, button, _) =
+            load_workflow_project(input.path(), output.path(), STEM, installed_run(mode));
+        solve_and_check(&mut app, button, NODAL_FORCE, 90);
+        check_export(output.path());
+        assert!(std::fs::read_dir(output.path()).unwrap().all(|entry| {
+            !entry.unwrap().file_name().to_string_lossy().starts_with("utable.")
+        }));
+
+        let pvtu = output.path().join(format!("{STEM}_vis_psf.0001.pvtu"));
+        let visual = hecmw::vtk_scene::load_scene(&pvtu).unwrap();
+        let mut points = BTreeSet::new();
+        for (mesh, steps) in visual.model.meshes.iter().zip(&visual.steps) {
+            let last = steps.last().unwrap();
+            assert_eq!(last.step, 1);
+            let Some(ResultField::NodeVector { values, .. }) = last.field_by_name("Displacement")
+            else {
+                panic!("{mode:?}: PVTU is missing nodal displacements");
+            };
+            assert_eq!(values.len(), mesh.nodes.len());
+            for (node, value) in mesh.nodes.iter().zip(values) {
+                let expected = Vec3::X * (4.0 * NODAL_FORCE * node.position.x / YOUNG_MODULUS);
+                assert!(
+                    value.abs_diff_eq(expected, 1e-5),
+                    "{mode:?}: {node:?}, {value:?}"
+                );
+                points.insert(node.position.to_array().map(f32::to_bits));
+            }
+        }
+        assert_eq!(points.len(), 40);
+        println!(
+            "{mode:?}: both named GROUP references retained, {} points reloaded from PVTU",
+            points.len()
+        );
+    }
 }
 
 #[test]

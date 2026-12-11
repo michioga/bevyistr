@@ -482,7 +482,10 @@ fn face_editor_app() -> App {
             ActiveLoadEditor, SelectedDloadKind, SelectedLoadDirection, apply_dload_button_system,
             sync_load_measurement_box,
         },
-        boundary_editor::{BoundaryLoadEditorState, update_dload_exact_field_visibility},
+        boundary_editor::{
+            BoundaryLoadEditorState, apply_constraint_button_system, update_apply_constraint_label,
+            update_dload_exact_field_visibility,
+        },
         contact_ui::{capture_contact_side_button_system, update_contact_draft_status},
         face_editor::{FaceEditorRequest, open_from_selected_faces, reveal_opened_editor},
         selection_ui::{update_selection_context, update_selection_info_text},
@@ -501,8 +504,21 @@ fn face_editor_app() -> App {
         .init_resource::<bevy::feathers::theme::UiTheme>()
         .init_resource::<bevy::input_focus::InputFocus>();
     crate::button_interaction::register(&mut app);
-    let mut model = FemModel::single_mesh("Housing", FemMesh::demo_hex8());
-    model.add_mesh("Cover", FemMesh::demo_hex8());
+    let demo_part = || {
+        let mut mesh = FemMesh::demo_hex8();
+        for node in &mut mesh.nodes {
+            node.id.0 += 1;
+        }
+        for element in &mut mesh.elements {
+            element.id.0 += 1;
+            for node in &mut element.nodes {
+                node.0 += 1;
+            }
+        }
+        mesh
+    };
+    let mut model = FemModel::single_mesh("Housing", demo_part());
+    model.add_mesh("Cover", demo_part());
     app.insert_resource(model)
         .insert_resource(SelectionFilter {
             level: SelectionLevel::Face,
@@ -544,6 +560,8 @@ fn face_editor_app() -> App {
                 sync_load_measurement_box,
                 update_dload_exact_field_visibility,
                 apply_dload_button_system,
+                apply_constraint_button_system,
+                update_apply_constraint_label,
             )
                 .chain(),
         )
@@ -596,14 +614,194 @@ fn press_face_editor_button(app: &mut App, name: &str) {
     app.update();
 }
 
+fn prepare_face_editor_scroll(app: &mut App, apply: &str) -> bevy::prelude::Entity {
+    use bevy::{prelude::*, ui::UiGlobalTransform};
+
+    let pane = named_entity(app, "PanelScrollArea");
+    let apply = named_entity(app, apply);
+    for (entity, height, content_height, y) in
+        [(pane, 200.0, 900.0, 100.0), (apply, 24.0, 24.0, 500.0)]
+    {
+        let mut computed = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
+        computed.size = Vec2::new(300.0, height);
+        computed.content_size = Vec2::new(300.0, content_height);
+        computed.inverse_scale_factor = 1.0;
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(UiGlobalTransform::from_xy(150.0, y));
+    }
+    pane
+}
+
+#[test]
+fn selected_faces_open_fixed_constraint_editor_and_apply_to_their_nodes() {
+    use crate::bc_loads_ui::ActiveLoadEditor;
+    use crate::boundary_editor::{ApplyConstraintLabel, BoundaryLoadEditorState};
+    use crate::face_editor::FaceEditorText;
+    use bevy::{prelude::*, ui::ScrollPosition};
+    use fem_core::{FaceId, SelectionFilter};
+    use std::collections::BTreeSet;
+
+    let mut app = face_editor_app();
+    let shortcut = named_entity(&mut app, "OpenFaceFixedConstraint");
+    assert_eq!(
+        app.world().get::<Node>(shortcut).unwrap().display,
+        Display::None
+    );
+
+    let targets = vec![
+        FemEntityRef::new(0, FemEntityId::Face(FaceId(0))),
+        FemEntityRef::new(0, FemEntityId::Face(FaceId(1))),
+        FemEntityRef::new(1, FemEntityId::Face(FaceId(0))),
+    ];
+    app.world_mut().resource_mut::<SelectionFilter>().level = SelectionLevel::Face;
+    app.world_mut().resource_mut::<SelectionState>().targets = targets.clone();
+    app.update();
+    assert_eq!(
+        app.world().get::<Node>(shortcut).unwrap().display,
+        Display::Flex
+    );
+
+    let pane = prepare_face_editor_scroll(&mut app, "ApplyConstraintButton");
+    *app.world_mut().resource_mut::<ActiveLoadEditor>() = ActiveLoadEditor::Distributed;
+    app.world_mut()
+        .resource_mut::<BoundaryLoadEditorState>()
+        .constraint_values = [2.0; 6];
+    press_face_editor_button(&mut app, "OpenFaceFixedConstraint");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Loads);
+    assert_eq!(
+        *app.world().resource::<ActiveLoadEditor>(),
+        ActiveLoadEditor::None
+    );
+    assert_eq!(app.world().resource::<SelectionState>().targets, targets);
+    assert_eq!(
+        app.world().resource::<SelectionFilter>().level,
+        SelectionLevel::Face
+    );
+    assert_eq!(app.world().get::<ScrollPosition>(pane).unwrap().0.y, 312.0);
+    assert!(
+        app.world()
+            .resource::<AnalysisSetup>()
+            .boundary_conditions
+            .is_empty()
+    );
+
+    let draft = app.world().resource::<BoundaryLoadEditorState>();
+    assert_eq!(
+        draft.constraint_enabled,
+        [true, true, true, false, false, false]
+    );
+    assert_eq!(&draft.constraint_values[..3], &[0.0; 3]);
+
+    let apply = named_entity(&mut app, "ApplyConstraintButton");
+    let parent = app.world().get::<ChildOf>(apply).unwrap().parent();
+    assert!(
+        app.world()
+            .get::<Children>(parent)
+            .unwrap()
+            .iter()
+            .any(|child| {
+                matches!(
+                    app.world().get::<FaceEditorText>(child),
+                    Some(FaceEditorText::Targets)
+                ) && app.world().get::<Text>(child).unwrap().0
+                    == "Housing · Face IDs 0–1\nCover · Face IDs 0"
+            })
+    );
+    let label = app
+        .world_mut()
+        .query_filtered::<&Text, With<ApplyConstraintLabel>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(label.0, "Apply 3 DOF to 10 nodes");
+
+    press_face_editor_button(&mut app, "ApplyConstraintButton");
+    let model = app.world().resource::<FemModel>();
+    let conditions = &app.world().resource::<AnalysisSetup>().boundary_conditions;
+    assert_eq!(conditions.len(), 6);
+    for (part, conditions) in conditions.chunks_exact(3).enumerate() {
+        let boundary = model.meshes[part].cached_boundary_faces();
+        let face_count = if part == 0 { 2 } else { 1 };
+        let nodes = boundary[..face_count]
+            .iter()
+            .flat_map(|face| face.nodes.iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        for (condition, dof) in conditions.iter().zip(1..=3) {
+            assert_eq!(condition.mesh_index, part);
+            assert_eq!(condition.nodes, nodes);
+            assert_eq!(
+                (condition.dof_start, condition.dof_end, condition.value),
+                (dof, dof, 0.0)
+            );
+            assert!(condition.rotation_center.is_none());
+        }
+    }
+
+    // Export the constraints applied by the face editor and read the real
+    // project inputs back. Both parts start with the same local node IDs.
+    let dir = tempfile::tempdir().unwrap();
+    let setup = app.world().resource::<AnalysisSetup>();
+    let summary = hecmw::write_frontistr_project(dir.path(), "fixed_faces", model, setup).unwrap();
+    assert_eq!(summary.part_count, 2);
+    let project = hecmw::load_mesh_project(dir.path().join("fixed_faces.msh")).unwrap();
+    assert!(
+        project.import_issues.is_empty(),
+        "{:?}",
+        project.import_issues
+    );
+    let control =
+        hecmw::load_cnt_file(dir.path().join("fixed_faces.cnt"), &project.mesh, 0).unwrap();
+    assert!(
+        control.import_issues.is_empty(),
+        "{:?}",
+        control.import_issues
+    );
+
+    // Housing contributes nodes 1–6. Cover's local nodes 1–4 have an offset of 9.
+    let expected = (1..=6)
+        .chain(10..=13)
+        .flat_map(|node| (1..=3).map(move |dof| (NodeId(node), dof)))
+        .collect::<BTreeSet<_>>();
+    let mut applied = BTreeSet::new();
+    for constraint in &control.boundary_conditions {
+        assert_eq!(constraint.value, 0.0);
+        assert!(constraint.rotation_center.is_none());
+        for &node in &constraint.nodes {
+            for dof in constraint.dof_start..=constraint.dof_end {
+                assert!(
+                    applied.insert((node, dof)),
+                    "duplicate constraint on {node:?}, DOF {dof}"
+                );
+            }
+        }
+    }
+    assert_eq!(applied, expected);
+
+    app.world_mut().resource_mut::<SelectionFilter>().level = SelectionLevel::Node;
+    app.world_mut().resource_mut::<SelectionState>().targets =
+        vec![FemEntityRef::new(1, FemEntityId::Node(NodeId(7)))];
+    app.update();
+    assert_eq!(
+        app.world().get::<Node>(shortcut).unwrap().display,
+        Display::None
+    );
+    press_face_editor_button(&mut app, "ApplyConstraintButton");
+    let constraints = &app.world().resource::<AnalysisSetup>().boundary_conditions;
+    assert_eq!(constraints.len(), 9);
+    assert!(
+        constraints[6..]
+            .iter()
+            .all(|bc| bc.mesh_index == 1 && bc.nodes == [NodeId(7)])
+    );
+}
+
 #[test]
 fn selected_faces_open_existing_pressure_editor_and_apply_to_each_part() {
     use crate::bc_loads_ui::{ActiveLoadEditor, SelectedDloadKind};
     use crate::face_editor::FaceEditorText;
-    use bevy::{
-        prelude::*,
-        ui::{ScrollPosition, UiGlobalTransform},
-    };
+    use bevy::{prelude::*, ui::ScrollPosition};
     use fem_core::{DistributedLoadKind, DistributedLoadTarget, FaceId};
 
     let mut app = face_editor_app();
@@ -630,19 +828,7 @@ fn selected_faces_open_existing_pressure_editor_and_apply_to_each_part() {
         Display::None
     );
 
-    let pane = named_entity(&mut app, "PanelScrollArea");
-    let apply = named_entity(&mut app, "ApplyDloadButton");
-    for (entity, height, content_height, y) in
-        [(pane, 200.0, 900.0, 100.0), (apply, 24.0, 24.0, 500.0)]
-    {
-        let mut computed = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
-        computed.size = Vec2::new(300.0, height);
-        computed.content_size = Vec2::new(300.0, content_height);
-        computed.inverse_scale_factor = 1.0;
-        app.world_mut()
-            .entity_mut(entity)
-            .insert(UiGlobalTransform::from_xy(150.0, y));
-    }
+    let pane = prepare_face_editor_scroll(&mut app, "ApplyDloadButton");
 
     press_face_editor_button(&mut app, "OpenFacePressure");
     assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Loads);
@@ -740,7 +926,7 @@ fn selected_faces_open_contact_and_show_captured_face_ids() {
 
     let pending = ContactDraftSlave::Nodes {
         mesh_index: 0,
-        nodes: vec![NodeId(0)],
+        nodes: vec![NodeId(1)],
     };
     app.world_mut().resource_mut::<ContactDraftPreview>().slave = Some(pending.clone());
     app.world_mut()

@@ -160,7 +160,11 @@ fn parse_inp(src: &str) -> Result<FemMesh, InpError> {
                         let eid = ElementId(elem_id);
                         elem_ids_for_set.push(eid);
 
-                        elements.push(FemElement { id: eid, element_type: etype.clone(), nodes: nids });
+                        elements.push(FemElement {
+                            id: eid,
+                            nodes: abaqus_nodes_to_hecmw(&etype, nids),
+                            element_type: etype.clone(),
+                        });
                         let _ = ln;
                     }
 
@@ -262,6 +266,20 @@ fn extract_param<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+// Use the same connectivity convention as HECMW's INP reader.
+fn abaqus_nodes_to_hecmw(kind: &ElementType, nodes: Vec<NodeId>) -> Vec<NodeId> {
+    let order: &[usize] = match kind {
+        ElementType::Tri6 => &[0, 1, 2, 4, 5, 3],
+        ElementType::Tet10 => &[0, 1, 2, 3, 5, 6, 4, 7, 8, 9],
+        ElementType::Prism15 => &[0, 1, 2, 3, 4, 5, 7, 8, 6, 10, 11, 9, 12, 13, 14],
+        _ => return nodes,
+    };
+    if nodes.len() != order.len() {
+        return nodes;
+    }
+    order.iter().map(|&index| nodes[index]).collect()
+}
+
 fn inp_type_to_element_type(name: &str) -> ElementType {
     let upper = name.to_uppercase();
     // Normalize: strip trailing variant codes (H, R, I, S, RS, 65)
@@ -286,5 +304,46 @@ fn inp_type_to_element_type(name: &str) -> ElementType {
         // Beam / truss
         "B31" | "B32" | "T3D2" | "T3D3"  => ElementType::Rod2,
         _                                  => ElementType::Unsupported(name.to_string()),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fem_core::LocalFaceId;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn abaqus_quadratic_connectivity_resolves_the_correct_face_nodes() {
+        let cases: &[(&str, u32, u32, &[u32])] = &[
+            ("C3D10", 10, 2, &[1, 2, 4, 5, 8, 9]),
+            ("C3D15", 15, 3, &[1, 2, 4, 5, 7, 10, 13, 14]),
+        ];
+
+        for &(kind, count, side, expected) in cases {
+            let mut input = String::from("*NODE\n");
+            for id in 1..=count {
+                use std::fmt::Write;
+                writeln!(input, "{id}, {id}, {}, 0", id % 3).unwrap();
+            }
+            input.push_str(&format!("*ELEMENT, TYPE={kind}\n1"));
+            for id in 1..=count {
+                input.push_str(&format!(", {id}"));
+            }
+
+            let mut mesh = parse_inp(&input).unwrap();
+            mesh.rebuild_topology_cache();
+            let face = mesh
+                .cached_boundary_faces()
+                .iter()
+                .find(|face| face.local_face == Some(LocalFaceId(side)))
+                .unwrap();
+            assert_eq!(
+                mesh.boundary_face_node_ids(face.id).collect::<BTreeSet<_>>(),
+                expected.iter().copied().map(NodeId).collect(),
+                "{kind} face {side}",
+            );
+        }
     }
 }

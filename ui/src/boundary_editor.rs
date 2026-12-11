@@ -6,7 +6,12 @@
 //! [`fem_core::AnalysisSetup`] only by an explicit Apply action.
 
 use crate::{ButtonInteraction, InteractionButton};
-use crate::bc_loads_ui::{ActiveLoadEditor, SelectedDloadKind, SelectedLoadDirection};
+use crate::bc_loads_ui::{
+    ActiveLoadEditor, SelectedDloadKind, SelectedLoadDirection, selected_nodes_by_mesh,
+};
+use crate::face_editor::{
+    FaceEditor, FaceEditorAnchor, FaceEditorText, selected_face_parts, spawn_face_editor_text,
+};
 use crate::layout::ChildSceneExt;
 use crate::layout::UiInputCapture;
 use crate::measurement::{editable_value, format_measurement, parse_measurement};
@@ -15,7 +20,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui_widgets::SelectAllOnFocus;
-use fem_core::{FemEntityId, FemModel, UiKeyboardState};
+use fem_core::{FemEntityId, FemModel, NodeId, UiKeyboardState};
 use selection::SelectionState;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -261,10 +266,14 @@ pub(crate) fn spawn_constraint_exact_editor(parent: &mut ChildSpawnerCommands) {
         true,
     );
     spawn_rotational_input_controls(parent, RotationalInputKind::Constraint);
+    spawn_face_editor_text(parent, FaceEditorText::Targets);
     apply_button(
         parent,
         "Apply Constraints",
-        (ApplyConstraintButton,),
+        (
+            ApplyConstraintButton,
+            FaceEditorAnchor(FaceEditor::FixedConstraint),
+        ),
         (ApplyConstraintLabel,),
         "ApplyConstraintButton",
     );
@@ -886,7 +895,7 @@ pub(crate) fn apply_constraint_button_system(
                 continue;
             }
             let mut added = false;
-            for (mesh_index, nodes) in selected_nodes_by_mesh(&selection) {
+            for (mesh_index, nodes) in constraint_nodes_by_mesh(Some(&model), &selection) {
                 if nodes.is_empty() || model.meshes.get(mesh_index).is_none() {
                     continue;
                 }
@@ -927,21 +936,27 @@ pub(crate) fn apply_constraint_button_system(
 }
 
 pub(crate) fn update_apply_constraint_label(
+    model: Option<Res<FemModel>>,
     selection: Res<SelectionState>,
     state: Res<BoundaryLoadEditorState>,
+    mut node_count: Local<usize>,
     mut labels: Query<&mut Text, With<ApplyConstraintLabel>>,
 ) {
-    if !selection.is_changed() && !state.is_changed() {
+    let targets_changed =
+        selection.is_changed() || model.as_ref().is_some_and(|model| model.is_changed());
+    if targets_changed {
+        *node_count = constraint_nodes_by_mesh(model.as_deref(), &selection)
+            .values()
+            .map(Vec::len)
+            .sum();
+    }
+    if !targets_changed && !state.is_changed() {
         return;
     }
     let Ok(mut label) = labels.single_mut() else {
         return;
     };
-    let node_count = selection
-        .targets
-        .iter()
-        .filter(|target| matches!(target.entity, FemEntityId::Node(_)))
-        .count();
+    let node_count = *node_count;
     let dof_count = state
         .constraint_enabled
         .iter()
@@ -1030,16 +1045,27 @@ pub(crate) fn update_dload_exact_field_visibility(
     }
 }
 
-fn selected_nodes_by_mesh(selection: &SelectionState) -> BTreeMap<usize, Vec<fem_core::NodeId>> {
-    let mut by_mesh = BTreeMap::<usize, BTreeSet<fem_core::NodeId>>::new();
-    for target in &selection.targets {
-        if let FemEntityId::Node(node) = target.entity {
-            by_mesh.entry(target.mesh_index).or_default().insert(node);
-        }
-    }
-    by_mesh
+/// Resolves selected faces to their mesh-local nodes while retaining Face IDs in the UI.
+fn constraint_nodes_by_mesh(
+    model: Option<&FemModel>,
+    selection: &SelectionState,
+) -> BTreeMap<usize, Vec<NodeId>> {
+    let Some(model) = model else {
+        return selected_nodes_by_mesh(selection);
+    };
+    let Some(parts) = selected_face_parts(model, selection) else {
+        return selected_nodes_by_mesh(selection);
+    };
+    parts
         .into_iter()
-        .map(|(mesh_index, nodes)| (mesh_index, nodes.into_iter().collect()))
+        .map(|(mesh_index, faces)| {
+            let mesh = &model.meshes[mesh_index];
+            let nodes: BTreeSet<_> = faces
+                .into_iter()
+                .flat_map(|id| mesh.boundary_face_node_ids(id))
+                .collect();
+            (mesh_index, nodes.into_iter().collect())
+        })
         .collect()
 }
 

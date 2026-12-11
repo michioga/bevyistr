@@ -1,8 +1,10 @@
 use crate::ButtonInteraction;
 use crate::bc_loads_ui::{ActiveLoadEditor, SelectedDloadKind};
+use crate::boundary_editor::BoundaryLoadEditorState;
 use crate::contact_ui::{ContactDefinitionSettings, ContactPairKind};
 use crate::layout::{ChildSceneExt, SidebarPage};
 use crate::selection_ui::mesh_label;
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollIntoView;
 use fem_core::{FaceId, FemEntityId, FemModel};
@@ -12,6 +14,7 @@ use visualization::ContactDraftPreview;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FaceEditor {
+    FixedConstraint,
     Pressure,
     Contact,
 }
@@ -19,7 +22,7 @@ pub(crate) enum FaceEditor {
 impl FaceEditor {
     pub(crate) fn page(self) -> SidebarPage {
         match self {
-            Self::Pressure => SidebarPage::Loads,
+            Self::FixedConstraint | Self::Pressure => SidebarPage::Loads,
             Self::Contact => SidebarPage::Contact,
         }
     }
@@ -56,6 +59,8 @@ pub(crate) fn open_from_selected_faces(
     mut request: ResMut<FaceEditorRequest>,
     mut load_kind: ResMut<SelectedDloadKind>,
     mut active_load: ResMut<ActiveLoadEditor>,
+    mut boundary: ResMut<BoundaryLoadEditorState>,
+    mut focus: ResMut<InputFocus>,
     mut contact: ResMut<ContactDefinitionSettings>,
     draft: Res<ContactDraftPreview>,
 ) {
@@ -75,6 +80,11 @@ pub(crate) fn open_from_selected_faces(
     };
 
     match editor {
+        FaceEditor::FixedConstraint => {
+            focus.clear();
+            boundary.set_constraint_preset(1, 3);
+            active_load.set_if_neq(ActiveLoadEditor::None);
+        }
         FaceEditor::Pressure => {
             *load_kind = SelectedDloadKind::Pressure;
             *active_load = ActiveLoadEditor::Distributed;
