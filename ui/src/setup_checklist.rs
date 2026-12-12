@@ -2,7 +2,7 @@
 use crate::layout::{ChildSceneExt, SidebarPage, SidebarPageButton};
 use crate::selection_ui::mesh_label;
 use crate::{ButtonInteraction, InteractionButton};
-use bevy::{prelude::*, ui_widgets::ScrollIntoView};
+use bevy::{prelude::*, text::LineBreak, ui_widgets::ScrollIntoView};
 use fem_core::{AnalysisSetup, FemModel, FemModelVersion};
 
 const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
@@ -15,6 +15,7 @@ pub(crate) enum ChecklistItem {
     Materials,
     BoundaryConditions,
     Loads,
+    Contact,
 }
 
 impl ChecklistItem {
@@ -22,6 +23,7 @@ impl ChecklistItem {
         match self {
             Self::Materials => SidebarPage::Materials,
             Self::BoundaryConditions | Self::Loads => SidebarPage::Loads,
+            Self::Contact => SidebarPage::Contact,
         }
     }
 }
@@ -33,22 +35,33 @@ pub(crate) struct ChecklistStatus(ChecklistItem);
 pub(crate) struct ChecklistAnchor(pub ChecklistItem);
 
 pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
+    parent
+        .spawn_scene(bsn! {
+            Text::new("PRE-ANALYSIS CHECKLIST")
+            TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
+            TextLayout { linebreak: LineBreak::WordOrCharacter }
+            Node { margin: UiRect::vertical(px(6.0)) }
+        })
+        .insert(crate::ui_font::heading_font(9.5));
+
     for (item, title, name) in [
         (ChecklistItem::Materials, "Materials", "ChecklistMaterials"),
         (
             ChecklistItem::BoundaryConditions,
-            "Boundary Conditions",
+            "Constraints",
             "ChecklistBoundaryConditions",
         ),
         (ChecklistItem::Loads, "Loads", "ChecklistLoads"),
+        (ChecklistItem::Contact, "Contact", "ChecklistContact"),
     ] {
         parent
             .spawn_scene(bsn! {
                 InteractionButton
                 Node {
                     width: percent(100.0),
-                    padding: UiRect::axes(px(8.0), px(5.0)),
-                    column_gap: px(6.0),
+                    padding: UiRect::axes(px(5.0), px(4.0)),
+                    margin: UiRect::bottom(px(4.0)),
+                    column_gap: px(3.0),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::SpaceBetween,
                     border: UiRect::all(px(1.0)),
@@ -72,20 +85,23 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                     .with_children(|row| {
                         row.spawn_scene(bsn! {
                             Text::new(title)
-                            TextFont { font_size: FontSize::Px(11.5) }
+                            TextFont { font_size: FontSize::Px(10.5) }
                             TextColor(TEXT_MAIN)
+                            TextLayout { linebreak: LineBreak::WordOrCharacter }
                         });
                         row.spawn_scene(bsn! {
                             Text::default()
-                            TextFont { font_size: FontSize::Px(10.5) }
+                            TextFont { font_size: FontSize::Px(10.0) }
                             TextColor(TEXT_MUTED)
+                            TextLayout { linebreak: LineBreak::WordOrCharacter }
                             Name::new(format!("{name}Status"))
                         })
                         .insert(ChecklistStatus(item));
                     });
                 button.spawn_scene(bsn! {
                     Text::new("›")
-                    TextFont { font_size: FontSize::Px(14.0) }
+                    Node { flex_shrink: 0.0 }
+                    TextFont { font_size: FontSize::Px(13.0) }
                     TextColor(TEXT_MUTED)
                 });
             });
@@ -128,6 +144,14 @@ pub(crate) fn update(
     let distributed = setup.distributed_loads.len();
     let boundary_status = format!("{constraints} defined");
     let load_status = format!("{nodal} nodal · {distributed} distributed");
+    let (contact_status, contact_color) = match model.as_deref() {
+        None => ("No model".into(), TEXT_MUTED),
+        Some(model) => match model.contacts.len() {
+            0 => ("None defined".into(), TEXT_MUTED),
+            1 => ("1 pair defined".into(), DEFINED),
+            pairs => (format!("{pairs} pairs defined"), DEFINED),
+        },
+    };
 
     for (label, mut text, mut color) in &mut labels {
         let (value, tint) = match label.0 {
@@ -137,6 +161,7 @@ pub(crate) fn update(
             }
             ChecklistItem::Loads if nodal + distributed > 0 => (load_status.as_str(), DEFINED),
             ChecklistItem::Loads | ChecklistItem::BoundaryConditions => ("None defined", REVIEW),
+            ChecklistItem::Contact => (contact_status.as_str(), contact_color),
         };
         text.set_if_neq(Text::new(value));
         color.set_if_neq(TextColor(tint));

@@ -560,9 +560,14 @@ fn face_editor_app() -> App {
         .init_resource::<MpcPairDraftPreview>()
         .add_plugins(ScrollAreaPlugin)
         .add_systems(Startup, |mut commands: Commands| {
-            commands
-                .spawn(Node::default())
-                .with_children(super::spawn_sidebar_content);
+            commands.spawn(Node::default()).with_children(|panes| {
+                panes
+                    .spawn(Node::default())
+                    .with_children(super::spawn_sidebar_navigation);
+                panes
+                    .spawn(Node::default())
+                    .with_children(super::spawn_sidebar_content);
+            });
         })
         .add_systems(
             Update,
@@ -667,11 +672,17 @@ fn prepare_face_editor_scroll(app: &mut App, apply: &str) -> bevy::prelude::Enti
 
 #[test]
 fn checklist_tracks_partial_assignments_and_links_to_existing_editors() {
-    use bevy::prelude::{Node, Text};
+    use bevy::prelude::{ChildOf, Node, Text, Vec2};
     use bevy::ui::ScrollPosition;
     use fem_core::{FemElementSet, SectionKind};
 
     let mut app = face_editor_app();
+    let navigation = named_entity(&mut app, "SidebarNavigation");
+    let checklist = named_entity(&mut app, "SetupChecklist");
+    assert_eq!(
+        app.world().get::<ChildOf>(checklist).unwrap().parent(),
+        navigation
+    );
     let materials = named_entity(&mut app, "ChecklistMaterialsStatus");
     let conditions = named_entity(&mut app, "ChecklistBoundaryConditionsStatus");
     let loads = named_entity(&mut app, "ChecklistLoadsStatus");
@@ -747,14 +758,81 @@ fn checklist_tracks_partial_assignments_and_links_to_existing_editors() {
         *app.world_mut().resource_mut::<SidebarPage>() = origin;
         app.update();
         let pane = prepare_face_editor_scroll(&mut app, anchor);
+        let left_offset = Vec2::new(0.0, 40.0);
+        app.world_mut()
+            .entity_mut(navigation)
+            .insert(ScrollPosition(left_offset));
         press_face_editor_button(&mut app, button);
+        assert_eq!(
+            app.world().get::<ScrollPosition>(navigation).unwrap().0,
+            left_offset
+        );
         assert_eq!(*app.world().resource::<SidebarPage>(), expected_page);
         assert!(app.world().get::<ScrollPosition>(pane).unwrap().0.y > 0.0);
     }
-    let checklist = named_entity(&mut app, "SetupChecklist");
     *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Results;
     app.update();
     assert_eq!(app.world().get::<Node>(checklist).unwrap().display, Display::None);
+}
+
+#[test]
+fn checklist_contact_opens_definition_and_counts_only_saved_pairs() {
+    use bevy::{
+        prelude::{Text, TextColor},
+        ui::ScrollPosition,
+    };
+
+    let mut app = face_editor_app();
+    let contact = named_entity(&mut app, "ChecklistContactStatus");
+    let boundary = named_entity(&mut app, "ChecklistBoundaryConditionsStatus");
+    assert_eq!(app.world().get::<Text>(contact).unwrap().0, "None defined");
+    assert_ne!(
+        app.world().get::<TextColor>(contact),
+        app.world().get::<TextColor>(boundary)
+    );
+
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Solve;
+    app.update();
+    let pane = prepare_face_editor_scroll(&mut app, "FinalizeContactButton");
+    press_face_editor_button(&mut app, "ChecklistContact");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Contact);
+    assert!(app.world().get::<ScrollPosition>(pane).unwrap().0.y > 0.0);
+
+    let surface = |mesh_index: usize| ContactDraftSurface {
+        mesh_index,
+        surfaces: vec![
+            app.world().resource::<FemModel>().meshes[mesh_index].cached_boundary_faces()[0]
+                .element_face_ref()
+                .unwrap(),
+        ],
+    };
+    let draft = ContactDraftPreview {
+        master: Some(surface(0)),
+        slave: Some(ContactDraftSlave::Surface(surface(1))),
+        active: true,
+    };
+    app.insert_resource(draft.clone());
+    app.update();
+    assert_eq!(app.world().get::<Text>(contact).unwrap().0, "None defined");
+
+    create_contact_from_draft(
+        &mut app.world_mut().resource_mut::<FemModel>(),
+        &draft,
+        ContactPairKind::SurfaceSurface,
+        fem_core::ContactType::Tied,
+        0.0,
+        None,
+    )
+    .unwrap();
+    app.update();
+    assert_eq!(
+        app.world().get::<Text>(contact).unwrap().0,
+        "1 pair defined"
+    );
+
+    app.world_mut().resource_mut::<FemModel>().contacts.clear();
+    app.update();
+    assert_eq!(app.world().get::<Text>(contact).unwrap().0, "None defined");
 }
 
 #[test]

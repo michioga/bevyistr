@@ -9,6 +9,7 @@ use crate::face_editor::{
 };
 use crate::layout::SidebarPage;
 use crate::selection_ui::mesh_label;
+use crate::setup_checklist::{ChecklistAnchor, ChecklistItem};
 use crate::measurement::{MeasurementBoxState, MeasurementTarget};
 use crate::slider::{SliderConfig, SliderId, SliderState, SliderTrack, spawn_slider};
 use bevy::prelude::*;
@@ -393,7 +394,7 @@ pub(crate) fn spawn_contact_definition_ui(parent: &mut ChildSpawnerCommands) {
         parent,
         "3  Create Contact Pair",
         ButtonIcon::Link,
-        FinalizeContactButton,
+        (FinalizeContactButton, ChecklistAnchor(ChecklistItem::Contact)),
         "FinalizeContactButton",
     );
     contact_hint(

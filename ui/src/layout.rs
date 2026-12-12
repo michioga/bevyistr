@@ -413,15 +413,6 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
             );
             sidebar_page_group(
                 panel,
-                SidebarPageContent::pre_analysis().hide_during_step_preview(),
-                "SetupChecklist",
-                |panel| {
-                    section(panel, "PRE-ANALYSIS CHECKLIST", crate::setup_checklist::spawn);
-                    divider(panel);
-                },
-            );
-            sidebar_page_group(
-                panel,
                 SidebarPageContent::page(SidebarPage::Model),
                 "ModelFilePage",
                 |panel| {
@@ -668,6 +659,12 @@ fn spawn_sidebar_navigation(parent: &mut ChildSpawnerCommands) {
             });
             sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Solve), "Solve");
             sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Results), "Results");
+            sidebar_page_group(
+                nav,
+                SidebarPageContent::pre_analysis().hide_during_step_preview(),
+                "SetupChecklist",
+                crate::setup_checklist::spawn,
+            );
         })
         .id();
     spawn_vertical_scrollbar(parent, navigation);
