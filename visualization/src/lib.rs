@@ -11,7 +11,8 @@ mod material_colors;
 #[cfg(test)]
 mod performance_tests;
 pub use material_colors::{
-    INVALID_MATERIAL_COLOR, MaterialColorMode, UNASSIGNED_MATERIAL_COLOR, material_identity_color,
+    INVALID_MATERIAL_COLOR, MaterialAssignmentIssues, MaterialColorMode, UNASSIGNED_MATERIAL_COLOR,
+    count_material_assignment_issues, material_identity_color,
 };
 
 use bevy::prelude::*;

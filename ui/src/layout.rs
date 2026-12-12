@@ -162,6 +162,10 @@ impl SidebarPageContent {
         Self(Self::MODEL | Self::CONTACT | Self::LOADS)
     }
 
+    const fn pre_analysis() -> Self {
+        Self(Self::MODEL | Self::CONTACT | Self::LOADS | Self::MATERIALS | Self::SOLVE)
+    }
+
     const fn part_position() -> Self {
         Self(Self::MODEL | Self::CONTACT)
     }
@@ -406,6 +410,15 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                 SidebarPageContent::selection_summary().hide_during_step_preview(),
                 "SelectionSummary",
                 |panel| section(panel, "SELECTION", spawn_selection_summary),
+            );
+            sidebar_page_group(
+                panel,
+                SidebarPageContent::pre_analysis().hide_during_step_preview(),
+                "SetupChecklist",
+                |panel| {
+                    section(panel, "PRE-ANALYSIS CHECKLIST", crate::setup_checklist::spawn);
+                    divider(panel);
+                },
             );
             sidebar_page_group(
                 panel,
@@ -1008,13 +1021,14 @@ pub(crate) fn sidebar_page_button_system(
             &mut BackgroundColor,
             &mut BorderColor,
             &SidebarPageButton,
+            Has<crate::setup_checklist::ChecklistItem>,
         ),
         With<SidebarPageButton>,
     >,
     mut scroll_areas: Query<&mut ScrollPosition, With<PanelScrollArea>>,
 ) {
     let setup_pages = SidebarPageContent::setup();
-    let page_button = buttons.iter().find_map(|(interaction, _, _, button)| {
+    let page_button = buttons.iter().find_map(|(interaction, _, _, button, _)| {
         if *interaction != ButtonInteraction::Pressed || !interaction.is_changed() {
             return None;
         }
@@ -1040,11 +1054,12 @@ pub(crate) fn sidebar_page_button_system(
         }
     }
 
-    for (interaction, mut background, mut border, button) in &mut buttons {
-        let active = match *button {
-            SidebarPageButton::Page(target) => target == *page,
-            SidebarPageButton::Setup => setup_pages.contains(*page),
-        };
+    for (interaction, mut background, mut border, button, checklist_link) in &mut buttons {
+        let active = !checklist_link
+            && match *button {
+                SidebarPageButton::Page(target) => target == *page,
+                SidebarPageButton::Setup => setup_pages.contains(*page),
+            };
 
         let color = match (*interaction, active) {
             (ButtonInteraction::Pressed, _) => BUTTON_PRESSED,

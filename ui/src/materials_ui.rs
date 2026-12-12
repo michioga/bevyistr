@@ -1,4 +1,5 @@
 use crate::face_editor::{FaceEditor, FaceEditorAnchor};
+use crate::setup_checklist::{ChecklistAnchor, ChecklistItem};
 use crate::{ButtonInteraction, InteractionButton};
 use bevy::ui_widgets::ScrollArea;
 use crate::layout::ChildSceneExt;
@@ -266,7 +267,11 @@ pub(crate) fn spawn_materials_ui(parent: &mut ChildSpawnerCommands) {
                     ~{ScrollArea}
                     Name::new("SectionDefEgrpRow")
                 })
-                .insert((ScrollPosition::default(), SectionDefEgrpRow));
+                .insert((
+                    ScrollPosition::default(),
+                    SectionDefEgrpRow,
+                    ChecklistAnchor(ChecklistItem::Materials),
+                ));
             panel
                 .spawn_scene(bsn! {
                     @material_step_scene()

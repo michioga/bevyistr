@@ -6,6 +6,7 @@ mod boundary_editor;
 mod button_interaction;
 mod contact_ui;
 mod face_editor;
+mod setup_checklist;
 mod surface_group_editor;
 mod layout;
 pub use layout::WorkspaceIcon;
@@ -195,6 +196,8 @@ impl Plugin for UiPlugin {
                 slider::sync_slider_visuals.before(bevy::ui::UiSystems::Layout),
                 popup_select::reveal_focused_row.after(bevy::ui::UiSystems::Layout),
                 face_editor::reveal_opened_editor.after(bevy::ui::UiSystems::Layout),
+                setup_checklist::update.before(bevy::ui::UiSystems::Layout),
+                setup_checklist::reveal_settings.after(bevy::ui::UiSystems::Layout),
             ),
         );
         if !app.is_plugin_added::<bevy::input_focus::tab_navigation::TabNavigationPlugin>() {

@@ -590,7 +590,14 @@ fn face_editor_app() -> App {
             )
                 .chain(),
         )
-        .add_systems(PostUpdate, reveal_opened_editor);
+        .add_systems(
+            PostUpdate,
+            (
+                reveal_opened_editor,
+                crate::setup_checklist::update,
+                crate::setup_checklist::reveal_settings,
+            ),
+        );
     app.update();
     app
 }
@@ -656,6 +663,98 @@ fn prepare_face_editor_scroll(app: &mut App, apply: &str) -> bevy::prelude::Enti
             .insert(UiGlobalTransform::from_xy(150.0, y));
     }
     pane
+}
+
+#[test]
+fn checklist_tracks_partial_assignments_and_links_to_existing_editors() {
+    use bevy::prelude::{Node, Text};
+    use bevy::ui::ScrollPosition;
+    use fem_core::{FemElementSet, SectionKind};
+
+    let mut app = face_editor_app();
+    let materials = named_entity(&mut app, "ChecklistMaterialsStatus");
+    let conditions = named_entity(&mut app, "ChecklistBoundaryConditionsStatus");
+    let loads = named_entity(&mut app, "ChecklistLoadsStatus");
+    assert_eq!(
+        app.world().get::<Text>(materials).unwrap().0,
+        "2 unassigned elements\nHousing, Cover"
+    );
+    for status in [conditions, loads] {
+        assert_eq!(app.world().get::<Text>(status).unwrap().0, "None defined");
+    }
+
+    {
+        let mut model = app.world_mut().resource_mut::<FemModel>();
+        let mesh = &mut model.meshes[0];
+        let mut second = mesh.elements[0].clone();
+        second.id = ElementId(2);
+        mesh.elements.push(second);
+        mesh.element_sets.push(FemElementSet {
+            name: "PATCH".into(),
+            elements: vec![ElementId(1)],
+        });
+    }
+    {
+        let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+        setup.add_material("STEEL", Some(210e9), Some(0.3), None);
+        setup.add_section(0, "STEEL", Some("PATCH".into()), SectionKind::Solid);
+        setup.add_section(1, "UNDEFINED", None, SectionKind::Solid);
+        setup.add_constraint(0, vec![NodeId(1)], 1, 3, 0.0);
+        setup.add_load(1, &[NodeId(1), NodeId(2)], 2, 100.0);
+    }
+    app.update();
+    assert_eq!(
+        app.world().get::<Text>(materials).unwrap().0,
+        "1 unassigned · 1 invalid\nHousing, Cover"
+    );
+    assert_eq!(app.world().get::<Text>(conditions).unwrap().0, "1 defined");
+    assert_eq!(
+        app.world().get::<Text>(loads).unwrap().0,
+        "2 nodal · 0 distributed"
+    );
+
+    {
+        let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+        setup.add_section(0, "STEEL", None, SectionKind::Solid);
+        setup.sections[1].material_name = "STEEL".into();
+    }
+    app.update();
+    assert_eq!(
+        app.world().get::<Text>(materials).unwrap().0,
+        "All 3 elements assigned"
+    );
+
+    for (origin, button, expected_page, anchor) in [
+        (
+            SidebarPage::Solve,
+            "ChecklistMaterials",
+            SidebarPage::Materials,
+            "SectionDefEgrpRow",
+        ),
+        (
+            SidebarPage::Materials,
+            "ChecklistBoundaryConditions",
+            SidebarPage::Loads,
+            "ApplyConstraintButton",
+        ),
+        (
+            SidebarPage::Loads,
+            "ChecklistLoads",
+            SidebarPage::Loads,
+            "ApplyLoadButton",
+        ),
+    ] {
+        *app.world_mut().resource_mut::<SidebarPage>() = origin;
+        app.update();
+        let pane = prepare_face_editor_scroll(&mut app, anchor);
+        press_face_editor_button(&mut app, button);
+        assert_eq!(*app.world().resource::<SidebarPage>(), expected_page);
+        assert!(app.world().get::<ScrollPosition>(pane).unwrap().0.y > 0.0);
+    }
+    let checklist = named_entity(&mut app, "SetupChecklist");
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Results;
+    app.update();
+    assert_eq!(app.world().get::<Node>(checklist).unwrap().display, Display::None);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Material identity is independent of part number and render entity order.
 use bevy::prelude::*;
 use fem_core::{AnalysisSetup, ElementId, FemMesh};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialColorMode {
@@ -11,10 +11,10 @@ pub enum MaterialColorMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum MaterialIdentity {
+pub(crate) enum MaterialIdentity<Name = String> {
     Unassigned,
     Invalid,
-    Assigned(String),
+    Assigned(Name),
 }
 pub const UNASSIGNED_MATERIAL_COLOR: Color = Color::srgb(0.48, 0.51, 0.55);
 pub const INVALID_MATERIAL_COLOR: Color = Color::srgb(0.95, 0.16, 0.65);
@@ -42,48 +42,90 @@ pub(crate) fn resolve_materials(
     mesh_index: usize,
     mesh: &FemMesh,
 ) -> BTreeMap<ElementId, MaterialIdentity> {
+    material_identities(setup, mesh_index, mesh)
+        .map(|(id, identity)| {
+            let identity = match identity {
+                MaterialIdentity::Unassigned => MaterialIdentity::Unassigned,
+                MaterialIdentity::Invalid => MaterialIdentity::Invalid,
+                MaterialIdentity::Assigned(name) => MaterialIdentity::Assigned(name.to_owned()),
+            };
+            (id, identity)
+        })
+        .collect()
+}
+
+/// Number of elements without a section or with an unresolved material assignment.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MaterialAssignmentIssues {
+    pub unassigned: usize,
+    pub invalid: usize,
+}
+
+pub fn count_material_assignment_issues(
+    setup: &AnalysisSetup,
+    mesh_index: usize,
+    mesh: &FemMesh,
+) -> MaterialAssignmentIssues {
+    if setup.sections_for_mesh(mesh_index).next().is_none() {
+        return MaterialAssignmentIssues {
+            unassigned: mesh.elements.len(),
+            invalid: 0,
+        };
+    }
+    let mut issues = MaterialAssignmentIssues::default();
+    for (_, identity) in material_identities(setup, mesh_index, mesh) {
+        match identity {
+            MaterialIdentity::Unassigned => issues.unassigned += 1,
+            MaterialIdentity::Invalid => issues.invalid += 1,
+            MaterialIdentity::Assigned(_) => {}
+        }
+    }
+    issues
+}
+
+fn material_identities<'a>(
+    setup: &'a AnalysisSetup,
+    mesh_index: usize,
+    mesh: &'a FemMesh,
+) -> impl Iterator<Item = (ElementId, MaterialIdentity<&'a str>)> + 'a {
     let sections = setup.build_element_section_map(mesh_index, mesh);
     let mut names = BTreeMap::<&str, usize>::new();
     for material in &setup.materials {
-        *names.entry(&material.name).or_default() += 1;
+        if !material.name.trim().is_empty() {
+            *names.entry(&material.name).or_default() += 1;
+        }
     }
-    let mut colors: BTreeMap<_, _> = mesh
-        .elements
-        .iter()
-        .map(|element| {
-            let identity = match sections.get(&element.id) {
-                None => MaterialIdentity::Unassigned,
-                Some(section) if names.get(section.material_name.as_str()) == Some(&1) => {
-                    MaterialIdentity::Assigned(section.material_name.clone())
-                }
-                _ => MaterialIdentity::Invalid,
-            };
-            (element.id, identity)
-        })
-        .collect();
-    // Specific groups override whole-mesh defaults. Competing specific
-    // groups with different materials must not silently look unambiguous.
-    let mut owners: BTreeMap<ElementId, BTreeSet<&str>> = BTreeMap::new();
+    // Specific groups override whole-mesh defaults. Track competing materials
+    // using None for an element that has more than one group material.
+    let mut owners = BTreeMap::<ElementId, Option<&str>>::new();
     for section in setup.sections_for_mesh(mesh_index) {
         if let Some(group) = section
             .element_set_name
             .as_ref()
             .and_then(|name| mesh.element_sets.iter().find(|group| &group.name == name))
         {
-            for id in &group.elements {
-                owners
-                    .entry(*id)
-                    .or_default()
-                    .insert(&section.material_name);
+            let name = section.material_name.as_str();
+            for &id in &group.elements {
+                let owner = owners.entry(id).or_insert(Some(name));
+                if *owner != Some(name) {
+                    *owner = None;
+                }
             }
         }
     }
-    for (id, owners) in owners {
-        if owners.len() > 1 && colors.contains_key(&id) {
-            colors.insert(id, MaterialIdentity::Invalid);
-        }
-    }
-    colors
+    mesh.elements.iter().map(move |element| {
+        let identity = match sections.get(&element.id) {
+            None => MaterialIdentity::Unassigned,
+            Some(section)
+                if names.get(section.material_name.as_str()) == Some(&1)
+                    && owners.get(&element.id) != Some(&None) =>
+            {
+                MaterialIdentity::Assigned(section.material_name.as_str())
+            }
+            _ => MaterialIdentity::Invalid,
+        };
+        (element.id, identity)
+    })
 }
 
 #[cfg(test)]

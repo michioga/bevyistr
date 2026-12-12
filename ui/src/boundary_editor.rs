@@ -15,6 +15,7 @@ use crate::face_editor::{
 use crate::layout::ChildSceneExt;
 use crate::layout::UiInputCapture;
 use crate::measurement::{editable_value, format_measurement, parse_measurement};
+use crate::setup_checklist::{ChecklistAnchor, ChecklistItem};
 use crate::slider::{SliderId, SliderState, SliderTrack};
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
@@ -273,6 +274,7 @@ pub(crate) fn spawn_constraint_exact_editor(parent: &mut ChildSpawnerCommands) {
         (
             ApplyConstraintButton,
             FaceEditorAnchor(FaceEditor::FixedConstraint),
+            ChecklistAnchor(ChecklistItem::BoundaryConditions),
         ),
         (ApplyConstraintLabel,),
         "ApplyConstraintButton",

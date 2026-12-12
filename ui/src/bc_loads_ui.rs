@@ -9,6 +9,7 @@ use crate::layout::{DeleteSetupEntry, SidebarPage, SidebarPageContent};
 use crate::load_direction::{LoadDirectionPickerButton, LoadDirectionPickerLabel};
 use crate::materials_ui::setup_entry_row;
 use crate::measurement::{MeasurementBoxState, MeasurementTarget};
+use crate::setup_checklist::{ChecklistAnchor, ChecklistItem};
 use crate::slider::{SliderConfig, SliderId, SliderState, SliderTrack, spawn_slider};
 use bevy::prelude::*;
 use fem_core::{FemEntityId, FemModel};
@@ -223,7 +224,10 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                     BorderColor::all(PANEL_BORDER)
                     Name::new("ApplyLoadButton")
                 })
-                .insert(ApplyLoadButton)
+                .insert((
+                    ApplyLoadButton,
+                    ChecklistAnchor(ChecklistItem::Loads),
+                ))
                 .with_children(|button| {
                     let (_, label) = crate::ui_font::button_label(
                         button,
