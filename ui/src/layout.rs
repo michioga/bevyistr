@@ -233,6 +233,7 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                         Pickable::IGNORE
                     })
                     .insert(crate::ui_font::heading_font(16.0));
+                    crate::quick_guide::spawn_launcher(bar);
                 });
 
             workspace
@@ -298,7 +299,8 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                                 Pickable::IGNORE
                                 Name::new("ModelViewport")
                             })
-                            .insert(WorkspaceViewport);
+                            .insert(WorkspaceViewport)
+                            .with_children(crate::quick_guide::spawn_panel);
                         });
 
                     panes

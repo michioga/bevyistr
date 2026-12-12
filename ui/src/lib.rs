@@ -22,6 +22,7 @@ mod measurement;
 mod mpc_ui;
 mod project_io;
 pub use project_io::StartupInput;
+mod quick_guide;
 mod results_ui;
 mod result_open;
 mod result_loading;
@@ -299,6 +300,8 @@ impl Plugin for UiPlugin {
         if !app.world().contains_resource::<FrontistrRunState>() {
             app.insert_resource(FrontistrRunState::from_preferences(&settings.solver));
         }
+        let opening_project = app.world().contains_resource::<StartupInput>();
+        app.insert_resource(quick_guide::QuickGuide::on_startup(&settings, opening_project));
         app.insert_resource(settings);
         app.init_resource::<solve_results_ui::SolveResultsState>();
         app.init_resource::<SelectedDloadKind>();
@@ -319,6 +322,7 @@ impl Plugin for UiPlugin {
             Update,
             (
                 layout::attach_workspace_overlays,
+                quick_guide::update.before(update_ui_pointer_state),
                 layout::update_workspace_viewport.before(camera_refit_on_reload),
             ),
         );

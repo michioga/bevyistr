@@ -122,6 +122,7 @@ impl SolverPreferences {
 pub(crate) struct AppSettings {
     path: Option<PathBuf>,
     pub(crate) solver: SolverPreferences,
+    quick_guide_seen: bool,
     warning: Option<String>,
 }
 
@@ -132,6 +133,7 @@ impl AppSettings {
             Err(error) => Self {
                 path: None,
                 solver: Default::default(),
+                quick_guide_seen: false,
                 warning: Some(error),
             },
         };
@@ -145,10 +147,34 @@ impl AppSettings {
             .as_ref()
             .map_err(Clone::clone)
             .and_then(SolverPreferences::read);
+        let quick_guide_seen = document
+            .as_ref()
+            .ok()
+            .and_then(|doc| doc.get("ui"))
+            .and_then(|ui| ui.get("quick_guide_seen"))
+            .and_then(Item::as_bool)
+            .unwrap_or(false);
         Self {
             path: Some(path),
             warning: solver.as_ref().err().cloned(),
             solver: solver.unwrap_or_default(),
+            quick_guide_seen,
+        }
+    }
+
+    pub(crate) fn quick_guide_seen(&self) -> bool {
+        self.quick_guide_seen
+    }
+
+    pub(crate) fn mark_quick_guide_seen(&mut self) {
+        if self.quick_guide_seen {
+            return;
+        }
+        self.quick_guide_seen = true;
+        if let Some(path) = &self.path
+            && let Err(error) = save_quick_guide_seen(path)
+        {
+            self.warning = Some(error);
         }
     }
 
@@ -242,6 +268,16 @@ fn save_preferences(path: &Path, settings: &SolverPreferences) -> Result<(), Str
     write_document(path, &doc)
 }
 
+fn save_quick_guide_seen(path: &Path) -> Result<(), String> {
+    let mut doc = read_document(path)?;
+    if doc.get("ui").is_none() {
+        doc["ui"] = Item::Table(Default::default());
+    }
+    let ui = doc["ui"].as_table_like_mut().ok_or("[ui] must be a TOML table")?;
+    ui.insert("quick_guide_seen", value(true));
+    write_document(path, &doc)
+}
+
 fn write_document(path: &Path, doc: &DocumentMut) -> Result<(), String> {
     let parent = path
         .parent()
@@ -308,6 +344,75 @@ mod tests {
             Some("touchpad_space")
         );
         assert_eq!(document["navigation"]["custom"].as_str(), Some("keep"));
+    }
+
+    #[test]
+    fn quick_guide_can_be_dismissed_and_reopened_and_remembers_first_use() {
+        use crate::ButtonInteraction;
+        use crate::quick_guide::{self, GuidePanel, QuickGuide};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bevyistr.toml");
+        std::fs::write(&path, "[frontistr]\nmpi_ranks = 8\n[ui]\ncustom = 'keep'\n").unwrap();
+
+        let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
+        let settings = AppSettings::load(path.clone());
+        app.insert_resource(QuickGuide::on_startup(&settings, true))
+            .insert_resource(settings)
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn(Node::default()).with_children(|parent| {
+                    quick_guide::spawn_launcher(parent);
+                    quick_guide::spawn_panel(parent);
+                });
+            })
+            .add_systems(Update, quick_guide::update);
+        app.update();
+
+        let panel = app
+            .world_mut()
+            .query_filtered::<Entity, With<GuidePanel>>()
+            .single(app.world())
+            .unwrap();
+        let named = |app: &mut App, label: &str| {
+            app.world_mut()
+                .query::<(Entity, &Name)>()
+                .iter(app.world())
+                .find_map(|(entity, name)| (name.as_str() == label).then_some(entity))
+                .unwrap()
+        };
+        let dismiss = named(&mut app, "QuickGuideDismiss");
+        let launcher = named(&mut app, "QuickGuideLauncher");
+        let display = |app: &App| app.world().get::<Node>(panel).unwrap().display;
+
+        assert_eq!(display(&app), Display::None);
+        let settings = AppSettings::load(path.clone());
+        app.insert_resource(QuickGuide::on_startup(&settings, false));
+        app.update();
+        assert_eq!(display(&app), Display::Flex);
+
+        app.world_mut()
+            .entity_mut(dismiss)
+            .insert(ButtonInteraction::Pressed);
+        app.update();
+        assert_eq!(display(&app), Display::None);
+
+        let settings = AppSettings::load(path.clone());
+        assert!(settings.quick_guide_seen());
+        assert_eq!(settings.solver.mpi_ranks, 8);
+        assert_eq!(
+            read_document(&path).unwrap()["ui"]["custom"].as_str(),
+            Some("keep")
+        );
+        app.insert_resource(QuickGuide::on_startup(&settings, false));
+        app.update();
+        assert_eq!(display(&app), Display::None);
+
+        app.world_mut()
+            .entity_mut(launcher)
+            .insert(ButtonInteraction::Pressed);
+        app.update();
+        assert_eq!(display(&app), Display::Flex);
     }
 
     #[test]
