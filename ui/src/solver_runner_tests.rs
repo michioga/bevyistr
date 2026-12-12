@@ -177,7 +177,10 @@ fn unsupported_import_blocks_run_even_with_an_existing_export_target() {
             panic!("blocked import must not open picker")
         })
         .unwrap_err();
-    assert!(error.contains("TYPE=HEAT"));
+    let PrepareInputsError::Validation(report) = error else {
+        panic!("expected an input validation report");
+    };
+    assert!(report.summary(report.issues.len()).contains("TYPE=HEAT"));
     assert!(!dir.path().join("model.cnt").exists());
     assert!(!state.is_running());
 }

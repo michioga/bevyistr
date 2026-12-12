@@ -6,6 +6,7 @@ mod boundary_editor;
 mod button_interaction;
 mod contact_ui;
 mod face_editor;
+mod preflight_ui;
 mod setup_checklist;
 mod surface_group_editor;
 mod layout;
@@ -197,6 +198,8 @@ impl Plugin for UiPlugin {
                 popup_select::reveal_focused_row.after(bevy::ui::UiSystems::Layout),
                 face_editor::reveal_opened_editor.after(bevy::ui::UiSystems::Layout),
                 setup_checklist::update.before(bevy::ui::UiSystems::Layout),
+                preflight_ui::update.before(bevy::ui::UiSystems::Layout),
+                preflight_ui::reveal.after(bevy::ui::UiSystems::Layout),
                 setup_checklist::reveal_settings.after(bevy::ui::UiSystems::Layout),
             ),
         );

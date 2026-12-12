@@ -321,13 +321,15 @@ pub(crate) fn export_button_system(
     for (interaction, mut bg, mut border) in &mut buttons {
         let enabled = !run_state.is_running();
         if enabled && *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
-            let Some(model) = model.as_deref() else {
+            run_state.preflight.clear();
+            let Some(model) = model.as_ref() else {
                 set_export_status(&mut status_query, "Error: no mesh loaded");
                 continue;
             };
             let validation = hecmw::validate_frontistr_project(model, &setup);
             if validation.has_errors() {
-                set_export_status(&mut status_query, &validation.summary(5));
+                run_state.preflight.show(validation, model, &setup);
+                set_export_status(&mut status_query, "Export blocked by input validation.");
                 continue;
             }
 

@@ -19,7 +19,7 @@ pub(crate) enum ChecklistItem {
 }
 
 impl ChecklistItem {
-    fn page(self) -> SidebarPage {
+    pub(crate) fn page(self) -> SidebarPage {
         match self {
             Self::Materials => SidebarPage::Materials,
             Self::BoundaryConditions | Self::Loads => SidebarPage::Loads,

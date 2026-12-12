@@ -836,6 +836,95 @@ fn checklist_contact_opens_definition_and_counts_only_saved_pairs() {
 }
 
 #[test]
+fn blocked_export_and_run_reveal_input_errors_and_link_to_the_editors() {
+    use crate::preflight_ui;
+    use crate::solver_runner::{FrontistrRunState, run_frontistr_button_system};
+    use bevy::{prelude::*, ui::ScrollPosition};
+    use fem_core::SectionKind;
+
+    let mut app = face_editor_app();
+    app.init_resource::<FrontistrRunState>()
+        .init_resource::<MeshLoadStatus>()
+        .add_systems(
+            Update,
+            (
+                crate::project_io::export_button_system,
+                run_frontistr_button_system,
+            )
+                .chain(),
+        )
+        .add_systems(
+            PostUpdate,
+            (preflight_ui::update, preflight_ui::reveal).chain(),
+        );
+    {
+        let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+        for missing_node in 100..107 {
+            setup.add_constraint(0, vec![NodeId(missing_node)], 1, 3, 0.0);
+        }
+        setup.add_section(1, "UNDEFINED_STEEL", None, SectionKind::Solid);
+    }
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Solve;
+    app.update();
+
+    let pane = prepare_face_editor_scroll(&mut app, "PreflightPanel");
+    let panel = named_entity(&mut app, "PreflightPanel");
+    let details = named_entity(&mut app, "PreflightDetails");
+    let materials = named_entity(&mut app, "PreflightMaterials");
+    let constraints = named_entity(&mut app, "PreflightConstraints");
+    let loads = named_entity(&mut app, "PreflightLoads");
+    assert_eq!(
+        app.world().get::<Node>(panel).unwrap().display,
+        Display::None
+    );
+    for action in ["ExportButton", "RunFrontistrButton"] {
+        app.world_mut().get_mut::<ScrollPosition>(pane).unwrap().0.y = 0.0;
+        press_face_editor_button(&mut app, action);
+        assert_eq!(
+            app.world().get::<Node>(panel).unwrap().display,
+            Display::Flex
+        );
+        assert!(app.world().get::<ScrollPosition>(pane).unwrap().0.y > 0.0);
+        let text = &app.world().get::<Text>(details).unwrap().0;
+        assert!(text.contains("BC[7]"));
+        assert!(text.contains("references missing material UNDEFINED_STEEL"));
+        assert_eq!(
+            app.world().get::<Node>(materials).unwrap().display,
+            Display::Flex
+        );
+        assert_eq!(
+            app.world().get::<Node>(constraints).unwrap().display,
+            Display::Flex
+        );
+        assert_eq!(
+            app.world().get::<Node>(loads).unwrap().display,
+            Display::None
+        );
+        assert!(
+            app.world()
+                .resource::<FrontistrRunState>()
+                .project()
+                .is_none()
+        );
+    }
+
+    prepare_face_editor_scroll(&mut app, "SectionDefEgrpRow");
+    press_face_editor_button(&mut app, "PreflightMaterials");
+    assert_eq!(
+        *app.world().resource::<SidebarPage>(),
+        SidebarPage::Materials
+    );
+    assert!(app.world().get::<ScrollPosition>(pane).unwrap().0.y > 0.0);
+    app.world_mut().resource_mut::<AnalysisSetup>().clear();
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Solve;
+    app.update();
+    assert_eq!(
+        app.world().get::<Node>(panel).unwrap().display,
+        Display::None
+    );
+}
+
+#[test]
 fn selected_faces_open_fixed_constraint_editor_and_apply_to_their_nodes() {
     use crate::bc_loads_ui::ActiveLoadEditor;
     use crate::boundary_editor::{ApplyConstraintLabel, BoundaryLoadEditorState};

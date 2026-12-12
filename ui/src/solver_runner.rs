@@ -68,8 +68,21 @@ impl SolverRunPhase {
     }
 }
 
+#[derive(Debug)]
+enum PrepareInputsError {
+    Validation(hecmw::FrontistrValidationReport),
+    Other(String),
+}
+
+impl From<String> for PrepareInputsError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct FrontistrRunState {
+    pub(crate) preflight: crate::preflight_ui::PreflightFeedback,
     executable: PathBuf,
     runtime_environment: RuntimeEnvironment,
     launch_mode: SolverLaunchMode,
@@ -114,6 +127,7 @@ impl Default for FrontistrRunState {
             .filter(|threads| (1..=4096).contains(threads))
             .unwrap_or(1);
         Self {
+            preflight: Default::default(),
             executable,
             runtime_environment: RuntimeEnvironment::detect(),
             launch_mode,
@@ -277,13 +291,13 @@ impl FrontistrRunState {
         setup: &AnalysisSetup,
         stem: &str,
         pick: impl FnOnce(Option<&std::path::Path>) -> Option<PathBuf>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, PrepareInputsError> {
         if self.is_running() {
-            return Err("FrontISTR is already running.".into());
+            return Err(PrepareInputsError::Other("FrontISTR is already running.".into()));
         }
         let validation = hecmw::validate_frontistr_project(model, setup);
         if validation.has_errors() {
-            return Err(validation.summary(5));
+            return Err(PrepareInputsError::Validation(validation));
         }
         let target = match self.project().cloned() {
             Some(target) => target,
@@ -941,7 +955,8 @@ pub(crate) fn run_frontistr_button_system(
     for (interaction, mut background, mut border) in &mut buttons {
         let enabled = !state.is_running();
         if enabled && *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
-            let Some(model) = model.as_deref() else {
+            state.preflight.clear();
+            let Some(model) = model.as_ref() else {
                 state.report_error(
                     SolverRunPhase::Blocked,
                     "Not started: no mesh is loaded.",
@@ -956,7 +971,16 @@ pub(crate) fn run_frontistr_button_system(
             }) {
                 Ok(true) => {}
                 Ok(false) => continue,
-                Err(error) => {
+                Err(PrepareInputsError::Validation(report)) => {
+                    let summary = report.summary(1);
+                    state.preflight.show(report, model, &setup);
+                    state.report_error(
+                        SolverRunPhase::Blocked,
+                        format!("Not started: input validation blocked. See input errors at the top of Solve.\n{summary}"),
+                    );
+                    continue;
+                }
+                Err(PrepareInputsError::Other(error)) => {
                     state.report_error(
                         SolverRunPhase::Blocked,
                         format!("Not started: input preparation blocked.\n{error}"),

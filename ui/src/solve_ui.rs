@@ -97,6 +97,7 @@ pub(crate) fn spawn_solve_ui(parent: &mut ChildSpawnerCommands) {
             TextColor(TEXT_MUTED)
         })
         .insert((ChildOf(section), solve_page, ExportStatusText));
+    crate::preflight_ui::spawn(parent);
     parent
         .commands()
         .spawn_scene(bsn! {
@@ -261,7 +262,8 @@ mod tests {
                 update_analysis_setup_stats_text,
                 export_button_system,
             ),
-        );
+        )
+        .add_systems(PostUpdate, crate::preflight_ui::update);
         app.update();
         let world = app.world_mut();
         let notice = world
@@ -342,7 +344,7 @@ mod tests {
                 .get::<Text>(export_status)
                 .unwrap()
                 .0
-                .contains("Setup compatibility")
+                .contains("input validation")
         );
         assert!(
             !app.world()
