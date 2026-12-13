@@ -2,7 +2,7 @@
 use crate::{ButtonInteraction, InteractionButton};
 use crate::{
     layout::{BUTTON_NORMAL, PANEL_BORDER, SidebarPage, TEXT_MAIN, TEXT_MUTED},
-    result_loading::{MeshInput, ResultInput, ResultLoadTask},
+    result_loading::{LoadProgress, MeshInput, ResultInput, ResultLoadTask},
     result_requests::{ResultRequestId, ResultRequests},
     results_ui::{OpenResultButton, PlaybackState, ResultLoadError, ResultStatsText},
     slider::{SliderId, SliderState, SliderTrack},
@@ -48,6 +48,24 @@ impl ResultOpenState {
         self.frames = frames;
         self.expanding_preview = false;
         self.pending = Some(task);
+    }
+
+    pub(crate) fn pending_load(&self) -> Option<(ResultRequestId, &LoadProgress)> {
+        Some((self.request?, &self.pending.as_ref()?.progress))
+    }
+
+    pub(crate) fn cancel_load(&mut self, request: ResultRequestId) {
+        if self.request == Some(request) && self.pending.is_some() {
+            self.pending = None;
+            self.expanding_preview = false;
+            // The preview and its source path still belong to the displayed scene.
+            self.status = if let Some(preview) = &self.preview_path {
+                let name = preview.file_name().unwrap_or_default().to_string_lossy();
+                format!("Result loading cancelled.\n{name} | Selected frame only.")
+            } else {
+                "Result loading cancelled. Previous display retained.".into()
+            };
+        }
     }
 
     fn expandable_preview(&self, requests: &ResultRequests) -> Option<&Path> {
@@ -391,17 +409,6 @@ pub(crate) fn poll_result_open(
         return;
     };
     let Some(loaded) = task.poll() else {
-        if let Some(progress) = task.progress() {
-            let status = format!(
-                "Loading {} ...\nFrames loaded: {} / {}",
-                state.path.file_name().unwrap_or_default().to_string_lossy(),
-                progress.completed,
-                progress.total
-            );
-            if state.status != status {
-                state.status = status;
-            }
-        }
         return;
     };
     state.pending = None;

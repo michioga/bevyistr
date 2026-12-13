@@ -1,6 +1,6 @@
 //! Standalone VTK result geometry, never installed into the pre-model.
 use crate::result_series::{
-    FrameSelection, detect_result_series, read_ordered_frames, selected_vtk_frame,
+    FrameProgress, FrameSelection, detect_result_series, read_ordered_frames, selected_vtk_frame,
 };
 use crate::vtk_partitions::PieceGeometry;
 use crate::vtu::{VtuPiece, attr_value, parse_vtu_piece, section};
@@ -229,12 +229,24 @@ pub fn load_scene_frames(
     selection: FrameSelection,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<ResultScene, String> {
+    try_load_scene_frames(path, selection, |frame| {
+        progress(frame.completed, frame.total);
+        Ok(())
+    })
+}
+
+/// As in [load_scene_frames], but a progress error stops further batches
+/// without returning a partial scene.
+pub fn try_load_scene_frames(
+    path: &Path,
+    selection: FrameSelection,
+    mut progress: impl FnMut(FrameProgress) -> Result<(), String>,
+) -> Result<ResultScene, String> {
     let files = match selection {
         FrameSelection::All => detect_result_series(path),
         FrameSelection::Selected => vec![selected_vtk_frame(path)],
     };
-    let total = files.len();
-    progress(0, total);
+    progress(FrameProgress::at(&files, 0))?;
     let mut scene: Option<ResultScene> = None;
     read_ordered_frames(
         &files,
@@ -280,8 +292,7 @@ pub fn load_scene_frames(
                 }
                 scene = Some(ResultScene { model, steps });
             }
-            progress(index + 1, total);
-            Ok(())
+            progress(FrameProgress::at(&files, index + 1))
         },
     )?;
     scene.ok_or("No result steps".into())

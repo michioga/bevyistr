@@ -1,6 +1,9 @@
 //! Result I/O and worker completion, independent of dialogs and ECS/UI updates.
 use fem_core::{FemMesh, FemModel};
-use hecmw::{result_series::FrameSelection, vtk_scene::ResultScene};
+use hecmw::{
+    result_series::{FrameProgress, FrameSelection},
+    vtk_scene::ResultScene,
+};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
@@ -8,10 +11,24 @@ use std::{
 
 pub(crate) type Loaded = Result<ResultScene, String>;
 
-#[derive(Clone, Copy)]
-pub(crate) struct FrameProgress {
-    pub completed: usize,
-    pub total: usize,
+/// The UI owns the slot. A worker holds only a weak reference, so cancellation
+/// and supersession both stop the reader at the next progress callback.
+#[derive(Default)]
+pub(crate) struct LoadProgress(Arc<Mutex<Option<FrameProgress>>>);
+
+impl LoadProgress {
+    pub fn reporter(&self) -> impl FnMut(FrameProgress) -> Result<(), String> + use<> {
+        let reader = Arc::downgrade(&self.0);
+        move |frame| {
+            let slot = reader.upgrade().ok_or("Result loading cancelled")?;
+            *slot.lock().map_err(|_| "Result progress unavailable")? = Some(frame);
+            Ok(())
+        }
+    }
+
+    pub fn current(&self) -> Option<FrameProgress> {
+        *self.0.lock().ok()?
+    }
 }
 
 pub(crate) enum MeshInput {
@@ -34,13 +51,16 @@ pub(crate) enum ResultInput {
 impl ResultInput {
     #[cfg(test)]
     pub fn load(self) -> Loaded {
-        self.load_with_progress(|_, _| {})
+        self.load_with_progress(|_| Ok(()))
     }
 
-    fn load_with_progress(self, progress: impl FnMut(usize, usize)) -> Loaded {
+    fn load_with_progress(
+        self,
+        progress: impl FnMut(FrameProgress) -> Result<(), String>,
+    ) -> Loaded {
         match self {
             Self::Vtk { path, frames } => {
-                hecmw::vtk_scene::load_scene_frames(&path, frames, progress)
+                hecmw::vtk_scene::try_load_scene_frames(&path, frames, progress)
             }
             Self::WithMesh { path, mesh, frames } => {
                 let mesh = match mesh {
@@ -59,7 +79,9 @@ impl ResultInput {
                     )
                     .map_err(|e| e.to_string())?
                 } else {
-                    hecmw::result_series::load_mesh_result_frames(&path, &mesh, frames, progress)?
+                    hecmw::result_series::try_load_mesh_result_frames(
+                        &path, &mesh, frames, progress,
+                    )?
                 };
                 Ok(ResultScene {
                     model: FemModel::single_mesh("Result mesh", mesh),
@@ -72,22 +94,18 @@ impl ResultInput {
 
 pub(crate) struct ResultLoadTask {
     receiver: Mutex<mpsc::Receiver<Loaded>>,
-    progress: Arc<Mutex<Option<FrameProgress>>>,
+    pub progress: LoadProgress,
 }
 
 impl ResultLoadTask {
     pub fn spawn(input: ResultInput) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
-        let progress = Arc::new(Mutex::new(None));
-        let worker_progress = Arc::clone(&progress);
+        let progress = LoadProgress::default();
+        let report = progress.reporter();
         std::thread::Builder::new()
             .name("bevyistr-result-reader".into())
             .spawn(move || {
-                let loaded = input.load_with_progress(|completed, total| {
-                    if let Ok(mut progress) = worker_progress.lock() {
-                        *progress = Some(FrameProgress { completed, total });
-                    }
-                });
+                let loaded = input.load_with_progress(report);
                 let _ = tx.send(loaded);
             })
             .map_err(|e| format!("Could not start result reader: {e}"))?;
@@ -95,10 +113,6 @@ impl ResultLoadTask {
             receiver: Mutex::new(rx),
             progress,
         })
-    }
-
-    pub fn progress(&self) -> Option<FrameProgress> {
-        *self.progress.lock().ok()?
     }
 
     /// None means still loading. Every terminal reply is validated before the
@@ -121,7 +135,7 @@ impl ResultLoadTask {
     pub(crate) fn from_receiver(receiver: mpsc::Receiver<Loaded>) -> Self {
         Self {
             receiver: Mutex::new(receiver),
-            progress: Arc::new(Mutex::new(None)),
+            progress: LoadProgress::default(),
         }
     }
 }

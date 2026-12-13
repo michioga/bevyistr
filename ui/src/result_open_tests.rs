@@ -293,6 +293,8 @@ fn full_series_button_expands_vtu_and_multipart_pvtu_previews() {
 
 fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index: usize) {
     use crate::playback_controls::{self, Action};
+    use crate::result_load_panel::{self, CancelResultLoad, ResultLoadPanel};
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::AssetPlugin, scene::ScenePlugin, ui::InteractionDisabled};
 
     let mut app = App::new();
@@ -303,6 +305,7 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
         bevy::ui_widgets::ButtonPlugin,
     ))
     .init_resource::<ResultOpenState>()
+    .init_resource::<crate::solve_results_ui::SolveResultsState>()
     .init_resource::<ResultRequests>()
     .init_resource::<ResultLoadError>()
     .init_resource::<ResultGeometry>()
@@ -315,12 +318,15 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
         commands.spawn(Node::default()).with_children(|panel| {
             spawn(panel);
             playback_controls::spawn(panel);
+            result_load_panel::spawn(panel);
         });
     })
     .add_systems(
         Update,
         (
+            result_load_panel::cancel,
             poll_result_open,
+            result_load_panel::sync,
             sync_load_full_series,
             crate::results_ui::apply_slider_to_results,
             crate::results_ui::update_result_stats_text,
@@ -364,6 +370,7 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
         Display::None
     );
 
+    let preview_name = path.file_name().unwrap().to_string_lossy().into_owned();
     let preview = ResultLoadTask::spawn(input).unwrap();
     app.world_mut()
         .resource_scope(|world, mut requests: Mut<ResultRequests>| {
@@ -407,6 +414,30 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
         .revision;
     crate::widget_test_input::click(app.world_mut(), button);
     assert!(app.world().resource::<ResultOpenState>().pending.is_some());
+
+    // Present the pending request before polling so even a fully queued reply
+    // races deterministically with the user's cancellation.
+    let world = app.world_mut();
+    world.run_system_once(result_load_panel::sync).unwrap();
+    let panel = world.query_filtered::<Entity, With<ResultLoadPanel>>().single(world).unwrap();
+    let cancel = world.query_filtered::<Entity, With<CancelResultLoad>>().single(world).unwrap();
+    assert_eq!(world.get::<Node>(panel).unwrap().display, Display::Flex);
+    *world.get_mut::<ButtonInteraction>(cancel).unwrap() = ButtonInteraction::Pressed;
+    app.update();
+    let world = app.world_mut();
+    let state = world.resource::<ResultOpenState>();
+    assert!(state.pending.is_none());
+    assert!(state.status.contains("cancelled"));
+    assert!(state.status.contains(&preview_name));
+    assert!(world.resource::<ResultLoadError>().0.is_none());
+    assert_eq!(world.get::<Node>(panel).unwrap().display, Display::None);
+    assert_eq!(world.get::<Node>(button).unwrap().display, Display::Flex);
+    let results = world.resource::<FemResultSet>();
+    assert!(results.by_mesh.iter().all(|frames| frames.len() == 1));
+    assert_eq!(results.active.as_ref().unwrap().step_index, 0);
+    assert_eq!(world.resource::<crate::project_io::CameraFitRequest>().revision, fit);
+    *world.get_mut::<ButtonInteraction>(cancel).unwrap() = ButtonInteraction::None;
+    crate::widget_test_input::click(world, button);
     finish_reading(&mut app);
     assert_eq!(
         app.world().get::<Node>(button).unwrap().display,

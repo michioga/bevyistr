@@ -2,6 +2,7 @@
 //! remain on disk, but are never silently mixed into this run's timeline.
 use fem_core::{ElementId, NodeId, StepResult};
 use hecmw::distributed_nodes::{read_partition_owners, read_partitioned_step};
+use hecmw::result_series::FrameProgress;
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
@@ -14,14 +15,6 @@ struct Stamp {
     modified: SystemTime,
 }
 type Snapshot = BTreeMap<(u32, u16), (PathBuf, Stamp)>;
-
-/// A frame includes all ranks and all parts. Step numbers may be sparse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RunFrameProgress {
-    pub completed: usize,
-    pub total: usize,
-    pub reading_step: Option<u32>,
-}
 
 #[derive(Clone)]
 pub(crate) struct RunResultSource {
@@ -185,7 +178,7 @@ impl RunResultSource {
         parts: &[Vec<NodeId>],
         elements: &[Vec<ElementId>],
         used_nodes: Option<&[HashSet<NodeId>]>,
-        mut report: impl FnMut(RunFrameProgress) -> Result<(), String>,
+        mut report: impl FnMut(FrameProgress) -> Result<(), String>,
     ) -> Result<Vec<Vec<StepResult>>, String> {
         if parts.iter().all(Vec::is_empty) {
             return Err("No model nodes for these results".into());
@@ -229,7 +222,7 @@ impl RunResultSource {
         let mut by_mesh: Vec<Vec<StepResult>> = parts.iter().map(|_| Vec::new()).collect();
         let total = steps.len();
         for (completed, step) in steps.into_iter().enumerate() {
-            report(RunFrameProgress { completed, total, reading_step: Some(step) })?;
+            report(FrameProgress { completed, total, reading_step: Some(step) })?;
             let paths = (0..self.ranks).map(|rank| {
                 let (path, expected) = fresh.get(&(step, rank))
                     .ok_or_else(|| format!("Step {step}: missing/unchanged result for MPI rank {rank}. No partial result was loaded."))?;
@@ -249,7 +242,7 @@ impl RunResultSource {
                 results.push(result.map_err(|e| format!("Step {step}, part {}: {e}", mi + 1))?);
             }
         }
-        report(RunFrameProgress { completed: total, total, reading_step: None })?;
+        report(FrameProgress { completed: total, total, reading_step: None })?;
         // A second writer must not turn a completed scan into mixed data.
         for (path, expected) in fresh.values().chain(partition_stamps.iter()) {
             if &stamp(path)? != expected {

@@ -2,8 +2,8 @@
 //! loading in the background; the Solve button remains available to reopen.
 use crate::{ButtonInteraction, InteractionButton};
 use crate::{
-    layout::{ChildSceneExt, SidebarPage},
-    run_results::RunFrameProgress,
+    layout::SidebarPage,
+    result_loading::LoadProgress,
     result_requests::{ResultRequestId, ResultRequests},
     results_ui::PlaybackState,
     slider::{SliderId, SliderState, SliderTrack},
@@ -13,7 +13,7 @@ use crate::ui_font::{ButtonIcon, button_icon_scene, button_text_scene};
 use bevy::prelude::*;
 use fem_core::{FemModel, FemModelVersion, FemResultSet, NodeId, StepResult};
 use std::sync::{
-    Arc, Mutex,
+    Mutex,
     mpsc::{self, Receiver, TryRecvError},
 };
 use visualization::{ContourSettings, VisualizationSettings};
@@ -24,13 +24,26 @@ struct Pending {
     run_id: u64,
     version: u64,
     receiver: Mutex<Receiver<Loaded>>,
-    progress: Arc<Mutex<Option<RunFrameProgress>>>,
+    progress: LoadProgress,
 }
 #[derive(Resource, Default)]
 pub(crate) struct SolveResultsState {
     pending: Option<Pending>,
     pub(crate) status: String,
     last_run: Option<u64>,
+}
+
+impl SolveResultsState {
+    pub(crate) fn pending_load(&self) -> Option<(ResultRequestId, &LoadProgress)> {
+        self.pending.as_ref().map(|task| (task.request, &task.progress))
+    }
+
+    pub(crate) fn cancel_load(&mut self, request: ResultRequestId) {
+        if self.pending.as_ref().is_some_and(|task| task.request == request) {
+            self.pending = None;
+            self.status = "Result loading cancelled. Use the button above to retry.".into();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -89,99 +102,6 @@ pub(crate) fn spawn_results_handoff(panel: &mut ChildSpawnerCommands) {
         .insert((ChildOf(parent), RunResultsText));
 }
 
-#[derive(Component, FromTemplate)]
-pub(crate) struct RunLoadPanel;
-#[derive(Component, FromTemplate)]
-pub(crate) struct RunLoadText;
-#[derive(Component, FromTemplate)]
-pub(crate) struct CancelRunLoad;
-
-pub(crate) fn spawn_run_load_panel(parent: &mut ChildSpawnerCommands) {
-    parent.spawn_scene(bsn! {
-        RunLoadPanel
-        Node {
-            display: Display::None,
-            flex_shrink: 0.0,
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(px(12.0), px(8.0)),
-            row_gap: px(6.0),
-        }
-        BackgroundColor(Color::srgb(0.07, 0.13, 0.16))
-        Children [
-            RunLoadText
-            Text::new("")
-            TextFont { font_size: FontSize::Px(11.0) }
-            TextColor(Color::srgb(0.80, 0.92, 0.97))
-            --
-            InteractionButton
-            CancelRunLoad
-            Node {
-                height: px(26.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border: UiRect::all(px(1.0)),
-                border_radius: BorderRadius::all(px(4.0)),
-            }
-            BackgroundColor(Color::srgb(0.10, 0.12, 0.14))
-            BorderColor::all(Color::srgb(0.34, 0.40, 0.44))
-            Children [
-                @button_text_scene("Cancel Result Load", 11.0, Color::WHITE)
-            ]
-        ]
-    });
-}
-
-fn progress_label(progress: Option<RunFrameProgress>) -> String {
-    let Some(RunFrameProgress { completed, total, reading_step }) = progress else {
-        return "Preparing analysis results...".into();
-    };
-    let phase = match reading_step {
-        Some(step) => format!("Reading step {step}"),
-        None => "Checking result files...".into(),
-    };
-    let percent = completed * 100 / total;
-    format!("Analysis results: {completed} / {total} frames ({percent}%)\n{phase}")
-}
-
-#[test]
-fn progress_distinguishes_frame_count_from_step_number_and_final_check() {
-    let mut frame = RunFrameProgress { completed: 1, total: 2, reading_step: Some(10) };
-    let reading = progress_label(Some(frame));
-    assert!(reading.contains("1 / 2 frames (50%)"));
-    assert!(reading.contains("Reading step 10"));
-    frame.completed = 2;
-    frame.reading_step = None;
-    let checking = progress_label(Some(frame));
-    assert!(checking.contains("2 / 2 frames (100%)"));
-    assert!(checking.contains("Checking result files"));
-}
-
-pub(crate) fn sync_run_load_panel(
-    state: Res<SolveResultsState>,
-    mut panels: Query<&mut Node, With<RunLoadPanel>>,
-    mut labels: Query<&mut Text, With<RunLoadText>>,
-    mut buttons: Query<(&ButtonInteraction, &mut BackgroundColor), With<CancelRunLoad>>,
-) {
-    let display = if state.pending.is_some() { Display::Flex } else { Display::None };
-    for mut node in &mut panels {
-        if node.display != display {
-            node.display = display;
-        }
-    }
-    let Some(pending) = &state.pending else { return };
-    let progress = *pending.progress.lock().unwrap();
-    for mut text in &mut labels {
-        text.set_if_neq(Text::new(progress_label(progress)));
-    }
-    for (interaction, mut background) in &mut buttons {
-        background.set_if_neq(BackgroundColor(if *interaction == ButtonInteraction::Hovered {
-            Color::srgb(0.18, 0.26, 0.30)
-        } else {
-            Color::srgb(0.10, 0.12, 0.14)
-        }));
-    }
-}
-
 fn queue_results_load(
     source: &crate::run_results::RunResultSource,
     model: &FemModel,
@@ -210,10 +130,8 @@ fn queue_results_load(
         .collect();
     let run_id = source.id;
     let (tx, rx) = mpsc::channel();
-    // Only the pending request owns the progress slot. Dropping it also stops
-    // superseded workers at the next frame boundary, without joining on Update.
-    let progress = Arc::new(Mutex::new(None));
-    let worker_progress = Arc::downgrade(&progress);
+    let progress = LoadProgress::default();
+    let report = progress.reporter();
     state.pending = Some(Pending {
         progress,
         request: requests.begin(),
@@ -223,11 +141,7 @@ fn queue_results_load(
     });
     state.status = "Loading this run's results...".into();
     std::thread::spawn(move || {
-        let loaded = source.load_with_mesh_ids(&parts, &elements, Some(&used_nodes), |frame| {
-            let slot = worker_progress.upgrade().ok_or("Result loading cancelled")?;
-            *slot.lock().unwrap() = Some(frame);
-            Ok(())
-        });
+        let loaded = source.load_with_mesh_ids(&parts, &elements, Some(&used_nodes), report);
         let _ = tx.send(loaded);
     });
 }
@@ -240,13 +154,7 @@ pub(crate) fn open_run_results_system(
     mut requests: ResMut<ResultRequests>,
     mut buttons: Query<(Ref<ButtonInteraction>, &mut BackgroundColor), With<OpenRunResultsButton>>,
     mut labels: Query<&mut Text, With<RunResultsText>>,
-    cancel: Query<&ButtonInteraction, (With<CancelRunLoad>, Changed<ButtonInteraction>)>,
 ) {
-    // Cancel the displayed request before polling a ready reply or queuing a new run.
-    if state.pending.is_some() && cancel.iter().any(|i| *i == ButtonInteraction::Pressed) {
-        state.pending = None;
-        state.status = "Result loading cancelled. Use the button above to retry.".into();
-    }
     let source = run.completed_results();
     let id = source.map(|s| s.id);
     let new_run = state.last_run != id;

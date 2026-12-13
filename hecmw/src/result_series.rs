@@ -144,6 +144,25 @@ pub enum FrameSelection {
     Selected,
 }
 
+/// Counts validated frames, including all MPI ranks or VTK pieces in each.
+/// Parallel readers report the first outstanding step in timeline order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameProgress {
+    pub completed: usize,
+    pub total: usize,
+    pub reading_step: Option<u32>,
+}
+
+impl FrameProgress {
+    pub(crate) fn at<T>(frames: &[(u32, T)], completed: usize) -> Self {
+        Self {
+            completed,
+            total: frames.len(),
+            reading_step: frames.get(completed).map(|frame| frame.0),
+        }
+    }
+}
+
 /// Decode a few frames concurrently and commit them in timeline order.
 pub(crate) fn read_ordered_frames<F: Sync, T: Send>(
     frames: &[F],
@@ -194,6 +213,20 @@ pub fn load_mesh_result_frames(
     selection: FrameSelection,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<Vec<fem_core::StepResult>, String> {
+    try_load_mesh_result_frames(path, mesh, selection, |frame| {
+        progress(frame.completed, frame.total);
+        Ok(())
+    })
+}
+
+/// As in [load_mesh_result_frames], but a progress error stops further batches
+/// and discards the partial series. Already started reads may finish.
+pub fn try_load_mesh_result_frames(
+    path: &Path,
+    mesh: &fem_core::FemMesh,
+    selection: FrameSelection,
+    mut progress: impl FnMut(FrameProgress) -> Result<(), String>,
+) -> Result<Vec<fem_core::StepResult>, String> {
     if let Some(steps) = load_distributed_series(path, mesh, selection, &mut progress)? {
         return Ok(steps);
     }
@@ -204,9 +237,8 @@ pub fn load_mesh_result_frames(
     if files.windows(2).any(|p| p[0].0 == p[1].0) {
         return Err("Ambiguous duplicate result steps".into());
     }
-    let total = files.len();
-    progress(0, total);
-    let mut steps = Vec::with_capacity(total);
+    progress(FrameProgress::at(&files, 0))?;
+    let mut steps = Vec::with_capacity(files.len());
     read_ordered_frames(
         &files,
         |(number, file)| {
@@ -237,8 +269,7 @@ pub fn load_mesh_result_frames(
         },
         |index, step| {
             steps.push(step);
-            progress(index + 1, total);
-            Ok(())
+            progress(FrameProgress::at(&files, index + 1))
         },
     )?;
     Ok(steps)
@@ -251,7 +282,7 @@ fn load_distributed_series(
     path: &Path,
     mesh: &fem_core::FemMesh,
     selection: FrameSelection,
-    progress: &mut impl FnMut(usize, usize),
+    progress: &mut impl FnMut(FrameProgress) -> Result<(), String>,
 ) -> Result<Option<Vec<fem_core::StepResult>>, String> {
     let Some((Pattern::Native { base }, step)) = path
         .file_name()
@@ -357,12 +388,11 @@ fn load_distributed_series(
         return Err(format!("No MPI result set for selected step {step}"));
     }
     let count = ranks.len();
-    let total = frames.len();
-    progress(0, total);
+    let frames: Vec<_> = frames.into_iter().collect();
+    progress(FrameProgress::at(&frames, 0))?;
     let owners =
         crate::distributed_nodes::read_partition_owners(&ranks.into_values().collect::<Vec<_>>())?;
-    let frames: Vec<_> = frames.into_iter().collect();
-    let mut steps = Vec::with_capacity(total);
+    let mut steps = Vec::with_capacity(frames.len());
     read_ordered_frames(
         &frames,
         |(number, paths)| {
@@ -379,8 +409,7 @@ fn load_distributed_series(
         },
         |index, step| {
             steps.push(step);
-            progress(index + 1, total);
-            Ok(())
+            progress(FrameProgress::at(&frames, index + 1))
         },
     )?;
     Ok(Some(steps))

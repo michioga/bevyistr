@@ -319,7 +319,7 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                         .insert(UiInputCapture)
                         .with_children(|inspector| {
                             crate::solve_ui::spawn_import_warning(inspector);
-                            crate::solve_results_ui::spawn_run_load_panel(inspector);
+                            crate::result_load_panel::spawn(inspector);
                             inspector.spawn_scene(bsn! {
                                 Node {
                                     flex_grow: 1.0,

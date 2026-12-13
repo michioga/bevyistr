@@ -123,6 +123,24 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
         };
         assert_eq!(*values, (13..21).map(|n| n as f32).collect::<Vec<_>>());
     }
+    // Stop accepting frames even when several have already been decoded in parallel.
+    let mut reader = Some(LoadProgress::default());
+    let mut report = reader.as_ref().unwrap().reporter();
+    let mut calls = Vec::new();
+    let cancelled = ResultInput::WithMesh {
+        path: path.clone(),
+        mesh: MeshInput::Current(mesh.clone()),
+        frames: FrameSelection::All,
+    }
+    .load_with_progress(|frame| {
+        calls.push((frame.completed, frame.reading_step));
+        report(frame)?;
+        reader.take();
+        Ok(())
+    });
+    assert_eq!(calls, [(0, Some(2)), (1, Some(10))]);
+    assert_eq!(cancelled.err().unwrap(), "Result loading cancelled");
+
     // A bad later frame must fail the whole request, not return a partial series.
     std::fs::write(dir.path().join("job.res.0.10"), "truncated").unwrap();
     assert!(
@@ -140,9 +158,12 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
         mesh: MeshInput::Current(mesh.clone()),
         frames: FrameSelection::Selected,
     }
-    .load_with_progress(|done, total| progress.push((done, total)))
+    .load_with_progress(|frame| {
+        progress.push((frame.completed, frame.total, frame.reading_step));
+        Ok(())
+    })
     .unwrap();
-    assert_eq!(progress, [(0, 1), (1, 1)]);
+    assert_eq!(progress, [(0, 1, Some(2)), (1, 1, None)]);
     assert_eq!(selected.steps[0].len(), 1);
     assert_eq!(selected.steps[0][0].step, 2);
     assert!(
@@ -182,6 +203,15 @@ fn vtk_worker_loads_geometry_without_a_pre_model_and_reports_bad_files() {
         loaded.steps[0].iter().map(|s| s.step).collect::<Vec<_>>(),
         [2, 10]
     );
+    let cancelled = ResultInput::Vtk { path: path.clone(), frames: FrameSelection::All }
+        .load_with_progress(|frame| {
+            if frame.completed == 1 {
+                assert_eq!(frame.reading_step, Some(10));
+                return Err("cancelled".into());
+            }
+            Ok(())
+        });
+    assert_eq!(cancelled.err().unwrap(), "cancelled");
     std::fs::write(&path, "broken VTU").unwrap();
     assert!(
         ResultInput::Vtk { path, frames: FrameSelection::All }

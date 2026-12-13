@@ -26,6 +26,7 @@ mod quick_guide;
 mod results_ui;
 mod result_open;
 mod result_loading;
+mod result_load_panel;
 mod result_requests;
 mod result_menu;
 mod result_range_ui;
@@ -641,7 +642,10 @@ impl Plugin for UiPlugin {
         // Group 4: UI rebuild + toggles (≤10 systems)
         app.add_systems(Update, (
             solve_results_ui::open_run_results_system.after(poll_frontistr_process_system),
-            solve_results_ui::sync_run_load_panel.after(solve_results_ui::poll_run_results_system),
+            result_load_panel::cancel.before(solve_results_ui::open_run_results_system),
+            result_load_panel::sync
+                .after(solve_results_ui::poll_run_results_system)
+                .after(result_open::poll_result_open),
             solve_results_ui::poll_run_results_system
                 .after(solve_results_ui::open_run_results_system)
                 .after(open_result_button_system)

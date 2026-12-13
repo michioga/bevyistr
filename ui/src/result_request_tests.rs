@@ -91,28 +91,28 @@ fn configure(app: &mut App, manual_first: bool) {
 
 #[test]
 fn cancel_beats_a_ready_reply_and_allows_reopening_the_same_run() {
-    use crate::solve_results_ui::{
-        CancelRunLoad, RunLoadPanel, RunLoadText, spawn_run_load_panel, sync_run_load_panel,
-    };
+    use crate::result_load_panel::{self, CancelResultLoad, ResultLoadPanel, ResultLoadText};
 
     let (_dir, mut app, reopen, slider) = fixture(SolverRunPhase::Succeeded);
     crate::widget_test_input::enable_bsn(&mut app);
+    app.init_resource::<ResultOpenState>();
+    app.add_systems(Update, result_load_panel::cancel.before(open_run_results_system));
     app.add_systems(Startup, |mut commands: Commands| {
-        commands.spawn(Node::default()).with_children(spawn_run_load_panel);
+        commands.spawn(Node::default()).with_children(result_load_panel::spawn);
     });
     app.add_systems(
         Update,
-        (poll_run_results_system, sync_run_load_panel)
+        (poll_run_results_system, result_load_panel::sync)
             .chain()
             .after(open_run_results_system),
     );
     let ready = analysis_request(&mut app);
     app.update();
-    let panel = app.world_mut().query_filtered::<Entity, With<RunLoadPanel>>()
+    let panel = app.world_mut().query_filtered::<Entity, With<ResultLoadPanel>>()
         .single(app.world()).unwrap();
-    let cancel = app.world_mut().query_filtered::<Entity, With<CancelRunLoad>>()
+    let cancel = app.world_mut().query_filtered::<Entity, With<CancelResultLoad>>()
         .single(app.world()).unwrap();
-    let label = app.world_mut().query_filtered::<&Text, With<RunLoadText>>()
+    let label = app.world_mut().query_filtered::<&Text, With<ResultLoadText>>()
         .single(app.world()).unwrap();
     assert_eq!(app.world().get::<Node>(panel).unwrap().display, Display::Flex);
     assert!(label.0.contains("Preparing"));
@@ -133,6 +133,51 @@ fn cancel_beats_a_ready_reply_and_allows_reopening_the_same_run() {
     assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Results);
     assert_eq!(app.world().resource::<FemResultSet>().by_mesh[0][1].step, 10);
     assert_eq!(app.world().get::<Node>(panel).unwrap().display, Display::None);
+}
+
+#[test]
+fn external_cancel_only_discards_the_request_shown_on_the_panel() {
+    use crate::result_load_panel::{self, CancelResultLoad, ResultLoadText};
+    use hecmw::result_series::FrameProgress;
+
+    for replace_request in [false, true] {
+        let (_dir, mut app, _, _) = fixture(SolverRunPhase::Failed);
+        configure(&mut app, false);
+        crate::widget_test_input::enable_bsn(&mut app);
+        app.add_systems(Startup, |mut commands: Commands| {
+            commands.spawn(Node::default()).with_children(result_load_panel::spawn);
+        });
+        app.add_systems(Update, (
+            result_load_panel::cancel.before(open_run_results_system),
+            result_load_panel::sync.after(poll_result_open).after(poll_run_results_system),
+        ));
+
+        let ready = manual_request(&mut app);
+        let (_, progress) = app.world().resource::<ResultOpenState>().pending_load().unwrap();
+        let mut report = progress.reporter();
+        let frame = FrameProgress { completed: 1, total: 2, reading_step: Some(10) };
+        report(frame).unwrap();
+        app.update();
+        let world = app.world_mut();
+        let text = world.query_filtered::<&Text, With<ResultLoadText>>().single(world).unwrap();
+        assert!(text.0.contains("External results: 1 / 2 frames (50%)"));
+        assert!(text.0.contains("Reading step 10"));
+        let cancel = world.query_filtered::<Entity, With<CancelResultLoad>>().single(world).unwrap();
+        *world.get_mut::<ButtonInteraction>(cancel).unwrap() = ButtonInteraction::Pressed;
+        ready.send(Ok(manual_scene())).unwrap();
+        if replace_request {
+            manual_request(&mut app).send(Ok(manual_scene())).unwrap();
+        }
+        app.update();
+
+        assert!(report(frame).is_err());
+        let state = app.world().resource::<ResultOpenState>();
+        assert!(state.pending_load().is_none());
+        assert_eq!(state.status.contains("cancelled"), !replace_request);
+        assert_eq!(app.world().resource::<fem_core::ResultGeometry>().model.is_some(), replace_request);
+        let results = app.world().resource::<FemResultSet>();
+        assert_eq!(results.by_mesh[0][0].step, if replace_request { 7 } else { 99 });
+    }
 }
 
 #[test]
