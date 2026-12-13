@@ -1,6 +1,45 @@
 use super::*;
 use std::sync::mpsc;
 
+#[test]
+fn series_dialog_labels_select_the_requested_range_or_cancel() {
+    use rfd::{MessageButtons, MessageDialogResult};
+
+    let dir = tempfile::tempdir().unwrap();
+    for (first, selected) in [
+        ("job.res.0.2", "job.res.0.4000"),
+        ("job.0002.vtu", "job.4000.vtu"),
+        ("job.0002.pvtu", "job.4000.pvtu"),
+    ] {
+        let path = dir.path().join(selected);
+        std::fs::write(&path, "").unwrap();
+        assert!(select_result_frames(&path, |_, _| panic!("single frame")).is_some_and(
+            |selection| selection == FrameSelection::All
+        ));
+        std::fs::write(dir.path().join(first), "").unwrap();
+        for (clicked, expected) in [
+            (Some(0usize), Some(FrameSelection::Selected)),
+            (Some(1), Some(FrameSelection::All)),
+            (Some(2), None),
+            (None, None),
+        ] {
+            let choice = select_result_frames(&path, |description, buttons| {
+                assert!(description.contains("step 4000"));
+                let MessageButtons::YesNoCancelCustom(single, all, cancel) = buttons else {
+                    panic!("expected explicit frame choices")
+                };
+                let labels = [single, all, cancel];
+                assert_eq!(labels, ["Selected frame only", "Load all 2 frames", "Cancel"]);
+                match clicked {
+                    Some(index) => MessageDialogResult::Custom(labels[index].clone()),
+                    None => MessageDialogResult::Cancel,
+                }
+            });
+            assert!(choice == expected);
+        }
+    }
+}
+
 fn queued_state(
     path: &str,
     receiver: mpsc::Receiver<crate::result_loading::Loaded>,

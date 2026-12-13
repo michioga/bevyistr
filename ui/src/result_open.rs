@@ -279,6 +279,19 @@ fn is_vtk_result(path: &Path) -> bool {
 }
 
 fn choose_result_frames(path: &Path) -> Option<FrameSelection> {
+    select_result_frames(path, |description, buttons| {
+        rfd::MessageDialog::new()
+            .set_title("Open result series")
+            .set_description(description)
+            .set_buttons(buttons)
+            .show()
+    })
+}
+
+fn select_result_frames(
+    path: &Path,
+    ask: impl FnOnce(String, rfd::MessageButtons) -> rfd::MessageDialogResult,
+) -> Option<FrameSelection> {
     let Some(step) = selected_step_number(path) else {
         return Some(FrameSelection::All);
     };
@@ -287,20 +300,14 @@ fn choose_result_frames(path: &Path) -> Option<FrameSelection> {
         return Some(FrameSelection::All);
     }
 
-    let selected = "Selected frame";
-    let all = LOAD_FULL_SERIES_LABEL;
-    let choice = rfd::MessageDialog::new()
-        .set_title("Open result series")
-        .set_description(format!(
-            "Selected frame: view output {step} only.\n{all}: load {count} frames for playback."
-        ))
-        .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
-            selected.into(),
-            all.into(),
-            "Cancel".into(),
-        ))
-        .show();
+    let selected = "Selected frame only";
+    let all = format!("Load all {count} frames");
+    let choice = ask(
+        format!("Open just the selected frame (step {step}) or load all {count} frames for playback?"),
+        rfd::MessageButtons::YesNoCancelCustom(selected.into(), all.clone(), "Cancel".into()),
+    );
     match choice {
+        // Hosts without custom label support return the standard button IDs.
         rfd::MessageDialogResult::Yes => Some(FrameSelection::Selected),
         rfd::MessageDialogResult::No => Some(FrameSelection::All),
         rfd::MessageDialogResult::Custom(name) if name == selected => Some(FrameSelection::Selected),

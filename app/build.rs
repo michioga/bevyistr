@@ -3,6 +3,7 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/bevyistr.png");
+    println!("cargo:rerun-if-changed=assets/bevyistr.manifest");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-env-changed=WINDRES");
@@ -29,11 +30,15 @@ fn main() {
     let numeric = ["MAJOR", "MINOR", "PATCH"]
         .map(|p| env::var(format!("CARGO_PKG_VERSION_{p}")).unwrap())
         .join(",");
+    // Resource 1 of type RT_MANIFEST (24) enables rfd's custom Windows buttons.
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("assets/bevyistr.manifest");
     let rc = out.join("bevyistr.rc");
     fs::write(
         &rc,
         format!(
             r#"1 ICON "{}"
+1 24 "{}"
 1 VERSIONINFO
 FILEVERSION {numeric},0
 PRODUCTVERSION {numeric},0
@@ -57,7 +62,8 @@ BEGIN
   END
 END
 "#,
-            ico.display().to_string().replace('\\', "/")
+            ico.display().to_string().replace('\\', "/"),
+            manifest.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

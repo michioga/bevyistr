@@ -14,6 +14,10 @@ include = ["src/**", "tests/**", "test-data/**", "assets/**", "build.rs", "Cargo
 [lib]
 name = "ui"
 
+[features]
+# Only enable this when the host executable has a Common Controls v6 manifest.
+windows-dialog-labels = ["rfd/common-controls-v6"]
+
 [dependencies]
 # Clearance uses primitive triangle queries. bevyistr owns the mesh BVH.
 parry3d = { version = "0.31.1", default-features = false, features = ["required-features", "std"] }

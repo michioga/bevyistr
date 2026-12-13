@@ -1,7 +1,10 @@
 # 結果を開く
 
 1. **Results → Open Results...** で `.res`、`.pvtu`、`.vtu` のいずれかを選びます。
-2. 連番が見つかると、**Selected frame** と **Load full series** が表示されます。**Selected frame** は選んだ出力を1コマだけ表示し、**Load full series** は再生とシークに使う全コマを読み込みます。
+2. 連番が見つかると、**Open result series** が開きます。本文で選択したステップ番号を確認し、読み込む範囲を選びます。
+   - **Selected frame only** で選択したフレームだけを開きます。
+   - **Load all 101 frames** で再生とシークに使う全フレームを読み込みます。ボタンの数字は見つかったフレーム数です。
+   - **Cancel** で読み込みを取り消し、現在の表示を保ちます。
 3. RESを選んだ場合は、対応するMSHを確認します。
 
 1コマを表示した後でも、結果の情報欄の下にある **Load full series** で全コマを読み込めます。`18_cavity_flow` では `cavityflow.res.0.0` と `cavityflow_vis_psf.0000.pvtu` のどちらからも、全コマの読込完了後に `Frame 1 / 101` になります。
@@ -20,7 +23,7 @@ MPIのRESは、出力先の hecmw_ctrl.dat、全ランクの分割メッシュ�
 
 **Open Results...** と **Load full series** の読み込み中は、右ペイン上部に **External results** が表示されます。
 ページを切り替えたり、右ペインをスクロールしたりしても、進捗を確認して **Cancel Result Load** で中止できます。
-大きな連番結果を確認するときは、先に **Selected frame** を選ぶと、全フレームを読み込まずに形状や表示項目を確認できます。読み込み中は重複した Open Results 操作を受け付けません。
+大きな連番結果を確認するときは、先に **Selected frame only** を選ぶと、全フレームを読み込まずに形状や表示項目を確認できます。読み込み中は重複した Open Results 操作を受け付けません。
 
 ## 複数ピースPVTU
 

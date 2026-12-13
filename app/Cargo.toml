@@ -19,7 +19,8 @@ gmsh.workspace = true
 interaction.workspace = true
 selection.workspace = true
 visualization.workspace = true
-ui.workspace = true
+# The Windows executable embeds the Common Controls v6 manifest in build.rs.
+ui = { workspace = true, features = ["windows-dialog-labels"] }
 camera.workspace = true
 picking.workspace = true
 box_select.workspace = true
