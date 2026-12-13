@@ -276,6 +276,86 @@ fn finds_res_mesh_in_project_ancestor() {
 }
 
 #[test]
+fn mesh_dialog_prefers_the_suggested_file_and_can_browse_or_cancel() {
+    use rfd::{MessageButtons, MessageDialogResult};
+
+    let dir = tempfile::tempdir().unwrap();
+    let res = dir.path().join("job.res.0.7");
+    let suggested = dir.path().join("job.msh");
+    let other = dir.path().join("other.msh");
+    std::fs::write(&suggested, "").unwrap();
+    let mut model = FemModel::demo_hex8();
+    model.meshes[0].nodes[0].position.x += 2.0;
+
+    let selected = select_mesh(
+        &res,
+        Some(&model),
+        |description, buttons| {
+            assert!(description.contains("job.res.0.7"));
+            assert!(description.contains(&suggested.display().to_string()));
+            let MessageButtons::YesNoCancelCustom(use_mesh, browse, cancel) = buttons else {
+                panic!("expected explicit mesh choices")
+            };
+            assert_eq!(use_mesh, "Use suggested mesh");
+            assert_eq!(browse, "Choose another mesh...");
+            assert_eq!(cancel, "Cancel");
+            MessageDialogResult::Custom(use_mesh)
+        },
+        || panic!("the proposed file was accepted"),
+    );
+    assert!(matches!(selected, Some(MeshInput::File(path)) if path == suggested));
+
+    let browse = |_: String, _: MessageButtons| {
+        MessageDialogResult::Custom("Choose another mesh...".into())
+    };
+    let selected = select_mesh(&res, None, browse, || Some(other.clone()));
+    assert!(matches!(selected, Some(MeshInput::File(path)) if path == other));
+    assert!(select_mesh(&res, None, browse, || None).is_none());
+
+    for cancel in [MessageDialogResult::Custom("Cancel".into()), MessageDialogResult::Cancel] {
+        let selected = select_mesh(&res, Some(&model), |_, _| cancel, || panic!("cancelled"));
+        assert!(selected.is_none());
+    }
+}
+
+#[test]
+fn mesh_dialog_identifies_the_current_mesh_and_skips_ineligible_models() {
+    use rfd::{MessageButtons, MessageDialogResult};
+
+    let dir = tempfile::tempdir().unwrap();
+    let res = dir.path().join("orphan.res.0.5");
+    let mut model = FemModel::demo_hex8();
+    let pick_directly = |model: Option<&FemModel>| {
+        let path = dir.path().join("manual.msh");
+        let selected = select_mesh(&res, model, |_, _| panic!("no proposal"), || Some(path.clone()));
+        assert!(matches!(selected, Some(MeshInput::File(file)) if file == path));
+    };
+    pick_directly(None);
+    pick_directly(Some(&model));
+
+    model.parts[0].name = "Bracket".into();
+    model.meshes[0].nodes[0].position.x += 2.0;
+    let selected = select_mesh(
+        &res,
+        Some(&model),
+        |description, buttons| {
+            assert!(description.contains("Bracket (Nodes 8, Elements 1)"));
+            let MessageButtons::YesNoCancelCustom(use_mesh, browse, _) = buttons else {
+                panic!("expected current mesh choice")
+            };
+            assert_eq!(use_mesh, "Use current mesh");
+            assert_eq!(browse, "Choose another mesh...");
+            MessageDialogResult::Custom(use_mesh)
+        },
+        || panic!("the current mesh was accepted"),
+    );
+    assert!(matches!(selected, Some(MeshInput::Current(mesh)) if mesh.nodes == model.meshes[0].nodes));
+
+    model.add_mesh("Second", fem_core::FemMesh::demo_hex8());
+    pick_directly(Some(&model));
+}
+
+#[test]
 fn full_res_button_expands_step_zero_preview_and_enables_playback() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("cavityflow.res.0.0");

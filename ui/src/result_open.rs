@@ -238,39 +238,92 @@ fn candidate_mesh(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn choose_mesh(path: &Path, model: Option<&FemModel>) -> Option<MeshInput> {
-    let candidate = candidate_mesh(path);
-    let current = model.and_then(|m| {
-        if m.meshes.len() == 1 && m.meshes[0].nodes != fem_core::FemMesh::demo_hex8().nodes {
-            m.meshes.first()
-        } else {
-            None
-        }
-    });
-    if candidate.is_some() || current.is_some() {
-        let proposal = candidate
-            .as_ref()
-            .map_or("the currently loaded mesh".into(), |p| {
-                p.display().to_string()
-            });
-        let choice=rfd::MessageDialog::new().set_title("Open result with its mesh")
-            .set_description(format!("RES contains values but no geometry.\nUse {proposal}?\n\nYes: open together\nNo: choose another MSH\nCancel: keep current display\n\nYour editable model will not be replaced."))
-            .set_buttons(rfd::MessageButtons::YesNoCancel).show();
-        match choice {
-            rfd::MessageDialogResult::Yes => {
-                return candidate
-                    .map(MeshInput::File)
-                    .or_else(|| current.cloned().map(MeshInput::Current));
-            }
-            rfd::MessageDialogResult::No => {}
-            _ => return None,
-        }
+/// Use the same label-to-action mapping for both result dialogs.
+fn result_choice<T>(
+    ask: impl FnOnce(String, rfd::MessageButtons) -> rfd::MessageDialogResult,
+    description: String,
+    (first_label, first): (&str, T),
+    (second_label, second): (&str, T),
+) -> Option<T> {
+    let buttons = rfd::MessageButtons::YesNoCancelCustom(
+        first_label.into(),
+        second_label.into(),
+        "Cancel".into(),
+    );
+    match ask(description, buttons) {
+        // Hosts without custom label support return the standard button IDs.
+        rfd::MessageDialogResult::Yes => Some(first),
+        rfd::MessageDialogResult::No => Some(second),
+        rfd::MessageDialogResult::Custom(name) if name == first_label => Some(first),
+        rfd::MessageDialogResult::Custom(name) if name == second_label => Some(second),
+        _ => None,
     }
-    rfd::FileDialog::new()
-        .set_title("Select the matching MSH for this RES (editable model is preserved)")
-        .add_filter("HEC-MW mesh", &["msh"])
-        .pick_file()
-        .map(MeshInput::File)
+}
+
+fn choose_mesh(path: &Path, model: Option<&FemModel>) -> Option<MeshInput> {
+    select_mesh(
+        path,
+        model,
+        |description, buttons| {
+            rfd::MessageDialog::new()
+                .set_title("Open result with its mesh")
+                .set_description(description)
+                .set_buttons(buttons)
+                .show()
+        },
+        || {
+            rfd::FileDialog::new()
+                .set_title("Select the matching MSH for this RES (editable model is preserved)")
+                .add_filter("HEC-MW mesh", &["msh"])
+                .pick_file()
+        },
+    )
+}
+
+fn select_mesh(
+    path: &Path,
+    model: Option<&FemModel>,
+    ask: impl FnOnce(String, rfd::MessageButtons) -> rfd::MessageDialogResult,
+    pick: impl FnOnce() -> Option<PathBuf>,
+) -> Option<MeshInput> {
+    let candidate = candidate_mesh(path);
+    let current = model.filter(|m| {
+        candidate.is_none()
+            && m.meshes.len() == 1
+            && m.meshes[0].nodes != fem_core::FemMesh::demo_hex8().nodes
+    });
+    let (label, proposal) = if let Some(file) = &candidate {
+        (
+            "Use suggested mesh",
+            format!("Suggested mesh\n{}", file.display()),
+        )
+    } else if let Some(model) = current {
+        let part = model.parts.first().map_or("Model", |p| p.name.as_str());
+        let mesh = &model.meshes[0];
+        let info = format!(
+            "Current mesh\n{part} (Nodes {}, Elements {})",
+            mesh.nodes.len(),
+            mesh.elements.len()
+        );
+        ("Use current mesh", info)
+    } else {
+        return pick().map(MeshInput::File);
+    };
+
+    let result = path.file_name().unwrap_or_default().to_string_lossy();
+    let use_proposal = result_choice(
+        ask,
+        format!("Choose the mesh that matches {result}.\n\n{proposal}\n\nYour editable model will not be replaced."),
+        (label, true),
+        ("Choose another mesh...", false),
+    )?;
+    if use_proposal {
+        candidate
+            .map(MeshInput::File)
+            .or_else(|| current.map(|m| MeshInput::Current(m.meshes[0].clone())))
+    } else {
+        pick().map(MeshInput::File)
+    }
 }
 
 fn is_vtk_result(path: &Path) -> bool {
@@ -300,20 +353,12 @@ fn select_result_frames(
         return Some(FrameSelection::All);
     }
 
-    let selected = "Selected frame only";
-    let all = format!("Load all {count} frames");
-    let choice = ask(
+    result_choice(
+        ask,
         format!("Open just the selected frame (step {step}) or load all {count} frames for playback?"),
-        rfd::MessageButtons::YesNoCancelCustom(selected.into(), all.clone(), "Cancel".into()),
-    );
-    match choice {
-        // Hosts without custom label support return the standard button IDs.
-        rfd::MessageDialogResult::Yes => Some(FrameSelection::Selected),
-        rfd::MessageDialogResult::No => Some(FrameSelection::All),
-        rfd::MessageDialogResult::Custom(name) if name == selected => Some(FrameSelection::Selected),
-        rfd::MessageDialogResult::Custom(name) if name == all => Some(FrameSelection::All),
-        _ => None,
-    }
+        ("Selected frame only", FrameSelection::Selected),
+        (&format!("Load all {count} frames"), FrameSelection::All),
+    )
 }
 
 pub(crate) fn open_result_button_system(
