@@ -90,6 +90,52 @@ fn configure(app: &mut App, manual_first: bool) {
 }
 
 #[test]
+fn cancel_beats_a_ready_reply_and_allows_reopening_the_same_run() {
+    use crate::solve_results_ui::{
+        CancelRunLoad, RunLoadPanel, RunLoadText, spawn_run_load_panel, sync_run_load_panel,
+    };
+
+    let (_dir, mut app, reopen, slider) = fixture(SolverRunPhase::Succeeded);
+    crate::widget_test_input::enable_bsn(&mut app);
+    app.add_systems(Startup, |mut commands: Commands| {
+        commands.spawn(Node::default()).with_children(spawn_run_load_panel);
+    });
+    app.add_systems(
+        Update,
+        (poll_run_results_system, sync_run_load_panel)
+            .chain()
+            .after(open_run_results_system),
+    );
+    let ready = analysis_request(&mut app);
+    app.update();
+    let panel = app.world_mut().query_filtered::<Entity, With<RunLoadPanel>>()
+        .single(app.world()).unwrap();
+    let cancel = app.world_mut().query_filtered::<Entity, With<CancelRunLoad>>()
+        .single(app.world()).unwrap();
+    let label = app.world_mut().query_filtered::<&Text, With<RunLoadText>>()
+        .single(app.world()).unwrap();
+    assert_eq!(app.world().get::<Node>(panel).unwrap().display, Display::Flex);
+    assert!(label.0.contains("Preparing"));
+
+    ready.send(Ok(vec![vec![sample("Cancelled", 3)]; 2])).unwrap();
+    *app.world_mut().get_mut::<ButtonInteraction>(cancel).unwrap() = ButtonInteraction::Pressed;
+    app.update();
+    assert_eq!(app.world().get::<Node>(panel).unwrap().display, Display::None);
+    assert!(app.world().resource::<SolveResultsState>().status.contains("cancelled"));
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Solve);
+    assert_eq!(app.world().resource::<FemResultSet>().by_mesh[0][0].step, 99);
+    assert_eq!(app.world().get::<SliderState>(slider).unwrap().value, 99.0);
+    assert!(app.world().resource::<PlaybackState>().playing);
+
+    *app.world_mut().get_mut::<ButtonInteraction>(cancel).unwrap() = ButtonInteraction::None;
+    *app.world_mut().get_mut::<ButtonInteraction>(reopen).unwrap() = ButtonInteraction::Pressed;
+    wait(&mut app);
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Results);
+    assert_eq!(app.world().resource::<FemResultSet>().by_mesh[0][1].step, 10);
+    assert_eq!(app.world().get::<Node>(panel).unwrap().display, Display::None);
+}
+
+#[test]
 fn newer_manual_request_keeps_its_result_when_old_analysis_finishes() {
     for manual_first in [true, false] {
         for old_ready in [true, false] {

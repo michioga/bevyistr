@@ -641,6 +641,7 @@ impl Plugin for UiPlugin {
         // Group 4: UI rebuild + toggles (≤10 systems)
         app.add_systems(Update, (
             solve_results_ui::open_run_results_system.after(poll_frontistr_process_system),
+            solve_results_ui::sync_run_load_panel.after(solve_results_ui::poll_run_results_system),
             solve_results_ui::poll_run_results_system
                 .after(solve_results_ui::open_run_results_system)
                 .after(open_result_button_system)

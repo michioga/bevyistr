@@ -15,6 +15,14 @@ struct Stamp {
 }
 type Snapshot = BTreeMap<(u32, u16), (PathBuf, Stamp)>;
 
+/// A frame includes all ranks and all parts. Step numbers may be sparse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RunFrameProgress {
+    pub completed: usize,
+    pub total: usize,
+    pub reading_step: Option<u32>,
+}
+
 #[derive(Clone)]
 pub(crate) struct RunResultSource {
     pub(crate) id: u64,
@@ -169,7 +177,7 @@ impl RunResultSource {
         parts: &[Vec<NodeId>],
         elements: &[Vec<ElementId>],
     ) -> Result<Vec<Vec<StepResult>>, String> {
-        self.load_with_mesh_ids(parts, elements, None)
+        self.load_with_mesh_ids(parts, elements, None, |_| Ok(()))
     }
 
     pub(crate) fn load_with_mesh_ids(
@@ -177,6 +185,7 @@ impl RunResultSource {
         parts: &[Vec<NodeId>],
         elements: &[Vec<ElementId>],
         used_nodes: Option<&[HashSet<NodeId>]>,
+        mut report: impl FnMut(RunFrameProgress) -> Result<(), String>,
     ) -> Result<Vec<Vec<StepResult>>, String> {
         if parts.iter().all(Vec::is_empty) {
             return Err("No model nodes for these results".into());
@@ -218,7 +227,9 @@ impl RunResultSource {
             return Err("No new FrontISTR .res files from this run. Check result output settings and the solver log; older files were not loaded.".into());
         }
         let mut by_mesh: Vec<Vec<StepResult>> = parts.iter().map(|_| Vec::new()).collect();
-        for step in steps {
+        let total = steps.len();
+        for (completed, step) in steps.into_iter().enumerate() {
+            report(RunFrameProgress { completed, total, reading_step: Some(step) })?;
             let paths = (0..self.ranks).map(|rank| {
                 let (path, expected) = fresh.get(&(step, rank))
                     .ok_or_else(|| format!("Step {step}: missing/unchanged result for MPI rank {rank}. No partial result was loaded."))?;
@@ -238,6 +249,7 @@ impl RunResultSource {
                 results.push(result.map_err(|e| format!("Step {step}, part {}: {e}", mi + 1))?);
             }
         }
+        report(RunFrameProgress { completed: total, total, reading_step: None })?;
         // A second writer must not turn a completed scan into mixed data.
         for (path, expected) in fresh.values().chain(partition_stamps.iter()) {
             if &stamp(path)? != expected {
@@ -311,7 +323,7 @@ mod tests {
         source.finish().unwrap();
         let ids = [vec![NodeId(20), NodeId(10)]];
         let used = [HashSet::from([NodeId(10)])];
-        let steps = source.load_with_mesh_ids(&ids, &[], Some(&used)).unwrap();
+        let steps = source.load_with_mesh_ids(&ids, &[], Some(&used), |_| Ok(())).unwrap();
         let Some(fem_core::ResultField::NodeVector { values, .. }) =
             steps[0][0].field_by_name("Displacement")
         else { panic!("missing displayed displacement") };
@@ -319,7 +331,7 @@ mod tests {
         assert_eq!(values[1].x, 2.0);
 
         let used = [HashSet::from([NodeId(10), NodeId(20)])];
-        assert!(source.load_with_mesh_ids(&ids, &[], Some(&used))
+        assert!(source.load_with_mesh_ids(&ids, &[], Some(&used), |_| Ok(()))
             .unwrap_err().contains("Missing result for node 20"));
     }
 
@@ -340,7 +352,14 @@ mod tests {
             )
             .unwrap();
         }
-        let results = source.load(&[vec![NodeId(30)], vec![NodeId(10)]]).unwrap();
+        let mut progress = Vec::new();
+        let results = source
+            .load_with_mesh_ids(&[vec![NodeId(30)], vec![NodeId(10)]], &[], None, |frame| {
+                progress.push((frame.completed, frame.total, frame.reading_step));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(progress, [(0, 2, Some(2)), (1, 2, Some(10)), (2, 2, None)]);
         assert_eq!(
             results[0].iter().map(|s| s.step).collect::<Vec<_>>(),
             [2, 10]
@@ -357,6 +376,24 @@ mod tests {
         assert_eq!(values[0].x, 2.0);
         assert_eq!((*min_mag, *max_mag), (1.0, 2.0));
     }
+    #[test]
+    fn cancelling_between_frames_skips_the_next_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = RunResultSource::capture(dir.path(), "job", 1, 0).unwrap();
+        std::fs::write(dir.path().join("job.res.0.1"), record(10, 2.0)).unwrap();
+        std::fs::write(dir.path().join("job.res.0.5"), "").unwrap();
+        let error = source
+            .load_with_mesh_ids(&[vec![NodeId(10)]], &[], None, |frame| {
+                if frame.completed == 1 {
+                    assert_eq!(frame.reading_step, Some(5));
+                    return Err("cancelled".into());
+                }
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(error, "cancelled");
+    }
+
     #[test]
     fn missing_rank_stale_files_and_truncation_do_not_become_zero_results() {
         let dir = tempfile::tempdir().unwrap();
