@@ -1,6 +1,6 @@
 # 対応範囲と今後の予定
 
-本マニュアルでは、bevyistr 0.7.0で扱えるFrontISTRの解析入力と結果形式を説明します。
+本マニュアルでは、bevyistr 0.8.0で扱えるFrontISTRの解析入力と結果形式を説明します。
 
 - [結果ファイルの対応範囲](results/limitations.md)
 - VTK結果ではインラインASCIIと非圧縮raw AppendedDataに対応し、未対応形式はエラーとして扱います。

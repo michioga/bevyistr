@@ -6,11 +6,10 @@ A viewport-first pre/post processor for [FrontISTR](https://gitlab.com/FrontISTR
 
 `bevyistr` is read **Bevy Aistar** (ベビーアイスター).
 
-This source tree targets **0.7.0**. See the [release notes](docs/src/release-notes.md),
+This source tree targets **0.8.0**. See the [release notes](docs/src/release-notes.md),
 [crates.io packages](https://crates.io/crates/bevyistr), and
-[development roadmap](docs/roadmap-0.7.0.md).
-See the [release record and maintainer procedures](docs/releasing.md) for verification
-results and the exact source commit.
+[manual](https://michioga.github.io/bevyistr/).
+See the [verification results](docs/verification.md) and [maintainer procedures](docs/releasing.md).
 
 The project combines direct 3-D interaction with the numerical precision required by finite-element analysis:
 
@@ -20,10 +19,8 @@ bevyistr is under active development. It can currently assemble meshes, author a
 
 ## Install from crates.io
 
-Once 0.7.0 is available on crates.io, use this command.
-
 ```sh
-cargo install bevyistr --version 0.7.0 --locked
+cargo install bevyistr --version 0.8.0 --locked
 bevyistr
 ```
 
@@ -43,7 +40,13 @@ Read the manual for the published version on GitHub Pages. Build the manual for 
 
 ## Current capabilities
 
-**0.7.0** expands FrontISTR solver settings, adds support for uncompressed raw binary VTK results, and improves mixed solid, shell, and beam visualization and selection. [Release notes](docs/src/release-notes.md)
+**0.8.0** adds a three-pane workspace. Use **Model → Setup → Solve → Results** on the left, select geometry in the center, and review targets and settings on the right. Open **Quick Guide** for a worked example.
+
+- Select faces to set fixed constraints, pressure, or contact, assign material to the owning part, or save named surface groups. Check the part name and face IDs before applying changes.
+- Use the pre-analysis checklist to review material coverage, constraints, loads, and contacts. Follow validation messages to the relevant editor when Export or Run is blocked.
+- Preview one frame or load a full result series. Track progress, cancel a load, and check the active result and mesh filenames while stepping with the left and right arrow keys.
+
+[Release notes](docs/src/release-notes.md)
 
 STEP-to-FrontISTR meshing uses Gmsh and includes a preview with local refinement on selected faces. The viewport uses SolidCraft-style mouse bindings and the UI embeds Japanese fonts.
 
@@ -123,7 +126,7 @@ See the [selection controls in the user manual (日本語)](docs/src/operation.m
 
 **Run FrontISTR** is available without a separate Export step. On the first run for a loaded model, it asks for an output folder, validates/writes the current inputs, and starts analysis. Cancelling the folder dialog does not start a run. Existing input files require confirmation when choosing a folder. Subsequent runs of that model refresh the same target; **Export** can still select a different target without starting analysis. A previously used folder is only a dialog hint after reopening/changing a model, never an automatically restored write target.
 
-**Output fields** in Solve provides separate RES (`!OUTPUT_RES`) and VTK (`!OUTPUT_VIS`) popup menus. Choose Default / ON / OFF for common structural quantities, then Apply; Esc or outside click cancels the draft. Default means the solver's default, not OFF. New models explicitly enable DISP and NMISES. Imported output cards retain unspecified and unknown items; advanced GROUP/ACTION syntax is read-only rather than flattened. Named output groups in multi-part assemblies currently block export because their references cannot yet be safely remapped. These project settings are written to CNT, independently of the result-file-driven Contour menu. Changing output fields requires a new analysis; it does not modify existing results. See the [Japanese guide](docs/results-guide.ja.md#solveで出力する物理量を選ぶ).
+**Output fields** in Solve provides separate RES (`!OUTPUT_RES`) and VTK (`!OUTPUT_VIS`) popup menus. Choose Default / ON / OFF for common structural quantities, then Apply; Esc or outside click cancels the draft. Default means the solver's default, not OFF. New models explicitly enable DISP and NMISES. Imported output cards retain unspecified and unknown items; advanced GROUP/ACTION syntax is read-only rather than flattened. For multi-part assemblies, export remaps unique named node groups to their merged mesh names. Missing or ambiguous group references block export. These project settings are written to CNT, independently of the result-file-driven Contour menu. Changing output fields requires a new analysis; it does not modify existing results. See the [Japanese guide](docs/results-guide.ja.md#solveで出力する物理量を選ぶ).
 
 Choose the `fistr1` executable once in Solve: its path, Direct/MPI mode, MPI rank count, and last output folder are saved automatically to **bevyistr.toml** and restored on the next launch. Alternatively, put `fistr1` on `PATH`. Explicit paths for `hecmw_part1` and the MPI launcher can also be configured in TOML.
 
@@ -152,7 +155,7 @@ Settings are loaded at startup. To edit the file manually, close bevyistr, edit 
   series in the background and switches to Results when it is ready. No file
   dialog or extra click is needed. It opens the last output step, with
   displacement magnitude and deformation scale 1 when displacement is present.
-  Use Rewind/Play to inspect earlier steps, including time zero when written.
+  Use First/Play to inspect earlier steps, including time zero when written.
   **Open analysis results again** remains available on Solve when a manual
   reload is useful.
 - This handoff reads native HEC-MW ASCII result versions 1/2.0, using explicit
@@ -169,7 +172,7 @@ Settings are loaded at startup. To edit the file manually, close bevyistr, edit 
 - For the current opening workflow and limitations, see the [Results manual (日本語)](docs/src/results/index.md). The [manual verification checklist](docs/verification.md) is maintained separately.
 - Open FrontISTR ASCII `.res.0.N` series, CalculiX ASCII `.frd`, and inline ASCII VTK XML `.vtu`/`.pvtu` results.
 - Inline ASCII VTU opens its own coordinates/connectivity and nodal/cell scalar components, including stress and custom arrays, without a preloaded MSH. Single- and multi-piece PVTU are supported with fixed geometry/topology across sequences. Multi-piece results keep local IDs and values separate, with a common contour range per frame; coincident points are not welded or averaged. Explicit duplicate/hidden ghost cells are excluded, but unmarked overlaps and internal partition boundaries remain. Missing pieces or inconsistent fields reject the entire load without replacing the previous display. Missing unused nodes in native RES have no result (not zero) and do not affect contour ranges.
-- Open Result detects numbered `.pvtu`/`.vtu` and `.res.<rank>.<step>` sequences, including native files under sibling `STEP<number>` folders. FrontISTR piece VTUs resolve through their referencing PVTU; rank numbers are not animation frames. The requested step opens first, with frame count, output step and time shown in Results. Native results also tolerate omitted unused mesh nodes, while missing element-node results remain errors. Result edges follow deformation and animation; undeformed base edges/node markers are hidden until results are cleared.
+- **Open Results...** detects numbered `.pvtu`/`.vtu` and `.res.<rank>.<step>` sequences, including native files under sibling `STEP<number>` folders. FrontISTR piece VTUs resolve through their referencing PVTU; rank numbers are not animation frames. The requested step opens first, with frame count, output step and time shown in Results. Native results also tolerate omitted unused mesh nodes, while missing element-node results remain errors. Result edges follow deformation and animation; undeformed base edges/node markers are hidden until results are cleared.
 - In Results, **Display field: current value** opens a popup populated from the current result frame's actual fields (Node / Element). The selected item is marked `[x]`; clicking another field immediately changes the contour and color bar while preserving deformation settings. The selector is independent of the animation sliders and disabled until fields are loaded. Result, solver and output selectors share a separate right-hand `>` / `v` indicator and hover/focus hints.
 - **COLOR RANGE** selects the current frame's range (default) or a shared range over all loaded frames. All frames keeps the same color/value mapping during playback, across all parts, without changing stored values or deformation. Missing fields are skipped rather than treated as zero. The legend identifies its range mode; result statistics still describe the current frame.
 - Constant scalar fields (or constant vector magnitudes) show **Constant field**. When the selected legend range is also constant, its single color matches the surface. All frames retains a gradient if other frames have different values. Missing-only or empty fields are not reported as constant zero.

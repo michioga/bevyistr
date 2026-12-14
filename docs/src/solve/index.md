@@ -77,6 +77,10 @@ $env:BEVYISTR_TUTORIAL_DIR = 'D:/Work/FrontISTR/tutorial'
 cargo test -p bevyistr-ui --lib --locked installed_frontistr_cavity_flow_mpi -- --ignored --nocapture
 ```
 
+### 入力エラーを修正する
+
+**Export** や **Run FrontISTR** が入力検証で止まると、**Solve** の **INPUT VALIDATION ERRORS** に対象と理由が表示されます。該当する設定へのボタンがある場合は **Open Materials**、**Open Constraints**、**Open Loads**、**Open Contact** から修正します。モデルや設定を変更すると前回のエラー表示が消えるため、修正後に再度書き出しまたは実行して確認します。
+
 ### 読み込んだ設定に未対応項目がある場合
 
 読み込んだCNT・MSH・DATで、保持できない設定や解決できない参照を検出すると、画面上部に **Input re-export blocked** と表示します。件数は再出力を止めた入力上の指摘数です。

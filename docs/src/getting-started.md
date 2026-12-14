@@ -2,7 +2,7 @@
 
 ## 準備
 
-本書の対象版は0.7.0です。入手できる版はcrates.ioで確認できます。 [bevyistrのパッケージ](https://crates.io/crates/bevyistr)
+本書の対象版は0.8.0です。入手できる版はcrates.ioで確認できます。 [bevyistrのパッケージ](https://crates.io/crates/bevyistr)
 Cargoからのインストールもソースのコンパイルを行うため、Rust、ネイティブのビルド環境、
 Bevy/wgpuに対応するグラフィックス環境が必要です。Windows MSVCではWindows SDK、
 LinuxではBevyが必要とするウィンドウ・音声関連の開発ライブラリも用意してください。
@@ -10,10 +10,10 @@ LinuxではBevyが必要とするウィンドウ・音声関連の開発ライ�
 
 ## 公開版をインストールする
 
-0.7.0の公開後は、次のコマンドでインストールできます。
+次のコマンドで0.8.0をインストールします。
 
 ```text
-cargo install bevyistr --version 0.7.0 --locked
+cargo install bevyistr --version 0.8.0 --locked
 bevyistr
 ```
 
@@ -32,7 +32,7 @@ v0.5.0のZIP版から移行する場合、編集済みの `materials.toml` が�
 
 ## ソースから実行する
 
-0.7.0と同じソースを使う場合は、公開時のタグ`v0.7.0`を選びます。
+0.8.0と同じソースを使う場合は、公開時のタグ`v0.8.0`を選びます。
 mainや開発ブランチには、その後の変更が含まれる場合があります。
 
 リポジトリのルートで実行します。
@@ -46,6 +46,12 @@ cargo run --package bevyistr
 ```text
 cargo run --release --package bevyistr
 ```
+
+## 最初の画面
+
+初回起動時は **Quick Guide** でカメラ操作、面の選択、固定拘束の例を確認できます。**Got it** で閉じた後も、右上の **Quick Guide** から開けます。
+
+左の **WORKFLOW** から **Model**、**Setup**、**Solve**、**Results** を選びます。中央がモデルを操作するビューポート、右が選択内容と設定のペインです。左右のペインはそれぞれポインターを置いてホイールでスクロールできます。[面の選択から設定する](operation.md)
 
 ## まず結果を表示する
 
@@ -61,7 +67,7 @@ VTU／PVTUは形状を含むため、MSHを先に開く必要はありません�
 ## 解析設定から始める
 
 1. **Model → Open Project**で`hecmw_ctrl.dat`を選びます。
-2. 材料、拘束・荷重、接触など、読み込まれた設定を各ページで確認します。
+2. 左の **PRE-ANALYSIS CHECKLIST** で材料の未割り当て、拘束、荷重、接触を確認します。各項目をクリックすると、対応する **Setup** の設定を開けます。
 3. **Solve**で出力先と実行設定を確認します。
 
 元のプロジェクトは別に保管してください。読み込み・編集・再出力はFrontISTRの全キーワードを保証するものではありません。
