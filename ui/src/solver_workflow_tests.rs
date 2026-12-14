@@ -146,6 +146,7 @@ fn load_workflow_project(
         .init_resource::<ResultGeometry>()
         .init_resource::<ResultRequests>()
         .init_resource::<SolveResultsState>()
+        .init_resource::<crate::result_open::ResultOpenState>()
         .init_resource::<VisualizationSettings>()
         .init_resource::<PlaybackState>()
         .add_systems(
@@ -417,6 +418,11 @@ fn subprocess_workflow_loads_a_custom_result_header_from_the_imported_project() 
     let (mut app, button, _) = load_project(input.path(), output.path(), run);
     solve_and_check(&mut app, button, NODAL_FORCE, 10);
     assert!(output.path().join("custom/bar-solver.out.0.1").is_file());
+    let opening = app.world().resource::<crate::result_open::ResultOpenState>();
+    assert_eq!(
+        opening.displayed.as_ref().unwrap().label(1).unwrap(),
+        "RES: bar-solver.out.0.1\nMSH: bar.msh"
+    );
     assert!(output.path().join("plots").is_dir());
     let exported = hecmw::load_hecmw_ctrl(output.path().join("hecmw_ctrl.dat")).unwrap();
     assert_eq!(exported.settings.visual_header.as_deref(), Some("plots/bar-preview"));

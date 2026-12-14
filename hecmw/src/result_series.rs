@@ -219,14 +219,41 @@ pub fn load_mesh_result_frames(
     })
 }
 
+/// One actual input path per frame, in timeline order. For MPI the path
+/// identifies the selected rank, while each frame combines all ranks.
+#[derive(Debug)]
+pub struct FrameFiles {
+    pub paths: Vec<PathBuf>,
+    pub ranks: usize,
+}
+
+impl FrameFiles {
+    pub(crate) fn single_rank(files: Vec<(u32, PathBuf)>) -> Self {
+        Self {
+            paths: files.into_iter().map(|(_, path)| path).collect(),
+            ranks: 1,
+        }
+    }
+}
+
 /// As in [load_mesh_result_frames], but a progress error stops further batches
 /// and discards the partial series. Already started reads may finish.
 pub fn try_load_mesh_result_frames(
     path: &Path,
     mesh: &fem_core::FemMesh,
     selection: FrameSelection,
-    mut progress: impl FnMut(FrameProgress) -> Result<(), String>,
+    progress: impl FnMut(FrameProgress) -> Result<(), String>,
 ) -> Result<Vec<fem_core::StepResult>, String> {
+    try_load_mesh_result_frames_with_files(path, mesh, selection, progress).map(|(steps, _)| steps)
+}
+
+/// Keep the exact filenames discovered by the reader, including sparse or padded steps.
+pub fn try_load_mesh_result_frames_with_files(
+    path: &Path,
+    mesh: &fem_core::FemMesh,
+    selection: FrameSelection,
+    mut progress: impl FnMut(FrameProgress) -> Result<(), String>,
+) -> Result<(Vec<fem_core::StepResult>, FrameFiles), String> {
     if let Some(steps) = load_distributed_series(path, mesh, selection, &mut progress)? {
         return Ok(steps);
     }
@@ -272,7 +299,7 @@ pub fn try_load_mesh_result_frames(
             progress(FrameProgress::at(&files, index + 1))
         },
     )?;
-    Ok(steps)
+    Ok((steps, FrameFiles::single_rank(files)))
 }
 
 /// A rank result has no geometry. When the control file identifies this
@@ -283,7 +310,7 @@ fn load_distributed_series(
     mesh: &fem_core::FemMesh,
     selection: FrameSelection,
     progress: &mut impl FnMut(FrameProgress) -> Result<(), String>,
-) -> Result<Option<Vec<fem_core::StepResult>>, String> {
+) -> Result<Option<(Vec<fem_core::StepResult>, FrameFiles)>, String> {
     let Some((Pattern::Native { base }, step)) = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -358,12 +385,11 @@ fn load_distributed_series(
         ));
     }
 
-    if !selected_rank
+    let selected_rank = selected_rank
         .parse::<u16>()
-        .is_ok_and(|rank| ranks.contains_key(&rank))
-    {
-        return Err("Selected result rank does not belong to the MPI mesh set.".into());
-    }
+        .ok()
+        .filter(|rank| ranks.contains_key(rank))
+        .ok_or("Selected result rank does not belong to the MPI mesh set.")?;
     let mut frames = BTreeMap::<u32, Vec<PathBuf>>::new();
     for &rank in ranks.keys() {
         let rank_result = path.with_file_name(format!("{result_name}.{rank}.{step}"));
@@ -412,7 +438,12 @@ fn load_distributed_series(
             progress(FrameProgress::at(&frames, index + 1))
         },
     )?;
-    Ok(Some(steps))
+    // Contiguous ranks and complete frames were checked above.
+    let paths = frames
+        .into_iter()
+        .map(|(_, mut files)| files.swap_remove(usize::from(selected_rank)))
+        .collect();
+    Ok(Some((steps, FrameFiles { paths, ranks: count })))
 }
 
 #[cfg(test)]
@@ -506,10 +537,14 @@ mod tests {
         }
         let selected = fixture.0.join("job.res.1.10");
         let mut progress = Vec::new();
-        let steps = load_mesh_result_frames(&selected, &mesh, FrameSelection::All, |done, total| {
-            progress.push((done, total));
-        })
-        .unwrap();
+        let (steps, files) = try_load_mesh_result_frames_with_files(
+            &selected, &mesh, FrameSelection::All, |frame| {
+                progress.push((frame.completed, frame.total));
+                Ok(())
+            },
+        ).unwrap();
+        assert_eq!(files.ranks, 2);
+        assert_eq!(files.paths, [fixture.0.join("job.res.1.2"), selected.clone()]);
         assert_eq!(progress, [(0, 2), (1, 2), (2, 2)]);
         assert_eq!(
             steps.iter().map(|step| step.step).collect::<Vec<_>>(),

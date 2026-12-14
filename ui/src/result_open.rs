@@ -2,7 +2,7 @@
 use crate::{ButtonInteraction, InteractionButton};
 use crate::{
     layout::{BUTTON_NORMAL, PANEL_BORDER, SidebarPage, TEXT_MAIN, TEXT_MUTED},
-    result_loading::{LoadProgress, MeshInput, ResultInput, ResultLoadTask},
+    result_loading::{LoadProgress, MeshInput, ResultInput, ResultLoadTask, ResultSource},
     result_requests::{ResultRequestId, ResultRequests},
     results_ui::{OpenResultButton, PlaybackState, ResultLoadError, ResultStatsText},
     slider::{SliderId, SliderState, SliderTrack},
@@ -12,6 +12,7 @@ use bevy::{
     input_focus::tab_navigation::TabIndex,
     prelude::*,
     scene::Scene,
+    text::LineBreak,
     ui_widgets::{Activate, Button as WidgetButton},
 };
 use fem_core::{FemModel, FemResultSet, ResultGeometry};
@@ -20,8 +21,18 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const LOAD_FULL_SERIES_LABEL: &str = "Load full series";
 
+const OPEN_HINT: &str = concat!(
+    "VTU / PVTU: open directly, including geometry.\n",
+    "RES: choose its mesh when prompted.\n",
+    "Your editable model is preserved."
+);
+
+#[derive(Component)]
+pub(crate) struct ResultSourceText;
+
 #[derive(Resource, Default)]
 pub(crate) struct ResultOpenState {
+    pub(crate) displayed: Option<ResultSource>,
     pending: Option<ResultLoadTask>,
     request: Option<ResultRequestId>,
     path: PathBuf,
@@ -99,15 +110,12 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
         .insert(ChildOf(panel));
     commands
         .spawn_scene(bsn! {
-            Text::new(concat!(
-                "VTU / PVTU: open directly, including geometry.\n",
-                "RES: choose its mesh when prompted.\n",
-                "Your editable model is preserved."
-            ))
-            TextFont { font_size: FontSize::Px(10.5) }
-            TextColor(TEXT_MUTED)
+            Text::new(OPEN_HINT)
+            TextLayout { linebreak: LineBreak::WordOrCharacter }
+            TextFont { font_size: FontSize::Px(11.5) }
+            TextColor(TEXT_MAIN)
         })
-        .insert(ChildOf(panel));
+        .insert((ChildOf(panel), ResultSourceText));
     commands
         .spawn_scene(bsn! {
             Text::new("Result: none loaded")
@@ -144,6 +152,23 @@ fn result_file_button(label: &'static str) -> impl Scene {
             --
             @button_text_scene(label, 12.0, TEXT_MAIN)
         ]
+    }
+}
+
+pub(crate) fn sync_result_source(
+    state: Res<ResultOpenState>,
+    results: Res<FemResultSet>,
+    mut labels: Query<&mut Text, With<ResultSourceText>>,
+) {
+    if !state.is_changed() && !results.is_changed() {
+        return;
+    }
+    let label = results.active.as_ref()
+        .filter(|_| results.has_results())
+        .and_then(|active| state.displayed.as_ref()?.label(active.step_index))
+        .unwrap_or_else(|| OPEN_HINT.into());
+    for mut text in &mut labels {
+        text.set_if_neq(Text::new(&label));
     }
 }
 
@@ -188,9 +213,12 @@ pub(crate) fn load_full_series(
         let Some([mesh]) = geometry.model.as_ref().map(|model| model.meshes.as_slice()) else {
             return;
         };
+        let Some(source) = &state.displayed else {
+            return;
+        };
         ResultInput::WithMesh {
             path: path.clone(),
-            mesh: MeshInput::Current(mesh.clone()),
+            mesh: MeshInput::Snapshot(mesh.clone(), source.mesh_label.clone()),
             frames: FrameSelection::All,
         }
     };
@@ -292,13 +320,14 @@ fn select_mesh(
             && m.meshes.len() == 1
             && m.meshes[0].nodes != fem_core::FemMesh::demo_hex8().nodes
     });
+    let part_name = |m: &FemModel| m.parts.first().map_or_else(|| "Model".into(), |p| p.name.clone());
     let (label, proposal) = if let Some(file) = &candidate {
         (
             "Use suggested mesh",
             format!("Suggested mesh\n{}", file.display()),
         )
     } else if let Some(model) = current {
-        let part = model.parts.first().map_or("Model", |p| p.name.as_str());
+        let part = part_name(model);
         let mesh = &model.meshes[0];
         let info = format!(
             "Current mesh\n{part} (Nodes {}, Elements {})",
@@ -318,9 +347,13 @@ fn select_mesh(
         ("Choose another mesh...", false),
     )?;
     if use_proposal {
-        candidate
-            .map(MeshInput::File)
-            .or_else(|| current.map(|m| MeshInput::Current(m.meshes[0].clone())))
+        candidate.map(MeshInput::File).or_else(|| {
+            let model = current?;
+            Some(MeshInput::Snapshot(
+                model.meshes[0].clone(),
+                format!("Mesh: current ({})", part_name(model)),
+            ))
+        })
     } else {
         pick().map(MeshInput::File)
     }
@@ -514,6 +547,7 @@ pub(crate) fn poll_result_open(
         settings.contour = Some(contour);
     }
     let piece_count = scene.model.meshes.len();
+    state.displayed = Some(scene.source);
     geometry.model = Some(scene.model);
     geometry.visible = true;
     *page = SidebarPage::Results;
@@ -535,10 +569,7 @@ pub(crate) fn poll_result_open(
     }
     state.preview_path = (state.frames == Some(FrameSelection::Selected))
         .then(|| state.path.clone());
-    state.status = format!(
-        "{} | {count} frames\nResult geometry only; Model returns to your editable model.",
-        state.path.file_name().unwrap_or_default().to_string_lossy()
-    );
+    state.status = "Result geometry only; Model returns to your editable model.".into();
     if state.preview_path.is_some() {
         state.status.push_str("\nSelected frame only.");
     }

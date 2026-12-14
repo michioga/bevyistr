@@ -209,6 +209,7 @@ pub(crate) fn poll_run_results_system(
     mut state: ResMut<SolveResultsState>,
     mut results: ResMut<FemResultSet>,
     mut geometry: ResMut<fem_core::ResultGeometry>,
+    opening: Option<ResMut<crate::result_open::ResultOpenState>>,
     mut settings: ResMut<VisualizationSettings>,
     mut page: ResMut<SidebarPage>,
     mut playback: ResMut<PlaybackState>,
@@ -244,6 +245,10 @@ pub(crate) fn poll_run_results_system(
             // editable model used by this run. Fit when returning to it.
             if geometry.model.take().is_some() {
                 fit.request();
+            }
+            if let Some(mut opening) = opening {
+                opening.displayed = run.completed_results()
+                    .and_then(|source| source.display_source(by_mesh.first()?));
             }
             let steps = by_mesh.first().map_or(0, Vec::len);
             install_results(

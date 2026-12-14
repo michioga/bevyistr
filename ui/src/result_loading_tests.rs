@@ -1,8 +1,9 @@
 use super::*;
 use fem_core::{ElementId, NodeId, ResultField, StepResult};
 
-fn scene() -> ResultScene {
-    ResultScene {
+fn scene() -> LoadedScene {
+    LoadedScene {
+        source: ResultSource::fixture("scene.vtu"),
         model: FemModel::demo_hex8(),
         steps: vec![vec![StepResult {
             fields: vec![ResultField::NodeScalar {
@@ -102,7 +103,10 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
     let path = dir.path().join("job.res.0.2");
     std::fs::write(&path, native(mesh, 2)).unwrap();
     std::fs::write(dir.path().join("job.res.0.10"), native(mesh, 10)).unwrap();
-    for input in [MeshInput::File(mesh_path), MeshInput::Current(mesh.clone())] {
+    for (input, expected) in [
+        (MeshInput::File(mesh_path), "MSH: job.msh"),
+        (MeshInput::Snapshot(mesh.clone(), "Mesh: current (original)".into()), "Mesh: current (original)"),
+    ] {
         let loaded = ResultInput::WithMesh {
             path: path.clone(),
             mesh: input,
@@ -111,6 +115,8 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
         .load()
         .unwrap();
         assert_eq!(loaded.model.meshes[0].nodes, mesh.nodes);
+        assert_eq!(loaded.source.label(0).unwrap(), format!("RES: job.res.0.2\n{expected}"));
+        assert_eq!(loaded.source.label(1).unwrap(), format!("RES: job.res.0.10\n{expected}"));
         assert_eq!(
             loaded.steps[0].iter().map(|s| s.step).collect::<Vec<_>>(),
             [2, 10]
@@ -129,7 +135,7 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
     let mut calls = Vec::new();
     let cancelled = ResultInput::WithMesh {
         path: path.clone(),
-        mesh: MeshInput::Current(mesh.clone()),
+        mesh: MeshInput::Snapshot(mesh.clone(), "Mesh: current (original)".into()),
         frames: FrameSelection::All,
     }
     .load_with_progress(|frame| {
@@ -146,7 +152,7 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
     assert!(
         ResultInput::WithMesh {
             path: path.clone(),
-            mesh: MeshInput::Current(mesh.clone()),
+            mesh: MeshInput::Snapshot(mesh.clone(), "Mesh: current (original)".into()),
             frames: FrameSelection::All,
         }
         .load()
@@ -155,7 +161,7 @@ fn native_file_and_current_mesh_inputs_preserve_sparse_steps_and_id_order() {
     let mut progress = Vec::new();
     let selected = ResultInput::WithMesh {
         path: path.clone(),
-        mesh: MeshInput::Current(mesh.clone()),
+        mesh: MeshInput::Snapshot(mesh.clone(), "Mesh: current (original)".into()),
         frames: FrameSelection::Selected,
     }
     .load_with_progress(|frame| {

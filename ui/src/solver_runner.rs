@@ -346,6 +346,7 @@ impl FrontistrRunState {
                 Some(
                     crate::run_results::RunResultSource::capture_with_subdirectories(
                         &target.directory,
+                        &target.stem,
                         &self.control_settings.result_header(&target.stem),
                         if self.launch_mode == SolverLaunchMode::Mpi {
                             self.mpi_ranks

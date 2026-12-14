@@ -67,7 +67,8 @@ fn check_transactional_open(piece_count: usize) {
     let mut result_mesh = fem_core::FemMesh::demo_hex8();
     result_mesh.nodes[0].position.x = 10.;
     let (tx, rx) = mpsc::channel();
-    let mut scene = hecmw::vtk_scene::ResultScene {
+    let mut scene = crate::result_loading::LoadedScene {
+        source: ResultSource::fixture("job.0005.pvtu"),
         model: FemModel::single_mesh("Result", result_mesh),
         steps: vec![vec![fem_core::StepResult {
             step: 5,
@@ -142,6 +143,8 @@ fn check_transactional_open(piece_count: usize) {
     app.update();
     assert_eq!(app.world().resource::<FemResultSet>().by_mesh[0][0].step, 5);
     assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Model);
+    let opening = app.world().resource::<ResultOpenState>();
+    assert!(opening.displayed.as_ref().unwrap().label(0).unwrap().contains("job.0005.pvtu"));
 }
 #[test]
 fn failed_or_empty_readers_keep_display_and_finish_the_loading_status() {
@@ -216,7 +219,8 @@ fn failed_or_empty_readers_keep_display_and_finish_the_loading_status() {
             "empty" => {
                 let mut model = FemModel::demo_hex8();
                 model.meshes[0].nodes[0].position.x = 100.0;
-                tx.send(Ok(hecmw::vtk_scene::ResultScene {
+                tx.send(Ok(crate::result_loading::LoadedScene {
+                    source: ResultSource::fixture("new.0010.vtu"),
                     model,
                     steps: vec![vec![]],
                 }))
@@ -349,7 +353,8 @@ fn mesh_dialog_identifies_the_current_mesh_and_skips_ineligible_models() {
         },
         || panic!("the current mesh was accepted"),
     );
-    assert!(matches!(selected, Some(MeshInput::Current(mesh)) if mesh.nodes == model.meshes[0].nodes));
+    assert!(matches!(selected, Some(MeshInput::Snapshot(mesh, label))
+        if mesh.nodes == model.meshes[0].nodes && label == "Mesh: current (Bracket)"));
 
     model.add_mesh("Second", fem_core::FemMesh::demo_hex8());
     pick_directly(Some(&model));
@@ -369,9 +374,11 @@ fn full_res_button_expands_step_zero_preview_and_enables_playback() {
         std::fs::write(directory.path().join(format!("cavityflow.res.0.{step}")), data).unwrap();
     }
 
+    let mesh_path = directory.path().join("custom.msh");
+    hecmw::write_msh_file(&mesh_path, &FemModel::single_mesh("part", mesh), 0).unwrap();
     let input = ResultInput::WithMesh {
         path: path.clone(),
-        mesh: MeshInput::Current(mesh),
+        mesh: MeshInput::File(mesh_path),
         frames: FrameSelection::Selected,
     };
     check_preview_expands(path, input, 1, 0);
@@ -448,6 +455,7 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
             result_load_panel::sync,
             sync_load_full_series,
             crate::results_ui::apply_slider_to_results,
+            sync_result_source,
             crate::results_ui::update_result_stats_text,
             playback_controls::sync,
         )
@@ -478,6 +486,8 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
         .single(world)
         .unwrap();
     assert_eq!(world.get::<Text>(stats).unwrap().0, "Result: none loaded");
+    let source = world.query_filtered::<Entity, With<ResultSourceText>>().single(world).unwrap();
+    assert_eq!(world.get::<Text>(source).unwrap().0, OPEN_HINT);
 
     crate::widget_test_input::click(app.world_mut(), open);
     assert!(app.world().entity(open).contains::<OpenResultRequested>());
@@ -490,6 +500,12 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
     );
 
     let preview_name = path.file_name().unwrap().to_string_lossy().into_owned();
+    let expected = if is_vtk_result(&path) {
+        let prefix = path.extension().unwrap().to_string_lossy().to_uppercase();
+        format!("{prefix}: {preview_name}\nMesh: included in result")
+    } else {
+        format!("RES: {preview_name}\nMSH: custom.msh")
+    };
     let preview = ResultLoadTask::spawn(input).unwrap();
     app.world_mut()
         .resource_scope(|world, mut requests: Mut<ResultRequests>| {
@@ -503,6 +519,7 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
     crate::widget_test_input::click(app.world_mut(), open);
     assert!(!app.world().entity(open).contains::<OpenResultRequested>());
     finish_reading(&mut app);
+    assert_eq!(app.world().get::<Text>(source).unwrap().0, expected);
     let summary = &app.world().get::<Text>(stats).unwrap().0;
     assert!(summary.contains("Frame 1/1"));
     assert!(summary.contains("Selected frame only."));
@@ -548,6 +565,7 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
     assert!(state.pending.is_none());
     assert!(state.status.contains("cancelled"));
     assert!(state.status.contains(&preview_name));
+    assert_eq!(world.get::<Text>(source).unwrap().0, expected);
     assert!(world.resource::<ResultLoadError>().0.is_none());
     assert_eq!(world.get::<Node>(panel).unwrap().display, Display::None);
     assert_eq!(world.get::<Node>(button).unwrap().display, Display::Flex);
@@ -558,6 +576,7 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
     *world.get_mut::<ButtonInteraction>(cancel).unwrap() = ButtonInteraction::None;
     crate::widget_test_input::click(world, button);
     finish_reading(&mut app);
+    assert_eq!(app.world().get::<Text>(source).unwrap().0, expected);
     assert_eq!(
         app.world().get::<Node>(button).unwrap().display,
         Display::None
@@ -577,6 +596,13 @@ fn check_preview_expands(path: PathBuf, input: ResultInput, pieces: usize, index
             .revision,
         fit
     );
+    let world = app.world_mut();
+    let mut sliders = world.query_filtered::<&mut SliderState, With<SliderTrack>>();
+    sliders.single_mut(world).unwrap().value = 1.0;
+    app.update();
+    let next = expected.replace("4000.", "0100.").replace(".0.0\n", ".0.100\n");
+    assert_eq!(app.world().get::<Text>(source).unwrap().0, next);
+    assert!(!app.world().get::<Text>(stats).unwrap().0.contains(&preview_name));
     crate::widget_test_input::click(app.world_mut(), play);
     assert!(app.world().resource::<PlaybackState>().playing);
 }

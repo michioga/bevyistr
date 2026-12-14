@@ -256,6 +256,7 @@ impl Plugin for UiPlugin {
                 .before(apply_slider_to_results)
                 .before(update_result_stats_text),
             result_open::sync_load_full_series.after(result_open::poll_result_open),
+            result_open::sync_result_source.after(apply_slider_to_results),
             result_open::sync_result_page
                 .after(result_open::poll_result_open)
                 .after(solve_results_ui::poll_run_results_system)
@@ -717,7 +718,7 @@ impl Plugin for UiPlugin {
                 update_mesh_stats_text.after(mesh_load_system),
                 update_selection_stats_text,
                 update_contact_candidate_text,
-                update_result_stats_text,
+                update_result_stats_text.after(apply_slider_to_results),
                 update_analysis_setup_stats_text,
             ),
         );

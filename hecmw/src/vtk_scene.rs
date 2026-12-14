@@ -1,6 +1,7 @@
 //! Standalone VTK result geometry, never installed into the pre-model.
 use crate::result_series::{
-    FrameProgress, FrameSelection, detect_result_series, read_ordered_frames, selected_vtk_frame,
+    FrameFiles, FrameProgress, FrameSelection, detect_result_series, read_ordered_frames,
+    selected_vtk_frame,
 };
 use crate::vtk_partitions::PieceGeometry;
 use crate::vtu::{VtuPiece, attr_value, parse_vtu_piece, section};
@@ -240,8 +241,17 @@ pub fn load_scene_frames(
 pub fn try_load_scene_frames(
     path: &Path,
     selection: FrameSelection,
-    mut progress: impl FnMut(FrameProgress) -> Result<(), String>,
+    progress: impl FnMut(FrameProgress) -> Result<(), String>,
 ) -> Result<ResultScene, String> {
+    try_load_scene_frames_with_files(path, selection, progress).map(|(scene, _)| scene)
+}
+
+/// Return the actual frame files, including PVTU wrappers resolved from VTU pieces.
+pub fn try_load_scene_frames_with_files(
+    path: &Path,
+    selection: FrameSelection,
+    mut progress: impl FnMut(FrameProgress) -> Result<(), String>,
+) -> Result<(ResultScene, FrameFiles), String> {
     let files = match selection {
         FrameSelection::All => detect_result_series(path),
         FrameSelection::Selected => vec![selected_vtk_frame(path)],
@@ -295,7 +305,7 @@ pub fn try_load_scene_frames(
             progress(FrameProgress::at(&files, index + 1))
         },
     )?;
-    scene.ok_or("No result steps".into())
+    Ok((scene.ok_or("No result steps")?, FrameFiles::single_rank(files)))
 }
 
 #[cfg(test)]

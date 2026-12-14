@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     project_io::CameraFitRequest,
-    result_loading::{Loaded, ResultLoadTask},
+    result_loading::{Loaded, LoadedScene, ResultLoadTask, ResultSource},
     result_open::{ResultOpenState, poll_result_open, sync_result_page},
     result_requests::ResultRequests,
     results_ui::ResultLoadError,
@@ -38,12 +38,13 @@ fn analysis_request(app: &mut App) -> mpsc::Sender<Result<Vec<Vec<StepResult>>, 
     tx
 }
 
-fn manual_scene() -> hecmw::vtk_scene::ResultScene {
+fn manual_scene() -> LoadedScene {
     let mut mesh = fem_core::FemMesh::demo_hex8();
     for node in &mut mesh.nodes {
         node.position.x += 50.0;
     }
-    hecmw::vtk_scene::ResultScene {
+    LoadedScene {
+        source: ResultSource::fixture("manual.0007.pvtu"),
         model: FemModel::single_mesh("Manual", mesh),
         steps: vec![vec![sample("Manual", 7)]],
     }
@@ -218,7 +219,7 @@ fn newer_manual_request_keeps_its_result_when_old_analysis_finishes() {
             assert!(
                 app.world()
                     .resource::<ResultOpenState>()
-                    .status
+                    .displayed.as_ref().unwrap().label(0).unwrap()
                     .contains("manual.0007.pvtu")
             );
             assert!(
@@ -293,7 +294,7 @@ fn completed_manual_source_label_is_cleared_by_later_analysis() {
     assert!(
         app.world()
             .resource::<ResultOpenState>()
-            .status
+            .displayed.as_ref().unwrap().label(0).unwrap()
             .contains("manual.0007.pvtu")
     );
     assert_eq!(app.world().resource::<CameraFitRequest>().revision, 1);
@@ -302,6 +303,10 @@ fn completed_manual_source_label_is_cleared_by_later_analysis() {
         .unwrap();
     app.update();
     assert!(app.world().resource::<ResultOpenState>().status.is_empty());
+    assert_eq!(
+        app.world().resource::<ResultOpenState>().displayed.as_ref().unwrap().label(0).unwrap(),
+        "RES: job.res.0.10\nMSH: job.msh"
+    );
     assert_eq!(app.world().resource::<CameraFitRequest>().revision, 2);
     assert_eq!(
         app.world()

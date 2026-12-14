@@ -19,6 +19,7 @@ fn real_mpi_res_baseline() {
     let source = RunResultSource {
         id: 0,
         model_version: 0,
+        mesh_file: directory.join("hinge.msh"),
         directory,
         result_header: "hinge.res".into(),
         ranks: 4,
@@ -38,6 +39,10 @@ fn real_mpi_res_baseline() {
     assert_eq!(
         frames.iter().map(|frame| frame.step).collect::<Vec<_>>(),
         [0, 1]
+    );
+    assert_eq!(
+        source.display_source(frames).unwrap().label(1).unwrap(),
+        "RES: hinge.res.0.1 (4 MPI ranks)\nMSH: hinge.msh"
     );
     let last = &frames[1];
     assert_eq!(last.time, 1.0);

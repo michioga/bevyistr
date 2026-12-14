@@ -22,6 +22,7 @@ pub(crate) struct RunResultSource {
     pub(crate) model_version: u64,
     directory: PathBuf,
     result_header: String,
+    mesh_file: PathBuf,
     ranks: u16,
     subdirectory_limit: Option<u32>,
     before: Snapshot,
@@ -128,11 +129,14 @@ impl RunResultSource {
         ranks: u16,
         model_version: u64,
     ) -> Result<Self, String> {
-        Self::capture_with_subdirectories(directory, &format!("{stem}.res"), ranks, model_version, None)
+        Self::capture_with_subdirectories(
+            directory, stem, &format!("{stem}.res"), ranks, model_version, None,
+        )
     }
 
     pub(crate) fn capture_with_subdirectories(
         directory: &Path,
+        stem: &str,
         result_header: &str,
         ranks: u16,
         model_version: u64,
@@ -147,9 +151,22 @@ impl RunResultSource {
             completed: None,
             directory: directory.into(),
             result_header: result_header.into(),
+            mesh_file: directory.join(format!("{stem}.msh")),
             ranks,
             subdirectory_limit,
             partition_prefix: None,
+        })
+    }
+
+    /// Use the validated run snapshot. A custom result header may differ from the mesh stem.
+    pub(crate) fn display_source(&self, steps: &[StepResult]) -> Option<crate::result_loading::ResultSource> {
+        let completed = self.completed.as_ref()?;
+        let paths = steps.iter()
+            .map(|step| completed.get(&(step.step, 0)).map(|(path, _)| path.clone()))
+            .collect::<Option<Vec<_>>>()?;
+        Some(crate::result_loading::ResultSource {
+            files: hecmw::result_series::FrameFiles { paths, ranks: self.ranks.into() },
+            mesh_label: crate::result_loading::ResultSource::mesh_file(&self.mesh_file),
         })
     }
 
@@ -332,7 +349,7 @@ mod tests {
     fn new_numeric_steps_merge_ranks_and_map_assembly_ids() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("job.res.0.99"), record(10, 99.0)).unwrap();
-        let source = parallel_source(dir.path(), [10, 30], 4);
+        let mut source = parallel_source(dir.path(), [10, 30], 4);
         for step in [10, 2] {
             std::fs::write(
                 dir.path().join(format!("job.res.0.{step}")),
@@ -345,6 +362,7 @@ mod tests {
             )
             .unwrap();
         }
+        source.finish().unwrap();
         let mut progress = Vec::new();
         let results = source
             .load_with_mesh_ids(&[vec![NodeId(30)], vec![NodeId(10)]], &[], None, |frame| {
@@ -353,6 +371,9 @@ mod tests {
             })
             .unwrap();
         assert_eq!(progress, [(0, 2, Some(2)), (1, 2, Some(10)), (2, 2, None)]);
+        let displayed = source.display_source(&results[0]).unwrap();
+        assert_eq!(displayed.label(0).unwrap(), "RES: job.res.0.2 (2 MPI ranks)\nMSH: job.msh");
+        assert_eq!(displayed.label(1).unwrap(), "RES: job.res.0.10 (2 MPI ranks)\nMSH: job.msh");
         assert_eq!(
             results[0].iter().map(|s| s.step).collect::<Vec<_>>(),
             [2, 10]
