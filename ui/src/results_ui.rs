@@ -1,7 +1,7 @@
 //! Post-processing result loading, timeline navigation, and animation UI.
 
 use crate::slider::{SliderId, SliderState, SliderTrack};
-use bevy::prelude::*;
+use bevy::{input::keyboard::Key, prelude::*};
 use fem_core::FemResultSet;
 #[cfg(test)]
 use visualization::ContourSettings;
@@ -158,9 +158,10 @@ pub(crate) fn playback_advance_system(
 }
 
 /// Pauses and moves one frame, just like the Previous/Next buttons.
-
+/// Windows may report a logical arrow with a physical Numpad4/Numpad6 code.
+/// Use the logical key so keypad digits still behave as digits.
 pub(crate) fn step_keyboard_navigation(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keyboard: Res<ButtonInput<Key>>,
     keyboard_state: Res<fem_core::UiKeyboardState>,
     page: Res<crate::layout::SidebarPage>,
     popups: Query<(), With<bevy::ui_widgets::MenuPopup>>,
@@ -176,9 +177,9 @@ pub(crate) fn step_keyboard_navigation(
         return;
     }
 
-    let action = if keyboard.just_pressed(KeyCode::ArrowRight) {
+    let action = if keyboard.just_pressed(Key::ArrowRight) {
         crate::playback_controls::Action::Next
-    } else if keyboard.just_pressed(KeyCode::ArrowLeft) {
+    } else if keyboard.just_pressed(Key::ArrowLeft) {
         crate::playback_controls::Action::Previous
     } else {
         return;

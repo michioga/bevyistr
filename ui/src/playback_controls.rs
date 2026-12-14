@@ -208,6 +208,10 @@ pub(crate) fn sync(
 mod tests {
     use super::*;
     use crate::results_ui::apply_slider_to_results;
+    use bevy::input::{
+        ButtonState, InputPlugin,
+        keyboard::{Key, KeyboardInput},
+    };
 
     fn setup(count: usize) -> (App, Entity) {
         let mut app = App::new();
@@ -369,7 +373,7 @@ mod tests {
     fn keyboard_app(count: usize) -> (App, Entity) {
         let (mut app, slider) = setup(count);
         app.insert_resource(crate::layout::SidebarPage::Results)
-            .init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins(InputPlugin)
             .init_resource::<fem_core::UiKeyboardState>()
             .init_resource::<Time>()
             .add_systems(
@@ -384,14 +388,49 @@ mod tests {
         (app, slider)
     }
 
-    fn arrow(app: &mut App, key: KeyCode) {
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(key);
+    fn press_key(app: &mut App, key_code: KeyCode, logical_key: Key) {
+        // Exercise Bevy's conversion into physical and logical button states,
+        // including a quick tap received within a single update.
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
         app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
+    }
+
+    fn arrow(app: &mut App, key: KeyCode) {
+        let logical = match key {
+            KeyCode::ArrowRight => Key::ArrowRight,
+            KeyCode::ArrowLeft => Key::ArrowLeft,
+            _ => panic!("expected a horizontal arrow"),
+        };
+        press_key(app, key, logical);
+    }
+
+    #[test]
+    fn keypad_arrows_step_and_pause_but_keypad_digits_do_not() {
+        let (mut app, slider) = keyboard_app(3);
+        app.world_mut().get_mut::<SliderState>(slider).unwrap().value = 1.;
+        app.world_mut().resource_mut::<PlaybackState>().playing = true;
+        for (code, digit) in [(KeyCode::Numpad6, "6"), (KeyCode::Numpad4, "4")] {
+            press_key(&mut app, code, Key::Character(digit.into()));
+            assert_eq!(app.world().get::<SliderState>(slider).unwrap().value, 1.);
+            assert!(app.world().resource::<PlaybackState>().playing);
+        }
+
+        press_key(&mut app, KeyCode::Numpad6, Key::ArrowRight);
+        assert_eq!(app.world().get::<SliderState>(slider).unwrap().value, 2.);
+        assert!(!app.world().resource::<PlaybackState>().playing);
+        press_key(&mut app, KeyCode::Numpad4, Key::ArrowLeft);
+        assert_eq!(app.world().get::<SliderState>(slider).unwrap().value, 1.);
+        let results = app.world().resource::<FemResultSet>();
+        assert_eq!(results.active.as_ref().unwrap().step_index, 1);
     }
 
     #[test]
