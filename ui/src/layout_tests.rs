@@ -1664,6 +1664,7 @@ fn replacing_a_mesh_clears_setup_inside_the_load_transaction() {
         &mut version,
         &mut camera_fit,
         &mut setup,
+        None,
     );
 
     assert!(setup.is_empty());
@@ -1689,6 +1690,7 @@ fn importing_an_assembly_part_preserves_existing_setup() {
         &mut version,
         &mut camera_fit,
         &mut setup,
+        None,
     );
 
     assert_eq!(setup.boundary_conditions.len(), 1);

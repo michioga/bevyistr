@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     ButtonInteraction,
+    layout::UndoStack,
     solver_runner::FrontistrRunState,
     step_import::{StepImport, StepSource},
 };
@@ -326,7 +327,7 @@ fn file_io_message(error: &io::Error) -> String {
     format!("{message} (OS error {code})")
 }
 
-/// Loads mesh files and runs STEP meshing off the UI thread.
+/// Loads mesh files. STEP meshing runs off the UI thread.
 pub(crate) fn mesh_load_system(
     mut model: ResMut<FemModel>,
     mut request: ResMut<MeshLoadRequest>,
@@ -338,6 +339,7 @@ pub(crate) fn mesh_load_system(
     mut run_state: Option<ResMut<FrontistrRunState>>,
     mut step: ResMut<StepImport>,
     pending_cnt: Option<ResMut<fem_core::PendingCntLoad>>,
+    mut history: Option<ResMut<UndoStack>>,
 ) {
     let options = step_settings
         .as_deref()
@@ -363,6 +365,7 @@ pub(crate) fn mesh_load_system(
                 &mut version,
                 &mut camera_fit,
                 &mut setup,
+                history.as_deref_mut(),
             );
             if let Some(size) = size {
                 status.message = format!(
@@ -412,6 +415,7 @@ pub(crate) fn mesh_load_system(
                 &mut version,
                 &mut camera_fit,
                 &mut setup,
+                history.as_deref_mut(),
             ),
             Err(gmsh::GmshError::Io(error)) => status.failed(path, file_io_message(&error)),
             Err(error) => status.failed(path, error.to_string()),
@@ -426,6 +430,7 @@ pub(crate) fn mesh_load_system(
                 &mut version,
                 &mut camera_fit,
                 &mut setup,
+                history.as_deref_mut(),
             ),
             Err(hecmw::InpError::Io(error)) => status.failed(path, file_io_message(&error)),
             Err(error) => status.failed(path, error.to_string()),
@@ -449,6 +454,7 @@ pub(crate) fn mesh_load_system(
                     &mut version,
                     &mut camera_fit,
                     &mut setup,
+                    history.as_deref_mut(),
                 );
                 let loaded_contacts =
                     merge_mesh_contact_pairs(&mut model, mesh_index, contact_pairs);
@@ -497,6 +503,7 @@ pub(crate) fn mesh_load_system(
                     &mut version,
                     &mut camera_fit,
                     &mut setup,
+                    history.as_deref_mut(),
                 ),
                 Err(gmsh::GmshError::Io(error)) => status.failed(path, file_io_message(&error)),
                 Err(error) => status.failed(path, error.to_string()),
@@ -586,6 +593,7 @@ pub(crate) fn apply_mesh(
     version: &mut FemModelVersion,
     camera_fit: &mut CameraFitRequest,
     setup: &mut fem_core::AnalysisSetup,
+    history: Option<&mut UndoStack>,
 ) {
     let name = path
         .file_name()
@@ -599,6 +607,10 @@ pub(crate) fn apply_mesh(
         // Output controls (including imported GROUP references) are project-local.
         setup.output = fem_core::OutputSettings::default();
         *model = FemModel::single_mesh(name, mesh);
+        // Commit the boundary only on replacement, never on request, failure or Add Part.
+        if let Some(history) = history {
+            history.reset_for_new_model();
+        }
     }
     status.loaded(path.clone());
     version.bump();

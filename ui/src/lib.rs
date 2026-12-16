@@ -685,6 +685,7 @@ impl Plugin for UiPlugin {
             Update,
             (
                 push_undo_before_setup_change
+                    .after(apply_pending_cnt_system)
                     .after(defined_mpc_action_button_system)
                     .after(create_mpc_pair_button_system)
                     .after(solver_numeric_input_system)

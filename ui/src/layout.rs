@@ -47,26 +47,24 @@ pub(crate) struct RenderModeButton {
 /// treating an undo/redo itself as a new user action that should be recorded.
 #[derive(Resource, Default)]
 pub(crate) struct UndoInProgress(pub bool);
-///
-/// Each user action that modifies [`AnalysisSetup`] pushes the *previous*
-/// state onto the undo stack before applying the change. Ctrl+Z pops from
-/// the undo stack (pushing the current state onto the redo stack); Ctrl+Y
-/// / Ctrl+Shift+Z pops from redo.
-///
-/// Stack depth is capped at [`UndoStack::MAX_DEPTH`] to bound memory use.
+
+/// History and change-detection baseline belong to the same model.
+/// Dropping only the two stacks would reinsert the old baseline on the next update.
 #[derive(Resource, Debug, Clone, Default)]
 pub(crate) struct UndoStack {
     pub undo: Vec<fem_core::AnalysisSetup>,
     pub redo: Vec<fem_core::AnalysisSetup>,
+    previous: Option<fem_core::AnalysisSetup>,
 }
 
 impl UndoStack {
-    /// Maximum number of undo states kept.
-    pub const MAX_DEPTH: usize = 20;
+    const MAX_DEPTH: usize = 20;
 
-    /// Pushes the current `setup` onto the undo stack and clears redo.
-    /// Call this *before* applying any change to `setup`.
-    pub fn push(&mut self, setup: fem_core::AnalysisSetup) {
+    pub(crate) fn reset_for_new_model(&mut self) {
+        *self = Self::default();
+    }
+
+    fn push(&mut self, setup: fem_core::AnalysisSetup) {
         self.undo.push(setup);
         if self.undo.len() > Self::MAX_DEPTH {
             self.undo.remove(0);
@@ -1241,10 +1239,6 @@ pub(crate) fn delete_setup_entry_button_system(
 // ── undo / redo ───────────────────────────────────────────────────────────────
 
 /// Watches for Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z and applies undo/redo.
-///
-/// The undo stack is populated by any system that modifies
-/// [`fem_core::AnalysisSetup`]; those systems call
-/// [`UndoStack::push(setup.clone())`] *before* making their change.
 pub(crate) fn undo_redo_system(
     keys: Res<ButtonInput<KeyCode>>,
     keyboard_state: Res<fem_core::UiKeyboardState>,
@@ -1275,31 +1269,28 @@ pub(crate) fn undo_redo_system(
     }
 }
 
-/// Watches [`fem_core::AnalysisSetup`] for changes and pushes the *previous*
-/// state onto the undo stack **before** each user action commits.
-///
-/// Uses a `Local` snapshot to capture the pre-change state correctly —
-/// `is_changed()` alone only fires *after* the change has already occurred.
-/// When an undo/redo itself caused the change (`UndoInProgress`), no
-/// snapshot is pushed and the flag is cleared.
+/// Capture the setup after edits and project loading, before handling shortcuts.
+/// Move the old snapshot into history instead of cloning its node lists again.
 pub(crate) fn push_undo_before_setup_change(
     setup: Res<fem_core::AnalysisSetup>,
     mut stack: ResMut<UndoStack>,
     mut in_progress: ResMut<UndoInProgress>,
-    mut prev: Local<Option<fem_core::AnalysisSetup>>,
 ) {
-    if setup.is_changed() {
-        if in_progress.0 {
-            in_progress.0 = false;
-        } else if let Some(snapshot) = prev.as_ref() {
-            stack.push(snapshot.clone());
-        }
-        *prev = Some((*setup).clone());
-    } else if prev.is_none() {
-        *prev = Some((*setup).clone());
+    if !setup.is_changed() && stack.previous.is_some() {
+        return;
+    }
+    let previous = stack.previous.replace((*setup).clone());
+    if in_progress.0 {
+        in_progress.0 = false;
+    } else if let Some(snapshot) = previous {
+        stack.push(snapshot);
     }
 }
 
 #[cfg(test)]
 #[path = "layout_tests.rs"]
 mod sidebar_page_tests;
+
+#[cfg(test)]
+#[path = "undo_tests.rs"]
+mod undo_tests;
