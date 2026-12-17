@@ -71,6 +71,7 @@ fn fake_project(mode: SolverLaunchMode) -> (TempProject, SolverProcessConfig) {
     )
     .unwrap();
     let config = SolverProcessConfig {
+        dump_only: false,
         executable: dir.0.join(executable_name("fistr1")),
         project_stem: "model".into(),
         control_settings: Default::default(),
@@ -375,6 +376,7 @@ fn installed_frontistr_parallel_smoke() {
     let cnt = std::fs::read_to_string(&cnt_path).unwrap();
     std::fs::write(&cnt_path, cnt.replace("!VISUAL,", "!OUTPUT_RES\nESTRESS, ON\nEMISES, ON\n!VISUAL,")).unwrap();
     let config = SolverProcessConfig {
+        dump_only: false,
         executable: std::env::var_os("FRONTISTR_EXECUTABLE")
             .map(PathBuf::from)
             .unwrap_or_else(|| "fistr1".into()),
@@ -421,4 +423,74 @@ fn installed_frontistr_parallel_smoke() {
     assert!(*max_mag > 0.0);
     assert!(loaded[0].last().unwrap().fields.iter().any(|field| matches!(field,
         fem_core::ResultField::ElementScalar { values, max, .. } if values.len() == mesh.elements.len() && *max > 0.0)));
+}
+
+#[test]
+fn zero_exit_does_not_hide_solver_failure() {
+    for (marker, expected) in [
+        ("fatal-zero", "Invalid rank"),
+        ("wrong-ranks", "reported 1"),
+        ("missing-completion", "without a FrontISTR completion"),
+    ] {
+        let (dir, config) = fake_project(SolverLaunchMode::Mpi);
+        std::fs::write(dir.0.join(marker), "").unwrap();
+        let handle = spawn_solver_process(config).unwrap();
+        let events = wait_for(&handle, 20);
+        assert!(
+            matches!(events.last(), Some(SolverProcessEvent::SpawnFailed(error)) if error.contains(expected)),
+            "{marker}: {:?}",
+            events.last()
+        );
+        let transcript = std::fs::read_to_string(handle.log_path()).unwrap();
+        assert!(transcript.contains("Run failed"));
+    }
+}
+
+#[test]
+fn nonfatal_chatter_does_not_invalidate_completion() {
+    let mut output = StepOutput::default();
+    for text in [
+        "[stderr] partitioning...",
+        "iter: 1, res(force,abs): 1.0",
+        "  processes:  8",
+        " FrontISTR Completed !!",
+    ] {
+        output.observe(text);
+    }
+    assert!(output.completed);
+    assert_eq!(output.processes, Some(8));
+    assert!(output.failure.is_none());
+}
+
+#[test]
+fn wrong_mpi_launcher_is_rejected_before_partitioning() {
+    let (dir, config) = fake_project(SolverLaunchMode::Mpi);
+    // Mock binary markers. The launcher and solver must never execute.
+    std::fs::write(&config.executable, b"msmpi.dll").unwrap();
+    std::fs::write(config.mpi_launcher.as_ref().unwrap(), b"Intel(R) MPI").unwrap();
+    let handle = spawn_solver_process(config).unwrap();
+    let events = wait_for(&handle, 10);
+    assert!(matches!(
+        events.last(),
+        Some(SolverProcessEvent::SpawnFailed(reason)) if reason.contains("MPI mismatch")
+    ));
+    assert!(!dir.0.join("partition-started").exists());
+}
+
+#[test]
+#[ignore = "Requires paths to an installed solver and compatible launcher"]
+fn installed_mpi_pair_is_recognized() {
+    let solver = PathBuf::from(std::env::var_os("FRONTISTR_EXECUTABLE").unwrap());
+    let launcher = PathBuf::from(std::env::var_os("FRONTISTR_MPI_LAUNCHER").unwrap());
+    let kind = mpi_runtime::detect(&solver);
+    assert_ne!(kind, mpi_runtime::Family::Unknown);
+    assert_eq!(kind, mpi_runtime::detect(&launcher));
+    let selected = mpi_runtime::launcher(&solver, kind, None, None).unwrap();
+    assert_eq!(kind, mpi_runtime::detect(&selected));
+    println!(
+        "{}: {} -> {}",
+        kind.label(),
+        solver.display(),
+        selected.display()
+    );
 }

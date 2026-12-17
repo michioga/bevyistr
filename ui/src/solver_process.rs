@@ -4,6 +4,8 @@
 //! environment, resolves a launcher from that environment's PATH, and owns the
 //! child process off Bevy's main thread.  Platform adapters stay behind `cfg`.
 
+#[path = "mpi_runtime.rs"]
+mod mpi_runtime;
 #[path = "solver_process_tree.rs"]
 mod process_tree;
 use crate::solver_log::RunLog;
@@ -62,9 +64,7 @@ impl RuntimeEnvironment {
         match self {
             Self::Inherited => "inherited process environment".to_string(),
             #[cfg(target_os = "windows")]
-            Self::WindowsBatch(path) => {
-                format!("Intel oneAPI auto ({})", path.display())
-            }
+            Self::WindowsBatch(_) => "Auto (oneAPI for Intel MPI only)".to_string(),
         }
     }
 }
@@ -73,6 +73,7 @@ impl RuntimeEnvironment {
 pub(crate) struct SolverProcessConfig {
     pub(crate) executable: PathBuf,
     pub(crate) project_stem: String,
+    pub(crate) dump_only: bool,
     pub(crate) control_settings: fem_core::FrontistrControlSettings,
     pub(crate) prepared_partition_prefix: Option<String>,
     pub(crate) partitioner: Option<PathBuf>,
@@ -95,6 +96,7 @@ pub(crate) enum SolverProcessEvent {
     Output(ProcessOutputStream, String),
     SpawnFailed(String),
     Stage(String),
+    Runtime(String),
     Finished(Option<i32>),
     Stopped,
 }
@@ -234,6 +236,7 @@ impl ProcessEvents {
             SolverProcessEvent::Output(ProcessOutputStream::Stderr, line) => {
                 format!("[stderr] {line}")
             }
+            SolverProcessEvent::Runtime(label) => format!("FrontISTR runtime: {label}"),
             SolverProcessEvent::Stage(stage) => format!("\n=== {stage} ==="),
             SolverProcessEvent::SpawnFailed(error) => format!("\n=== Run failed: {error} ==="),
             SolverProcessEvent::Finished(code) => {
@@ -285,6 +288,8 @@ impl ProcessEvents {
 #[derive(Debug, Clone)]
 struct ProcessStep {
     label: &'static str,
+    expected_ranks: Option<u16>,
+    require_completion: bool,
     program: PathBuf,
     arguments: Vec<OsString>,
 }
@@ -328,28 +333,48 @@ fn run_pipeline(
     let _ = events.send(SolverProcessEvent::Stage(
         "Preparing runtime environment".into(),
     ));
-    let environment = prepare_environment(&config.environment, events)?;
+    let solver = resolve_program(&config.executable, None).ok_or_else(|| {
+        format!(
+            "FrontISTR executable not found: {}",
+            config.executable.display()
+        )
+    })?;
+    let family = mpi_runtime::detect(&solver);
+    // Resolve the solver before setvars can change which fistr1 is found.
+    let environment = if family == mpi_runtime::Family::Intel {
+        prepare_environment(&config.environment, events)?
+    } else {
+        None
+    };
     if cancelled(stop) {
         return Ok(StepResult::Stopped);
     }
+    let runtime = if environment.is_some() {
+        "oneAPI"
+    } else {
+        "inherited"
+    };
+    let _ = events.send(SolverProcessEvent::Runtime(format!(
+        "{} ({runtime})",
+        family.label()
+    )));
     // Resolve every executable before changing the control files.
-    let (program, arguments, _) = launch_command(config, environment.as_deref())?;
+    let (program, arguments) = launch_command(config, &solver, family, environment.as_deref())?;
     let solve = ProcessStep {
         label: "Solving",
+        expected_ranks: Some(if config.launch_mode == SolverLaunchMode::Mpi {
+            config.mpi_ranks
+        } else {
+            1
+        }),
+        require_completion: !config.dump_only,
         program,
         arguments,
     };
     if config.launch_mode == SolverLaunchMode::Mpi {
-        let fistr =
-            resolve_program(&config.executable, environment.as_deref()).ok_or_else(|| {
-                format!(
-                    "FrontISTR executable not found: {}",
-                    config.executable.display()
-                )
-            })?;
         let partitioner = match &config.partitioner {
             Some(path) => resolve_program(path, environment.as_deref()),
-            None => fistr.parent()
+            None => solver.parent()
                 .and_then(|dir| resolve_program(&dir.join(executable_name("hecmw_part1")), environment.as_deref()))
                 .or_else(|| resolve_program(Path::new("hecmw_part1"), environment.as_deref())),
         }.ok_or_else(|| "hecmw_part1 was not found beside fistr1 or on PATH. Set FRONTISTR_PARTITIONER if needed.".to_string())?;
@@ -373,6 +398,8 @@ fn run_pipeline(
         }
         let partition = ProcessStep {
             label: "Partitioning (hecmw_part1)",
+            expected_ranks: None,
+            require_completion: false,
             program: partitioner,
             arguments: Vec::new(),
         };
@@ -500,11 +527,35 @@ fn execute_step(
     // Release any local launcher descendants before waiting for EOF. Without
     // this, an MPI rank holding a pipe open can leave Stop stuck indefinitely.
     drop(tree);
-    if let Some(reader) = stdout {
-        let _ = reader.join();
+    let mut completed = false;
+    let mut failure = None;
+    for reader in [stdout, stderr].into_iter().flatten() {
+        let output = reader
+            .join()
+            .map_err(|_| "Solver output reader stopped unexpectedly")?;
+        completed |= output.completed;
+        if let Some(reason) = output.failure {
+            failure = Some(reason);
+        } else if let (Some(expected), Some(actual)) = (step.expected_ranks, output.processes)
+            && expected != actual
+        {
+            failure.get_or_insert_with(|| format!(
+                "Requested {expected} process(es), FrontISTR reported {actual}. Check MPI launcher compatibility."
+            ));
+        }
     }
-    if let Some(reader) = stderr {
-        let _ = reader.join();
+    if matches!(result, Ok(StepResult::Exited(Some(0)))) {
+        if let Some(reason) = failure {
+            return Err(format!(
+                "{} failed despite exit code 0: {reason}",
+                step.label
+            ));
+        }
+        if step.require_completion && !completed {
+            return Err(
+                "Exit code 0 without a FrontISTR completion message. Check the solver log.".into(),
+            );
+        }
     }
     result
 }
@@ -539,36 +590,19 @@ fn prepare_environment(
 
 fn launch_command(
     config: &SolverProcessConfig,
+    executable: &Path,
+    family: mpi_runtime::Family,
     environment: Option<&[(OsString, OsString)]>,
-) -> Result<(PathBuf, Vec<OsString>, String), String> {
+) -> Result<(PathBuf, Vec<OsString>), String> {
     if config.launch_mode == SolverLaunchMode::Direct {
-        let executable = resolve_program(&config.executable, environment).ok_or_else(|| {
-            format!(
-                "FrontISTR executable not found: {}",
-                config.executable.display()
-            )
-        })?;
-        let description = executable.display().to_string();
-        return Ok((executable, Vec::new(), description));
+        return Ok((executable.to_owned(), Vec::new()));
     }
-
-    let launcher = if let Some(explicit) = &config.mpi_launcher {
-        resolve_program(explicit, environment)
-            .ok_or_else(|| format!("MPI launcher was not found: {}", explicit.display()))?
-    } else {
-        ["mpiexec", "mpirun"]
-            .into_iter()
-            .find_map(|name| resolve_program(Path::new(name), environment))
-            .ok_or_else(|| {
-                "No MPI launcher found on PATH (tried mpiexec and mpirun).".to_string()
-            })?
-    };
-    let executable = resolve_program(&config.executable, environment).ok_or_else(|| {
-        format!(
-            "FrontISTR executable not found: {}",
-            config.executable.display()
-        )
-    })?;
+    let launcher = mpi_runtime::launcher(
+        executable,
+        family,
+        config.mpi_launcher.as_deref(),
+        environment,
+    )?;
     if config.mpi_ranks == 0 {
         return Err("MPI ranks must be at least 1.".into());
     }
@@ -580,14 +614,7 @@ fn launch_command(
         OsString::from("-t"),
         OsString::from(config.openmp_threads.to_string()),
     ];
-    let description = format!(
-        "{} -n {} {} -t {}",
-        launcher.display(),
-        ranks,
-        executable.display(),
-        config.openmp_threads
-    );
-    Ok((launcher, arguments, description))
+    Ok((launcher, arguments))
 }
 
 pub(super) fn resolve_program(
@@ -653,12 +680,53 @@ fn environment_value(environment: &[(OsString, OsString)], requested: &str) -> O
         .map(|(_, value)| value.clone())
 }
 
+// Inspect each full line before the bounded UI channel can drop or shorten it.
+#[derive(Default)]
+struct StepOutput {
+    completed: bool,
+    processes: Option<u16>,
+    failure: Option<String>,
+}
+
+impl StepOutput {
+    fn observe(&mut self, line: &str) {
+        let text = line.trim().to_ascii_lowercase();
+        if text.ends_with("frontistr completed !!") || text == "frontistr completed" {
+            self.completed = true;
+        }
+        if let Some(count) = text.strip_prefix("processes:")
+            && let Ok(count) = count.trim().parse()
+        {
+            if self.processes.is_some_and(|previous| previous != count) {
+                self.failure = Some("Conflicting MPI process counts".into());
+            }
+            self.processes = Some(count);
+        }
+        if self.failure.is_none()
+            && (text.contains("fatal error")
+                || text.contains("mpi_abort")
+                || text.contains("job aborted")
+                || text.contains("invalid rank")
+                || text.contains("mpi_errors_are_fatal")
+                || text.starts_with("error stop")
+                || text.starts_with("forrtl: severe")
+                || text.contains("fortran runtime error")
+                || text.starts_with("### error")
+                || text.contains("has failed to converge")
+                || text.contains("maximum number of cutbacks exceeded"))
+        {
+            self.failure = Some(line.trim().chars().take(256).collect());
+        }
+    }
+}
+
 fn spawn_output_reader<R: Read + Send + 'static>(
     reader: R,
     stream: ProcessOutputStream,
     sender: ProcessEvents,
-) -> thread::JoinHandle<()> {
+) -> thread::JoinHandle<StepOutput> {
     thread::spawn(move || {
+        let mut output = StepOutput::default();
         for line in BufReader::new(reader).split(b'\n') {
             match line {
                 Ok(line) => {
@@ -667,6 +735,7 @@ fn spawn_output_reader<R: Read + Send + 'static>(
                     let line = String::from_utf8_lossy(&line)
                         .trim_end_matches('\r')
                         .to_owned();
+                    output.observe(&line);
                     if sender
                         .send(SolverProcessEvent::Output(stream, line))
                         .is_err()
@@ -675,6 +744,7 @@ fn spawn_output_reader<R: Read + Send + 'static>(
                     }
                 }
                 Err(error) => {
+                    output.failure = Some(format!("Could not read solver output: {error}"));
                     let _ = sender.send(SolverProcessEvent::Output(
                         ProcessOutputStream::Stderr,
                         format!("Could not read solver output: {error}"),
@@ -683,6 +753,7 @@ fn spawn_output_reader<R: Read + Send + 'static>(
                 }
             }
         }
+        output
     })
 }
 

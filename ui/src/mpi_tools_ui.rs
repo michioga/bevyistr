@@ -208,7 +208,7 @@ pub(crate) fn update_mpi_tools(
     for (path, mut label) in &mut paths {
         let (selected, automatic) = match path.0 {
             Tool::Partitioner => (&run.partitioner, "beside fistr1, then PATH"),
-            Tool::Launcher => (&run.mpi_launcher, "mpiexec / mpirun on PATH"),
+            Tool::Launcher => (&run.mpi_launcher, "match solver MPI"),
         };
         let detail = selected.as_ref().map_or_else(
             || format!("Auto ({automatic})"),

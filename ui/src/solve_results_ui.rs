@@ -204,7 +204,7 @@ pub(crate) fn open_run_results_system(
 
 pub(crate) fn poll_run_results_system(
     requests: Res<ResultRequests>,
-    run: Res<FrontistrRunState>,
+    mut run: ResMut<FrontistrRunState>,
     version: Res<FemModelVersion>,
     mut state: ResMut<SolveResultsState>,
     mut results: ResMut<FemResultSet>,
@@ -238,6 +238,7 @@ pub(crate) fn poll_run_results_system(
         Err(TryRecvError::Disconnected) => Err("Result loading worker ended unexpectedly".into()),
     };
     state.pending = None;
+    run.result_read_finished(loaded.is_ok());
     match loaded {
         Err(error) => state.status = format!("Could not open results: {error}"),
         Ok(by_mesh) => {

@@ -112,23 +112,23 @@ fn load_workflow_project(
     mut run: FrontistrRunState,
 ) -> (App, Entity, Entity) {
     let control = input.join("hecmw_ctrl.dat");
-    let files = hecmw::load_hecmw_ctrl(&control).unwrap();
-    let (mesh, cnt) = hecmw::resolve_paths(&control, &files);
     let mut request = MeshLoadRequest::default();
-    request.request(mesh.unwrap());
     let mut pending_cnt = PendingCntLoad::default();
-    pending_cnt.request(cnt.unwrap(), 0, 0);
-    let partition = files
-        .has_partition_input
-        .then(|| hecmw::partition_control::load(input.join("hecmw_part_ctrl.dat")).unwrap());
-    if let Some(partition) = &partition {
-        run.use_imported_ranks(partition.domains.get());
+    let mut status = MeshLoadStatus::default();
+    let requested = run.launch_mode;
+    crate::project_io::queue_project_input(
+        control,
+        &mut request,
+        &mut status,
+        &mut pending_cnt,
+        0,
+        &mut run,
+    );
+    assert!(status.error.is_none(), "{status:?}");
+    // Some tests intentionally switch an entire project to MPI after opening.
+    if requested == SolverLaunchMode::Mpi {
+        run.set_launch_mode(requested);
     }
-    pending_cnt.project_control = Some(fem_core::FrontistrControlImport {
-        control: files.settings,
-        partition,
-        issues: files.import_issues,
-    });
     run.register_export(output.into(), stem.into());
 
     let mut app = App::new();
@@ -883,20 +883,51 @@ fn installed_frontistr_mixed_shell_solid_round_trip() {
 #[test]
 #[ignore = "Requires the FrontISTR cavity tutorial, installed solver, partitioner and matching MPI launcher"]
 fn installed_frontistr_cavity_flow_mpi() {
+    check_parallel_tutorial("18_cavity_flow", "cavityflow", 8, 21600);
+}
+
+#[test]
+#[ignore = "Requires the FrontISTR parallel hinge tutorial and installed MPI tools"]
+fn installed_frontistr_hinge_mpi() {
+    check_parallel_tutorial("02_elastic_hinge_parallel", "hinge", 4, 600);
+}
+
+fn check_parallel_tutorial(case: &str, stem: &str, ranks: u16, timeout: u64) {
     let tutorial = std::env::var_os("BEVYISTR_TUTORIAL_DIR")
         .map(PathBuf::from)
         .expect("Set BEVYISTR_TUTORIAL_DIR to the FrontISTR tutorial directory");
-    let input = tutorial.join("18_cavity_flow");
-    let output = tempfile::tempdir().unwrap();
+    let input = tutorial.join(case);
+    let keep = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT");
+    let output = match &keep {
+        Some(root) => tempfile::Builder::new()
+            .prefix(case)
+            .tempdir_in(root)
+            .unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
+    println!("Output: {}", output.path().display());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let (mut app, button, _) = load_workflow_project(
             &input,
             output.path(),
-            "cavityflow",
-            installed_run(SolverLaunchMode::Mpi),
+            stem,
+            installed_run(SolverLaunchMode::Direct),
+        );
+        let run = app.world().resource::<FrontistrRunState>();
+        assert_eq!(run.launch_mode, SolverLaunchMode::Mpi);
+        assert_eq!(run.mpi_ranks, ranks);
+        assert_eq!(
+            app.world()
+                .resource::<AnalysisSetup>()
+                .frontistr_partition
+                .as_ref()
+                .unwrap()
+                .domains
+                .get(),
+            ranks
         );
         click(&mut app, button);
-        wait_until(&mut app, 1800, |world| {
+        wait_until(&mut app, timeout, |world| {
             let run = world.resource::<FrontistrRunState>();
             let state = &world.resource::<SolveResultsState>().status;
             assert!(
@@ -910,7 +941,31 @@ fn installed_frontistr_cavity_flow_mpi() {
         });
         let results = app.world().resource::<FemResultSet>();
         let frames = &results.by_mesh[0];
+        assert_eq!(
+            app.world().resource::<FrontistrRunState>().phase,
+            SolverRunPhase::Succeeded
+        );
+        if stem == "hinge" {
+            assert_eq!(frames.len(), 2);
+            assert_eq!((frames[1].step, frames[1].time), (1, 1.0));
+            let Some(ResultField::NodeVector {
+                values, max_mag, ..
+            }) = frames[1].field_by_name("Displacement")
+            else {
+                panic!("No displacement");
+            };
+            assert_eq!(values.len(), 84056);
+            assert!(values.iter().all(|v| v.is_finite()));
+            assert!((*max_mag - 0.039515566).abs() < 1e-6);
+            println!("Hinge: {} frames, max displacement {max_mag}", frames.len());
+            return;
+        }
         assert_eq!(frames.len(), 101);
+        for (index, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.step, index as u32 * 100);
+            assert!(frame.field_by_name("VELOCITY").is_some());
+            assert!(frame.field_by_name("PRESSURE").is_some());
+        }
         let last = frames.last().unwrap();
         assert_eq!((last.step, last.time), (10000, 100000.0));
         assert!(matches!(
@@ -925,10 +980,13 @@ fn installed_frontistr_cavity_flow_mpi() {
     }));
     if let Err(panic) = result {
         eprintln!(
-            "Cavity-flow inputs and logs retained at {}",
+            "{case} inputs and logs retained at {}",
             output.keep().display()
         );
         std::panic::resume_unwind(panic);
+    }
+    if keep.is_some() {
+        println!("Results saved at {}", output.keep().display());
     }
 }
 

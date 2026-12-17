@@ -59,7 +59,7 @@ pub(crate) fn queue_startup_input(
     }
 }
 
-fn queue_project_input(
+pub(crate) fn queue_project_input(
     ctrl_path: PathBuf,
     request: &mut MeshLoadRequest,
     load_status: &mut MeshLoadStatus,
@@ -87,13 +87,11 @@ fn queue_project_input(
         );
         return;
     };
-    let partition = if content.has_partition_input {
+    let distributed = content.distributed_mesh_path.is_some();
+    let partition = if content.has_partition_input || distributed {
         let path = ctrl_path.with_file_name("hecmw_part_ctrl.dat");
         match hecmw::partition_control::load(&path) {
-            Ok(partition) => {
-                run_state.use_imported_ranks(partition.domains.get());
-                Some(partition)
-            }
+            Ok(partition) => Some(partition),
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
                     && content.distributed_mesh_path.is_none() =>
@@ -114,6 +112,7 @@ fn queue_project_input(
         None
     };
     run_state.clear_export_target();
+    run_state.use_project_launch(distributed, partition.as_ref().map(|p| p.domains.get()));
     load_status.loading(mesh_path.clone());
     request.request(mesh_path);
     pending_cnt.request(cnt_path, 0, version);

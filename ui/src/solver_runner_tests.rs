@@ -440,3 +440,87 @@ fn execution_controls_switch_modes_and_freeze_during_a_run() {
     assert_eq!(state.mpi_ranks, 3);
     assert_eq!(state.openmp_threads, 2);
 }
+
+#[test]
+fn project_launch_follows_solver_mesh_even_when_partition_controls_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = FrontistrRunState::default();
+    let control = dir.path().join("hecmw_ctrl.dat");
+    std::fs::write(dir.path().join("mesh.msh"), "").unwrap();
+    std::fs::write(dir.path().join("solver.cnt"), "").unwrap();
+    for (kind, count, mode) in [
+        ("HECMW-DIST", 4, SolverLaunchMode::Mpi),
+        ("HECMW-ENTIRE", 8, SolverLaunchMode::Direct),
+        ("hecmw-dist", 8, SolverLaunchMode::Mpi),
+    ] {
+        std::fs::write(
+            &control,
+            format!(
+                "!MESH,NAME=part_in,TYPE=HECMW-ENTIRE\nmesh.msh\n\
+                     !MESH,NAME=part_out,TYPE=HECMW-DIST\npart\n\
+                     !MESH,NAME=fstrMSH,TYPE={kind}\nmesh.msh\n\
+                     !CONTROL,NAME=fstrCNT\nsolver.cnt\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("hecmw_part_ctrl.dat"),
+            format!("!PARTITION,TYPE=NODE-BASED,METHOD=KMETIS,DOMAIN={count}\n"),
+        )
+        .unwrap();
+        let mut pending = fem_core::PendingCntLoad::default();
+        crate::project_io::queue_project_input(
+            control.clone(),
+            &mut default(),
+            &mut default(),
+            &mut pending,
+            0,
+            &mut run,
+        );
+        assert!(pending.project_control.unwrap().issues.is_empty());
+        assert_eq!(run.launch_mode, mode);
+        if mode == SolverLaunchMode::Mpi {
+            assert_eq!(run.mpi_ranks, count);
+        }
+    }
+    run.set_launch_mode(SolverLaunchMode::Direct);
+    assert_eq!(run.launch_mode, SolverLaunchMode::Direct);
+}
+
+#[test]
+fn completed_run_requires_new_nonempty_results_for_each_rank_only_if_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("job.res.1.1"), "stale").unwrap();
+    for case in [
+        "nothing", "stale", "empty", "partial", "binary", "off", "dump",
+    ] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut state = FrontistrRunState::default();
+        state.process = Some(SolverProcessHandle::for_test(rx));
+        state.phase = SolverRunPhase::Running;
+        state.dump_only = case == "dump";
+        state.auto_load_results = !matches!(case, "off" | "dump");
+        state.control_settings.binary_result = Some(case == "binary");
+        if state.auto_load_results {
+            state.results_source = Some(
+                crate::run_results::RunResultSource::capture(dir.path(), "job", 2, 0).unwrap(),
+            );
+        }
+        match case {
+            "stale" => std::fs::write(dir.path().join("job.res.0.1"), "new").unwrap(),
+            "empty" => std::fs::write(dir.path().join("job.res.0.2"), "").unwrap(),
+            "partial" => std::fs::write(dir.path().join("job.res.1.3"), "new").unwrap(),
+            "binary" => {
+                for rank in 0..2 {
+                    std::fs::write(dir.path().join(format!("job.res.{rank}.4")), [1, 2]).unwrap();
+                }
+            }
+            _ => {}
+        }
+        tx.send(SolverProcessEvent::Finished(Some(0))).unwrap();
+        state.poll();
+        let allowed = matches!(case, "binary" | "off" | "dump");
+        assert_eq!(state.phase == SolverRunPhase::Succeeded, allowed, "{case}");
+        assert!(state.completed_results().is_none());
+    }
+}

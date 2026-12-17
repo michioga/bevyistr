@@ -50,6 +50,7 @@ pub(crate) enum SolverRunPhase {
     Blocked,
     Running,
     Succeeded,
+    ResultError,
     Failed,
     Stopped,
 }
@@ -62,6 +63,7 @@ impl SolverRunPhase {
             Self::Blocked => "Blocked",
             Self::Running => "Running",
             Self::Succeeded => "Completed",
+            Self::ResultError => "Result read failed",
             Self::Failed => "Failed",
             Self::Stopped => "Stopped",
         }
@@ -85,6 +87,7 @@ pub(crate) struct FrontistrRunState {
     pub(crate) preflight: crate::preflight_ui::PreflightFeedback,
     executable: PathBuf,
     runtime_environment: RuntimeEnvironment,
+    detected_runtime: Option<String>,
     launch_mode: SolverLaunchMode,
     mpi_ranks: u16,
     openmp_threads: u16,
@@ -130,6 +133,7 @@ impl Default for FrontistrRunState {
             preflight: Default::default(),
             executable,
             runtime_environment: RuntimeEnvironment::detect(),
+            detected_runtime: None,
             launch_mode,
             mpi_ranks,
             openmp_threads,
@@ -189,7 +193,29 @@ impl FrontistrRunState {
     }
 
     pub(crate) fn completed_results(&self) -> Option<&crate::run_results::RunResultSource> {
-        (self.phase == SolverRunPhase::Succeeded && self.auto_load_results).then_some(self.results_source.as_ref()).flatten()
+        if self.auto_load_results
+            && matches!(
+                self.phase,
+                SolverRunPhase::Succeeded | SolverRunPhase::ResultError
+            )
+        {
+            self.results_source.as_ref()
+        } else {
+            None
+        }
+    }
+
+    // A read failure keeps the run snapshot available for a retry. The model
+    // and the last valid display are left intact by the result loader.
+    pub(crate) fn result_read_finished(&mut self, success: bool) {
+        if success {
+            self.phase = SolverRunPhase::Succeeded;
+            self.message =
+                "FrontISTR finished. Results loaded. Review convergence in the solver log.".into();
+        } else {
+            self.phase = SolverRunPhase::ResultError;
+            self.message = "Solver finished but results could not be read. Check the log.".into();
+        }
     }
 
     pub(crate) fn register_export(&mut self, directory: PathBuf, stem: String) {
@@ -223,6 +249,7 @@ impl FrontistrRunState {
     fn set_executable(&mut self, executable: PathBuf) {
         if !self.is_running() {
             self.executable = executable;
+            self.detected_runtime = None;
             self.message = "FrontISTR executable selected.".to_string();
         }
     }
@@ -240,9 +267,19 @@ impl FrontistrRunState {
         };
     }
 
-    pub(crate) fn use_imported_ranks(&mut self, ranks: u16) {
-        if !self.is_running() {
-            self.mpi_ranks = ranks;
+    pub(crate) fn use_project_launch(&mut self, distributed: bool, domains: Option<u16>) {
+        if self.is_running() {
+            return;
+        }
+        // Only fstrMSH defines the solver input. part_out can also be DIST
+        // when the project runs on the entire mesh.
+        if distributed {
+            if let Some(ranks) = domains {
+                self.mpi_ranks = ranks;
+            }
+            self.set_launch_mode(SolverLaunchMode::Mpi);
+        } else {
+            self.set_launch_mode(SolverLaunchMode::Direct);
         }
     }
 
@@ -270,7 +307,7 @@ impl FrontistrRunState {
                     .mpi_launcher
                     .as_ref()
                     .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "auto: mpiexec / mpirun".to_string());
+                    .unwrap_or_else(|| "auto: match solver MPI".to_string());
                 format!("MPI ({} ranks, {launcher})", self.mpi_ranks)
             }
         }
@@ -341,26 +378,26 @@ impl FrontistrRunState {
         let dump_only = setup.solver.exit_after_matrix_dump
             && setup.solver.matrix_dump_format != fem_core::MatrixDumpFormat::None;
         let auto_load_results = setup.output.write_res.enabled && !dump_only;
-        let mut results_source =
-            if auto_load_results && self.control_settings.binary_result != Some(true) {
-                Some(
-                    crate::run_results::RunResultSource::capture_with_subdirectories(
-                        &target.directory,
-                        &target.stem,
-                        &self.control_settings.result_header(&target.stem),
-                        if self.launch_mode == SolverLaunchMode::Mpi {
-                            self.mpi_ranks
-                        } else {
-                            1
-                        },
-                        model_version,
-                        self.control_settings.subdirectory_limit(),
-                    )?,
-                )
-            } else {
-                None
-            };
+        let mut results_source = if auto_load_results {
+            Some(
+                crate::run_results::RunResultSource::capture_with_subdirectories(
+                    &target.directory,
+                    &target.stem,
+                    &self.control_settings.result_header(&target.stem),
+                    if self.launch_mode == SolverLaunchMode::Mpi {
+                        self.mpi_ranks
+                    } else {
+                        1
+                    },
+                    model_version,
+                    self.control_settings.subdirectory_limit(),
+                )?,
+            )
+        } else {
+            None
+        };
         let process = spawn_solver_process(SolverProcessConfig {
+            dump_only,
             executable: self.executable.clone(),
             project_stem: target.stem.clone(),
             control_settings: self.control_settings.clone(),
@@ -378,6 +415,7 @@ impl FrontistrRunState {
             source.partition_prefix = process.partition_prefix.clone();
         }
         self.phase = SolverRunPhase::Running;
+        self.detected_runtime = None;
         self.message = "Preparing FrontISTR run...".to_string();
         self.log_lines.clear();
         self.started_at = Some(Instant::now());
@@ -418,6 +456,7 @@ impl FrontistrRunState {
         let mut terminal = false;
         for event in pending {
             match event {
+                SolverProcessEvent::Runtime(label) => self.detected_runtime = Some(label),
                 SolverProcessEvent::Stage(stage) => {
                     if !self.stop_requested {
                         self.message = stage;
@@ -462,12 +501,14 @@ impl FrontistrRunState {
                 } else if !self.auto_load_results {
                     self.message.push_str(" RES output was OFF: automatic result loading skipped. Use Open Results for any VTK output.");
                     self.results_source = None;
-                } else if self.control_settings.binary_result == Some(true) {
-                    self.message.push_str(" Binary RES saved. Use Open Results for any VTK output.");
-                }
-                if let Some(source) = &mut self.results_source {
+                } else if let Some(source) = &mut self.results_source {
                     if let Err(error) = source.finish() {
-                        self.message.push_str(&format!(" Result discovery failed: {error}"));
+                        self.phase = SolverRunPhase::Failed;
+                        self.message = format!("Result verification failed: {error}");
+                        self.results_source = None;
+                    } else if self.control_settings.binary_result == Some(true) {
+                        self.message
+                            .push_str(" Binary RES saved. Use Open Results for any VTK output.");
                         self.results_source = None;
                     }
                 }
@@ -504,7 +545,9 @@ impl FrontistrRunState {
     }
 
     fn environment_label(&self) -> String {
-        self.runtime_environment.label()
+        self.detected_runtime
+            .clone()
+            .unwrap_or_else(|| self.runtime_environment.label())
     }
 
     fn project_label(&self) -> String {
@@ -525,6 +568,7 @@ impl FrontistrRunState {
             self.phase,
             SolverRunPhase::Running
                 | SolverRunPhase::Succeeded
+                | SolverRunPhase::ResultError
                 | SolverRunPhase::Failed
                 | SolverRunPhase::Stopped
         ) && self.elapsed > Duration::ZERO

@@ -70,7 +70,20 @@ fn main() {
             if role == "bar-solver" {
                 write_bar_results();
             }
+            if Path::new("fatal-zero").exists() {
+                eprintln!("Fatal error in MPI_Isend: Invalid rank");
+                for i in 0..2048 {
+                    println!("progress {i}");
+                }
+            }
+            if Path::new("wrong-ranks").exists() {
+                println!("  processes:  1");
+            }
+            if Path::new("missing-completion").exists() {
+                return;
+            }
             println!("solver-ok");
+            println!(" FrontISTR Completed !!");
         }
         "tree-parent" => {
             let child = Command::new(exe.with_file_name(if cfg!(windows) {

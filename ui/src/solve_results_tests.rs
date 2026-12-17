@@ -210,6 +210,10 @@ fn incomplete_result_keeps_old_display_and_solve_page() {
         poll_run_results_system.after(open_run_results_system),
     );
     wait(&mut app);
+    assert_eq!(
+        app.world().resource::<FrontistrRunState>().phase,
+        SolverRunPhase::ResultError
+    );
     assert!(
         app.world()
             .resource::<SolveResultsState>()

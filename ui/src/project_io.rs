@@ -9,7 +9,7 @@ pub(crate) use import::{
     open_setup_button_system, queue_startup_input,
 };
 #[cfg(test)]
-pub(crate) use import::{apply_mesh, merge_mesh_contact_pairs};
+pub(crate) use import::{apply_mesh, merge_mesh_contact_pairs, queue_project_input};
 #[cfg(test)]
 pub(crate) use step_mesh::SaveStepMeshControls;
 pub(crate) use step_mesh::{StepMeshSettings, save_step_mesh_button_system};

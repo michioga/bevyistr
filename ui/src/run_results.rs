@@ -121,6 +121,12 @@ fn scan_results(
     Ok(())
 }
 
+fn missing_rank(step: u32, rank: u16) -> String {
+    format!(
+        "Step {step}: missing/unchanged result for MPI rank {rank}. No partial result was loaded."
+    )
+}
+
 impl RunResultSource {
     #[cfg(test)]
     pub(crate) fn capture(
@@ -173,8 +179,47 @@ impl RunResultSource {
     /// Freeze the completed run before a later external solver invocation
     /// can replace its values in the same directory.
     pub(crate) fn finish(&mut self) -> Result<(), String> {
-        self.completed = Some(snapshot(&self.directory, &self.result_header, self.subdirectory_limit)?);
+        let after = snapshot(&self.directory, &self.result_header, self.subdirectory_limit)?;
+        for step in self.fresh_steps(&after)? {
+            self.step_paths(&after, step)?;
+        }
+        self.completed = Some(after);
         Ok(())
+    }
+
+    fn fresh_steps(&self, after: &Snapshot) -> Result<std::collections::BTreeSet<u32>, String> {
+        let mut steps = std::collections::BTreeSet::new();
+        for (&(step, rank), entry) in after {
+            if self.before.get(&(step, rank)) == Some(entry) {
+                continue;
+            }
+            if rank >= self.ranks {
+                return Err(format!("Unexpected rank {rank} for step {step}"));
+            }
+            steps.insert(step);
+        }
+        if steps.is_empty() {
+            return Err("No new FrontISTR .res files from this run. Check result output settings and the solver log; older files were not loaded.".into());
+        }
+        Ok(steps)
+    }
+
+    // Check metadata at completion, including binary runs, and again after
+    // the cancellation callback when reading each frame.
+    fn step_paths<'a>(&self, after: &'a Snapshot, step: u32) -> Result<Vec<&'a Path>, String> {
+        (0..self.ranks)
+            .map(|rank| {
+                let key = (step, rank);
+                let (path, stamp) = after
+                    .get(&key)
+                    .filter(|entry| self.before.get(&key) != Some(*entry))
+                    .ok_or_else(|| missing_rank(step, rank))?;
+                if stamp.bytes == 0 {
+                    return Err(format!("Empty result file: {}", path.display()));
+                }
+                Ok(path.as_path())
+            })
+            .collect()
     }
 
     #[cfg(test)]
@@ -224,30 +269,12 @@ impl RunResultSource {
         {
             return Err("Result files changed after this run completed. Run again or open external results manually.".into());
         }
-        let fresh: Snapshot = after
-            .into_iter()
-            .filter(|(key, value)| self.before.get(key) != Some(value))
-            .collect();
-        let steps: std::collections::BTreeSet<u32> = fresh
-            .keys()
-            .filter(|(_, rank)| *rank < self.ranks)
-            .map(|(step, _)| *step)
-            .collect();
-        if steps.is_empty() {
-            return Err("No new FrontISTR .res files from this run. Check result output settings and the solver log; older files were not loaded.".into());
-        }
+        let steps = self.fresh_steps(&after)?;
         let mut by_mesh: Vec<Vec<StepResult>> = parts.iter().map(|_| Vec::new()).collect();
         let total = steps.len();
         for (completed, step) in steps.into_iter().enumerate() {
             report(FrameProgress { completed, total, reading_step: Some(step) })?;
-            let paths = (0..self.ranks).map(|rank| {
-                let (path, expected) = fresh.get(&(step, rank))
-                    .ok_or_else(|| format!("Step {step}: missing/unchanged result for MPI rank {rank}. No partial result was loaded."))?;
-                if expected.bytes == 0 {
-                    return Err(format!("Empty result file: {}", path.display()));
-                }
-                Ok(path.as_path())
-            }).collect::<Result<Vec<_>, String>>()?;
+            let paths = self.step_paths(&after, step)?;
             let raw = read_partitioned_step(&paths, owners.as_deref())?;
             for (mi, (node_ids, results)) in parts.iter().zip(&mut by_mesh).enumerate() {
                 let element_ids: &[ElementId] = elements.get(mi).map_or(&[], Vec::as_slice);
@@ -261,7 +288,11 @@ impl RunResultSource {
         }
         report(FrameProgress { completed: total, total, reading_step: None })?;
         // A second writer must not turn a completed scan into mixed data.
-        for (path, expected) in fresh.values().chain(partition_stamps.iter()) {
+        let fresh = after
+            .iter()
+            .filter(|(key, value)| self.before.get(key) != Some(*value))
+            .map(|(_, value)| value);
+        for (path, expected) in fresh.chain(partition_stamps.iter()) {
             if &stamp(path)? != expected {
                 return Err("Result files changed during loading; try again.".into());
             }

@@ -123,15 +123,31 @@ Open Projectで読み込んだ `fstrRES` と `vis_out` の出力ファイル名�
 ### 実行手順
 
 1. 使用する`fistr1`と必要な実行環境を確認します。
-2. DirectまたはMPIを選び、MPIの場合は分割数とOpenMPスレッド数を設定します。
+2. 起動方式を確認し、MPIの場合は分割数とOpenMPスレッド数を確認します。
 3. **Run FrontISTR**を押します。最初の実行では出力フォルダを選びます。
 4. 事前検査と入力ファイル出力後、実行ログをSolve内で確認します。
+
+**Open Project** で全体制御ファイルを開くと、解析用の `!MESH, NAME=fstrMSH` に合わせて起動方式が切り替わります。
+
+| 解析用メッシュ | 起動方式 | 例 |
+| --- | --- | --- |
+| `TYPE=HECMW-ENTIRE` | Direct | 01、19 |
+| `TYPE=HECMW-DIST` | MPI。分割制御ファイルの `DOMAIN` がランク数 | 02 は4ランク、18 は8ランク |
+
+`part_in` と `part_out` は領域分割用です。たとえば19では `part_out` が DIST でも `fstrMSH` が ENTIRE のため Direct になります。読み込み後に手動で起動方式を変更できます。分割制御ファイルが必要なプロジェクトでは、同じフォルダに `hecmw_part_ctrl.dat` を用意します。
 
 MPIでは`hecmw_part_ctrl.dat`を生成して`hecmw_part1`で領域分割し、`mpiexec -n N fistr1 -t T`で実行します。Nは領域分割数、TはOpenMPスレッド数で、独立した設定です。
 
 **Solve → FRONTISTR EXECUTION → MPI** に実行ファイルの選択欄が表示されます。
 **Choose hecmw_part1...** と **Choose mpiexec / mpirun...** で指定し、**Auto** で自動検索に戻せます。
-分割ツールは`fistr1`と同じフォルダを先に調べ、その後PATHを検索します。ランチャーはPATHを検索します。
+分割ツールは`fistr1`と同じフォルダを先に調べ、その後PATHを検索します。ランチャーの **Auto** は、実行ファイルに含まれるライブラリ名や製品名などから `fistr1` と同じ MPI 実装の候補を探します。判別できない場合は、ビルドに使用した MPI のランチャーを明示します。明示したランチャーが別の MPI 実装だと判明した場合は、領域分割の前に停止します。
+
+- Windows の MS-MPI 版では Microsoft MPI の `mpiexec.exe` を使用します。標準的な場所は `C:\Program Files\Microsoft MPI\Bin\mpiexec.exe` です。
+- Intel MPI 版では `I_MPI_ROOT` 配下の `bin` や PATH を調べます。
+- Linux の [Open MPI](https://docs.open-mpi.org/en/main/man-openmpi/man1/mpirun.1.html) では `mpiexec` と `mpirun` の両方を探します。複数の MPI がある環境では `mpiexec.openmpi` や `mpirun.openmpi` も候補になります。
+
+実際の起動時に **Runtime** とログで判定された実装を確認できます。ログの `Solving` 行には起動コマンドも記録されます。
+
 **Partition method** で **PMETIS**、**KMETIS**、**RCB** を選びます。新規プロジェクトの既定値は`NODE-BASED / PMETIS`です。既存プロジェクトでは、読み込んだ分割タイプ・方式・`DEPTH`・`UCD`・`CONTACT`・`CONTACT_OWNER`を引き継ぎます。例えば `18_cavity_flow` は8ランクの **KMETIS** です。
 
 **MPI ranks** が `DOMAIN` になります。PMETISとKMETISにはMETISが有効な `hecmw_part1` が必要です。RCBのランク数は1、2、4、8などの2の累乗です。例えば8ランクでは3個の軸を指定します。番号付きの軸ボタンを押すと **X → Y → Z** の順で切り替わり、選んだ順に `hecmw_part_ctrl.dat` の2行目に書き出します。初めて設定する軸は X、Y、Z の順に割り当てます。 [FrontISTRの領域分割](https://source-docs.frontistr.com/functions_reference/10_partition.html#分割手法)
@@ -143,7 +159,7 @@ FrontISTRでは、`hecmw_ctrl.dat`の`part_in`／`part_out`で分割対象と出
 
 ### Windowsで起動元の環境を使う
 
-Windowsでは、Intel MPIがすでに設定されていれば、bevyistrは起動元の環境を引き継ぎます。未設定でoneAPIが見つかる場合は、FrontISTRの実行時に `setvars.bat` で初期化します。
+Windowsでは、Intel MPI 版の `fistr1` と判定し、`I_MPI_ROOT` が未設定で oneAPI が見つかった場合に `setvars.bat` で初期化します。MS-MPI 版では起動元の環境を引き継ぎます。
 
 普段の端末で `fistr1` と `hecmw_part1` が動く場合や、Windows TerminalのoneAPIプロファイルを使う場合は、その端末から環境の引き継ぎを明示できます。起動中のbevyistrを閉じ、同じPowerShellで実行します。
 
@@ -152,12 +168,18 @@ $env:FRONTISTR_RUNTIME = 'inherit'
 bevyistr
 ```
 
-MSI版では `& (Join-Path $env:LOCALAPPDATA 'Programs/bevyistr/bevyistr.exe')` で起動します。v0.5.0のZIP版では、展開先で `./bevyistr.exe` を実行します。MPIを使う場合は **Choose mpiexec / mpirun...** で、FrontISTRのビルドに対応するランチャーを選びます。Solveの **Runtime** が `inherited process environment` なら、起動元の環境が使われます。
+MSI版では `& (Join-Path $env:LOCALAPPDATA 'Programs/bevyistr/bevyistr.exe')` で起動します。v0.5.0のZIP版では、展開先で `./bevyistr.exe` を実行します。MPIを使う場合は **Choose mpiexec / mpirun...** で、FrontISTRのビルドに対応するランチャーを選びます。**Runtime** に `inherited` と表示される場合、起動元の環境が使われます。
 
 `setvars.bat` が「入力行が長すぎます」で止まる場合にも、実行環境を用意した端末から上記の方法で起動できます。
 
 Windowsエラー623が出る場合は、同じ端末で `fistr1.exe -v` を実行して切り分けます。ここでも623になる場合は、Windowsのローダーが解析入力を読む前に起動を停止しています。配布版の実行ファイルにベース再配置情報がなく、こちらの検証環境で失敗する例を確認しました。再配置情報を含むビルドを用意し、**Choose fistr1 executable...** で指定すると、検証用のOpenMP版を **Direct** で実行できます。 [Microsoftのエラー定義](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--500-999-)
 
-ログはアプリ内部に表示します。停止する場合はSolveのStopを使います。プロセスの正常終了だけで解析の収束やモデルの妥当性まで保証されるわけではありません。
+### 解析の終了と結果の確認
+
+停止する場合は Solve の **Stop** を使います。通常の解析では終了コードと FrontISTR の完了メッセージを確認します。終了コードが0でも、致命的なエラーや、ログに出たプロセス数と要求数の不一致を検出すると **Failed** になります。
+
+RES を要求した場合は、今回新たに出力または更新されたステップごとに全ランクの空でないファイルを確認します。出力がない場合やランクが欠ける場合は過去の結果を開きません。RES を無効にした場合と行列出力のみで終了する場合は、RES を要求しません。バイナリ RES はファイルの有無とサイズを確認し、自動読込を省略します。
+
+結果の読み込みが失敗した場合は **Result read failed** と表示し、前の表示を保持します。解析が完了しても、収束状況とモデルの妥当性はログや解析結果から別途確認してください。
 
 成功した実行の結果はResultsへ引き継ぎます。既存結果を手動で開く操作と、その実行のMPI所有情報を使う自動引き継ぎは異なります。[結果形式の対応範囲](../results/limitations.md)も確認してください。
