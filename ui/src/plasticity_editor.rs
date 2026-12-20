@@ -1,4 +1,4 @@
-//! Draft editing for supported von Mises hardening laws.
+//! Transactional editor for plastic, viscoelastic and creep laws on elastic materials.
 
 use crate::{
     ButtonInteraction, InteractionButton,
@@ -16,8 +16,8 @@ use bevy::{
     ui_widgets::{Activate, Button as WidgetButton, SelectAllOnFocus, TextInput},
 };
 use fem_core::{
-    AnalysisSetup, FemMaterial, FemModelVersion, MisesPlasticity, PlasticHardeningPoint,
-    UiKeyboardState,
+    AnalysisSetup, FemMaterial, FemModelVersion, PlasticHardeningPoint, Plasticity, RelaxationTerm,
+    TimeDependentLaw, UiKeyboardState,
 };
 
 const FOREGROUND: Color = Color::srgb(0.88, 0.92, 0.94);
@@ -29,6 +29,9 @@ pub(crate) enum Law {
     Elastic,
     Bilinear,
     Multilinear,
+    DruckerPrager,
+    Viscoelastic,
+    Norton,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -52,6 +55,14 @@ pub(crate) enum Field {
     InitialYield,
     HardeningModulus,
     Curve,
+    Cohesion,
+    Friction,
+    DruckerModulus,
+    Dilation,
+    Relaxation,
+    CreepA,
+    CreepN,
+    CreepM,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -60,7 +71,8 @@ pub(crate) struct Status;
 struct Draft {
     material_name: String,
     model_version: u64,
-    original: Option<MisesPlasticity>,
+    original: Option<Plasticity>,
+    original_time: Option<TimeDependentLaw>,
     law: Law,
     error: String,
 }
@@ -75,7 +87,7 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn_scene(panel_scene(Panel::Root))
         .with_children(|root| {
-            button(root, "Edit plasticity...", Action::Open, "PlasticityOpen");
+            button(root, "Edit material law...", Action::Open, "PlasticityOpen");
             root.spawn_scene(panel_scene(Panel::Draft))
                 .with_children(|editor| {
                     editor.spawn_scene(label("Material law"));
@@ -89,6 +101,73 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                             ] {
                                 button(row, label, Action::Select(law), name);
                             }
+                        });
+                    editor
+                        .spawn_scene(bsn! { Node { column_gap: px(4.0) } })
+                        .with_children(|row| {
+                            button(
+                                row,
+                                "Viscoelastic",
+                                Action::Select(Law::Viscoelastic),
+                                "ViscoelasticLaw",
+                            );
+                            button(
+                                row,
+                                "Norton creep",
+                                Action::Select(Law::Norton),
+                                "NortonLaw",
+                            );
+                        });
+                    button(
+                        editor,
+                        "Drucker-Prager",
+                        Action::Select(Law::DruckerPrager),
+                        "PlasticityDruckerPrager",
+                    );
+                    editor
+                        .spawn_scene(panel_scene(Panel::Values(Law::Viscoelastic)))
+                        .with_children(|fields| {
+                            value_input(
+                                fields,
+                                Field::Relaxation,
+                                "Shear fraction mu, relaxation time lambda (one pair per line)",
+                                "RelaxationTerms",
+                            );
+                        });
+                    editor
+                        .spawn_scene(panel_scene(Panel::Values(Law::Norton)))
+                        .with_children(|fields| {
+                            value_input(fields, Field::CreepA, "Coefficient A", "CreepA");
+                            value_input(fields, Field::CreepN, "Stress exponent n", "CreepN");
+                            value_input(fields, Field::CreepM, "Time exponent m", "CreepM");
+                        });
+                    editor
+                        .spawn_scene(panel_scene(Panel::Values(Law::DruckerPrager)))
+                        .with_children(|fields| {
+                            value_input(
+                                fields,
+                                Field::Cohesion,
+                                "Cohesion c",
+                                "PlasticityCohesion",
+                            );
+                            value_input(
+                                fields,
+                                Field::Friction,
+                                "Friction angle phi (deg)",
+                                "PlasticityFriction",
+                            );
+                            value_input(
+                                fields,
+                                Field::DruckerModulus,
+                                "Hardening H (blank = 0)",
+                                "PlasticityDruckerModulus",
+                            );
+                            value_input(
+                                fields,
+                                Field::Dilation,
+                                "Dilation psi (deg, blank = phi)",
+                                "PlasticityDilation",
+                            );
                         });
                     editor
                         .spawn_scene(panel_scene(Panel::Values(Law::Bilinear)))
@@ -120,7 +199,7 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
                     editor
                         .spawn_scene(bsn! { Node { column_gap: px(4.0) } })
                         .with_children(|row| {
-                            button(row, "Apply plasticity", Action::Apply, "PlasticityApply");
+                            button(row, "Apply law", Action::Apply, "PlasticityApply");
                             button(row, "Cancel", Action::Cancel, "PlasticityCancel");
                         });
                 });
@@ -190,7 +269,7 @@ fn value_input(
     prompt: &'static str,
     name: &'static str,
 ) {
-    let multiline = field == Field::Curve;
+    let multiline = matches!(field, Field::Curve | Field::Relaxation);
     parent.spawn_scene(label(prompt));
     let mut input = parent.spawn_scene(bsn! {
         TextLayout::no_wrap()
@@ -251,13 +330,18 @@ pub(crate) fn update(
     let index = (*page == SidebarPage::Materials)
         .then(|| unique_material_index(&setup, selected.0.as_deref()))
         .flatten()
-        .filter(|&index| !setup.materials[index].is_fluid());
+        .filter(|&index| {
+            let mat = &setup.materials[index];
+            !mat.is_fluid() && mat.hyperelastic.is_none()
+        });
     let mut pending = editor.pending.take();
     if editor.draft.as_ref().is_some_and(|draft| {
         draft.model_version != version.value
             || index.is_none_or(|index| {
                 let current = &setup.materials[index];
-                current.name != draft.material_name || current.plasticity != draft.original
+                current.name != draft.material_name
+                    || current.plasticity != draft.original
+                    || current.time_dependent != draft.original_time
             })
     }) {
         editor.draft = None;
@@ -287,9 +371,11 @@ pub(crate) fn update(
         Some(Action::Apply) => {
             if let (Some(index), Some(draft)) = (index, editor.draft.as_mut()) {
                 match parse_draft(draft.law, &inputs) {
-                    Ok(plasticity) => {
-                        if plasticity != draft.original {
-                            setup.materials[index].plasticity = plasticity;
+                    Ok((plasticity, time_dependent)) => {
+                        if plasticity != draft.original || time_dependent != draft.original_time {
+                            let material = &mut setup.materials[index];
+                            material.plasticity = plasticity;
+                            material.time_dependent = time_dependent;
                         }
                         editor.draft = None;
                         clear_editor_focus(&mut focus, &inputs, &buttons);
@@ -342,11 +428,19 @@ pub(crate) fn update(
         .as_ref()
         .map_or("", |draft| draft.error.as_str());
     for (mut text, mut color) in &mut status {
-        text.set_if_neq(Text::new(if error.is_empty() {
-            "Stress and hardening modulus use model stress units."
-        } else {
-            error
-        }));
+        text.set_if_neq(Text::new(
+            if error.is_empty() && law == Some(Law::Viscoelastic) {
+                "Sum of mu <= 1. Use the same time unit as STEP."
+            } else if error.is_empty() && law == Some(Law::Norton) {
+                "A and n must be positive. m must be greater than -1."
+            } else if error.is_empty() && law == Some(Law::DruckerPrager) {
+                "c and H use model stress units. Angles are in degrees."
+            } else if error.is_empty() {
+                "Stress and hardening modulus use model stress units."
+            } else {
+                error
+            },
+        ));
         color.set_if_neq(TextColor(if error.is_empty() {
             FOREGROUND
         } else {
@@ -373,40 +467,76 @@ fn open_draft(
     model_version: u64,
     inputs: &mut Query<(&Field, &mut EditableText)>,
 ) -> Draft {
-    let (law, yield_stress, modulus, curve) = match &material.plasticity {
-        None => (Law::Elastic, String::new(), String::new(), String::new()),
-        Some(MisesPlasticity::Bilinear {
+    for (_, mut input) in inputs.iter_mut() {
+        input.clear();
+    }
+    let mut set = |field, text: String| {
+        if let Some((_, mut input)) = inputs.iter_mut().find(|(kind, _)| **kind == field) {
+            input.editor_mut().set_text(&text);
+        }
+    };
+    let law = match &material.plasticity {
+        None => match &material.time_dependent {
+            None => Law::Elastic,
+            Some(TimeDependentLaw::Viscoelastic(terms)) => {
+                set(
+                    Field::Relaxation,
+                    terms
+                        .iter()
+                        .map(|t| format!("{}, {}", t.fraction, t.relaxation_time))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+                Law::Viscoelastic
+            }
+            Some(TimeDependentLaw::Norton { a, n, m }) => {
+                set(Field::CreepA, format!("{a:e}"));
+                set(Field::CreepN, n.to_string());
+                set(Field::CreepM, m.to_string());
+                Law::Norton
+            }
+        },
+        Some(Plasticity::Bilinear {
             initial_yield_stress,
             hardening_modulus,
-        }) => (
-            Law::Bilinear,
-            format!("{initial_yield_stress:e}"),
-            format!("{hardening_modulus:e}"),
-            String::new(),
-        ),
-        Some(MisesPlasticity::Multilinear(points)) => (
-            Law::Multilinear,
-            String::new(),
-            String::new(),
-            points
-                .iter()
-                .map(|point| format!("{:e}, {:e}", point.yield_stress, point.plastic_strain))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
+        }) => {
+            set(Field::InitialYield, format!("{initial_yield_stress:e}"));
+            set(Field::HardeningModulus, format!("{hardening_modulus:e}"));
+            Law::Bilinear
+        }
+        Some(Plasticity::Multilinear(points)) => {
+            set(
+                Field::Curve,
+                points
+                    .iter()
+                    .map(|point| format!("{:e}, {:e}", point.yield_stress, point.plastic_strain))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+            Law::Multilinear
+        }
+        Some(Plasticity::DruckerPrager {
+            cohesion,
+            friction_deg,
+            hardening_modulus,
+            dilation_deg,
+        }) => {
+            set(Field::Cohesion, cohesion.to_string());
+            set(Field::Friction, friction_deg.to_string());
+            if let Some(h) = hardening_modulus {
+                set(Field::DruckerModulus, h.to_string());
+            }
+            if let Some(psi) = dilation_deg {
+                set(Field::Dilation, psi.to_string());
+            }
+            Law::DruckerPrager
+        }
     };
-    for (field, mut input) in inputs {
-        input.clear();
-        input.editor_mut().set_text(match field {
-            Field::InitialYield => &yield_stress,
-            Field::HardeningModulus => &modulus,
-            Field::Curve => &curve,
-        });
-    }
     Draft {
         material_name: material.name.clone(),
         model_version,
         original: material.plasticity.clone(),
+        original_time: material.time_dependent.clone(),
         law,
         error: String::new(),
     }
@@ -415,7 +545,7 @@ fn open_draft(
 fn parse_draft(
     law: Law,
     inputs: &Query<(&Field, &mut EditableText)>,
-) -> Result<Option<MisesPlasticity>, String> {
+) -> Result<(Option<Plasticity>, Option<TimeDependentLaw>), String> {
     let value = |field| -> Result<String, &'static str> {
         let (_, input) = inputs
             .iter()
@@ -426,18 +556,70 @@ fn parse_draft(
         }
         Ok(editable_value(input))
     };
+    let optional = |field| -> Result<Option<f64>, String> {
+        let text = value(field)?;
+        if text.trim().is_empty() {
+            Ok(None)
+        } else {
+            parse_number(&text)
+                .map(Some)
+                .ok_or_else(|| "Enter a finite number or leave the field blank".into())
+        }
+    };
     let plasticity = match law {
-        Law::Elastic => return Ok(None),
-        Law::Bilinear => MisesPlasticity::Bilinear {
+        Law::Viscoelastic => {
+            let terms = value(Field::Relaxation)?
+                .lines()
+                .enumerate()
+                .filter(|(_, row)| !row.trim().is_empty())
+                .map(|(i, row)| {
+                    let (fraction, relaxation_time) =
+                        parse_pair(row).ok_or_else(|| format!("Row {} needs mu, lambda", i + 1))?;
+                    Ok::<_, String>(RelaxationTerm {
+                        fraction,
+                        relaxation_time,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let law = TimeDependentLaw::Viscoelastic(terms);
+            law.validate()?;
+            return Ok((None, Some(law)));
+        }
+        Law::Norton => {
+            let law = TimeDependentLaw::Norton {
+                a: parse_number(&value(Field::CreepA)?).ok_or("Enter a finite A")?,
+                n: parse_number(&value(Field::CreepN)?).ok_or("Enter a finite n")?,
+                m: parse_number(&value(Field::CreepM)?).ok_or("Enter a finite m")?,
+            };
+            law.validate()?;
+            return Ok((None, Some(law)));
+        }
+        Law::DruckerPrager => Plasticity::DruckerPrager {
+            cohesion: parse_number(&value(Field::Cohesion)?).ok_or("Enter a finite cohesion")?,
+            friction_deg: parse_number(&value(Field::Friction)?)
+                .ok_or("Enter a finite friction angle")?,
+            hardening_modulus: optional(Field::DruckerModulus)?,
+            dilation_deg: optional(Field::Dilation)?,
+        },
+        Law::Elastic => return Ok((None, None)),
+        Law::Bilinear => Plasticity::Bilinear {
             initial_yield_stress: parse_number(&value(Field::InitialYield)?)
                 .ok_or("Enter a finite initial yield stress")?,
             hardening_modulus: parse_number(&value(Field::HardeningModulus)?)
                 .ok_or("Enter a finite hardening modulus")?,
         },
-        Law::Multilinear => MisesPlasticity::Multilinear(parse_curve(&value(Field::Curve)?)?),
+        Law::Multilinear => Plasticity::Multilinear(parse_curve(&value(Field::Curve)?)?),
     };
     plasticity.validate().map_err(str::to_owned)?;
-    Ok(Some(plasticity))
+    Ok((Some(plasticity), None))
+}
+
+fn parse_pair(line: &str) -> Option<(f64, f64)> {
+    let (a, b) = line.split_once(',').or_else(|| {
+        let mut columns = line.split_whitespace();
+        Some((columns.next()?, columns.next()?)).filter(|_| columns.next().is_none())
+    })?;
+    Some((parse_number(a)?, parse_number(b)?))
 }
 
 fn parse_curve(text: &str) -> Result<Vec<PlasticHardeningPoint>, String> {
@@ -445,16 +627,10 @@ fn parse_curve(text: &str) -> Result<Vec<PlasticHardeningPoint>, String> {
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
         .map(|(index, line)| {
-            let columns = line.split_once(',').or_else(|| {
-                let mut columns = line.split_whitespace();
-                Some((columns.next()?, columns.next()?)).filter(|_| columns.next().is_none())
-            });
-            columns
-                .and_then(|(stress, strain)| {
-                    Some(PlasticHardeningPoint {
-                        yield_stress: parse_number(stress)?,
-                        plastic_strain: parse_number(strain)?,
-                    })
+            parse_pair(line)
+                .map(|(yield_stress, plastic_strain)| PlasticHardeningPoint {
+                    yield_stress,
+                    plastic_strain,
                 })
                 .ok_or_else(|| {
                     format!(

@@ -528,12 +528,14 @@ fn execute_step(
     // this, an MPI rank holding a pipe open can leave Stop stuck indefinitely.
     drop(tree);
     let mut completed = false;
+    let mut diagnostic = None;
     let mut failure = None;
     for reader in [stdout, stderr].into_iter().flatten() {
         let output = reader
             .join()
             .map_err(|_| "Solver output reader stopped unexpectedly")?;
         completed |= output.completed;
+        diagnostic = diagnostic.or(output.diagnostic);
         if let Some(reason) = output.failure {
             failure = Some(reason);
         } else if let (Some(expected), Some(actual)) = (step.expected_ranks, output.processes)
@@ -543,6 +545,12 @@ fn execute_step(
                 "Requested {expected} process(es), FrontISTR reported {actual}. Check MPI launcher compatibility."
             ));
         }
+    }
+    // A Fortran STOP can return zero. Prefer the solver's explanation to
+    // a later MPI abort or the missing completion banner on either pipe.
+    if let (Ok(StepResult::Exited(code)), Some(reason)) = (&result, diagnostic) {
+        let code = code.map_or_else(|| "signal".into(), |n| n.to_string());
+        return Err(format!("{} failed (exit {code}): {reason}", step.label));
     }
     if matches!(result, Ok(StepResult::Exited(Some(0)))) {
         if let Some(reason) = failure {
@@ -685,6 +693,7 @@ fn environment_value(environment: &[(OsString, OsString)], requested: &str) -> O
 struct StepOutput {
     completed: bool,
     processes: Option<u16>,
+    diagnostic: Option<&'static str>,
     failure: Option<String>,
 }
 
@@ -701,6 +710,20 @@ impl StepOutput {
                 self.failure = Some("Conflicting MPI process counts".into());
             }
             self.processes = Some(count);
+        }
+        if self.diagnostic.is_none() {
+            self.diagnostic = match text.as_str() {
+                "error: ml not enabled" => Some(
+                    "ML not enabled. Select a FrontISTR build with ML support for PRECOND=5.",
+                ),
+                "stop mumps not available" => Some(
+                    "MUMPS not available. Select a FrontISTR build with MUMPS support.",
+                ),
+                line if line.starts_with("### number of substeps reached max number") => Some(
+                    "Substep limit reached before FrontISTR confirmed the end time. Check the solver log and version.",
+                ),
+                _ => None,
+            };
         }
         if self.failure.is_none()
             && (text.contains("fatal error")

@@ -584,19 +584,35 @@ pub(crate) fn rebuild_boundary_loads_list(
                 fem_core::DistributedLoadKind::Pressure => "faces",
                 fem_core::DistributedLoadKind::Gravity => "elems",
             };
-            let label = format!(
-                "[DLoad] {}  {kind_label}={:.3}  ({} {unit}){}",
-                dload.name,
-                dload.value,
-                dload.target.len(),
-                group_suffix(dload.group_id)
+            let group = matches!(
+                dload.target,
+                fem_core::DistributedLoadTarget::SurfaceGroup { .. }
             );
+            let label = if group {
+                format!(
+                    "[DLoad S] {}  ({} faces)  GRPID={}",
+                    dload.name,
+                    dload.target.len(),
+                    dload.group_id
+                )
+            } else {
+                format!(
+                    "[DLoad] {}  {kind_label}={:.3}  ({} {unit}){}",
+                    dload.name,
+                    dload.value,
+                    dload.target.len(),
+                    group_suffix(dload.group_id)
+                )
+            };
             setup_entry_row(
                 list,
                 &label,
                 DeleteSetupEntry::DistributedLoad(index),
                 &format!("DLoad_{}", dload.name),
             );
+            if group {
+                crate::boundary_editor::group_pressure_input(list, index, dload.value);
+            }
         }
 
         if setup.boundary_conditions.is_empty()

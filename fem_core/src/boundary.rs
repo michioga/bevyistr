@@ -301,13 +301,20 @@ pub enum DistributedLoadTarget {
     /// ([`DistributedLoadKind::Pressure`]), so the exported `.cnt` can emit
     /// the correct `P<n>` code per element rather than guessing.
     Faces(Vec<ElementFaceRef>),
+
+    /// Named MSH SGROUP used by DLOAD S. Keep resolved faces for preview and
+    /// verify the group still matches before writing a project.
+    SurfaceGroup {
+        name: String,
+        faces: Vec<ElementFaceRef>,
+    },
 }
 
 impl DistributedLoadTarget {
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Elements(v) => v.is_empty(),
-            Self::Faces(v) => v.is_empty(),
+            Self::Faces(v) | Self::SurfaceGroup { faces: v, .. } => v.is_empty(),
         }
     }
 
@@ -317,7 +324,7 @@ impl DistributedLoadTarget {
     pub fn len(&self) -> usize {
         match self {
             Self::Elements(v) => v.len(),
-            Self::Faces(v) => v.len(),
+            Self::Faces(v) | Self::SurfaceGroup { faces: v, .. } => v.len(),
         }
     }
 
@@ -328,7 +335,9 @@ impl DistributedLoadTarget {
     pub fn element_ids(&self) -> Vec<ElementId> {
         match self {
             Self::Elements(v) => v.clone(),
-            Self::Faces(v) => v.iter().map(|f| f.element).collect(),
+            Self::Faces(v) | Self::SurfaceGroup { faces: v, .. } => {
+                v.iter().map(|f| f.element).collect()
+            }
         }
     }
 }
@@ -358,8 +367,12 @@ pub struct FemMaterial {
     /// Mass density (solver units, typically t/mm³ or kg/m³ depending on
     /// the model's unit system — `fem_core` does not assume a system).
     pub density: Option<f32>,
-    /// Isotropic von Mises hardening from the CNT `!PLASTIC` card.
-    pub plasticity: Option<MisesPlasticity>,
+    /// Compressible isotropic CNT law. Replaces Young's modulus and Poisson ratio.
+    pub hyperelastic: Option<Hyperelastic>,
+    /// Plastic constitutive law from the CNT `!PLASTIC` card.
+    pub plasticity: Option<Plasticity>,
+    /// Additional properties defined after the isotropic ELASTIC card.
+    pub time_dependent: Option<TimeDependentLaw>,
     /// Dynamic viscosity for `!FLUID, TYPE=INCOMP_NEWTONIAN` in model units.
     pub dynamic_viscosity: Option<f32>,
 
@@ -368,14 +381,118 @@ pub struct FemMaterial {
     pub mesh_fluid_placeholder: bool,
 }
 
+/// Isothermal material parameters, in the model's own unit system.
 #[derive(Debug, Clone, PartialEq)]
-pub enum MisesPlasticity {
+pub enum TimeDependentLaw {
+    Viscoelastic(Vec<RelaxationTerm>),
+    Norton { a: f64, n: f64, m: f64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RelaxationTerm {
+    pub fraction: f64,
+    pub relaxation_time: f64,
+}
+
+impl TimeDependentLaw {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Viscoelastic(terms) => {
+                if terms.is_empty() {
+                    return Err("enter at least one relaxation term");
+                }
+                if terms.iter().any(|t| {
+                    !t.fraction.is_finite()
+                        || t.fraction < 0.0
+                        || !t.relaxation_time.is_finite()
+                        || t.relaxation_time <= 0.0
+                }) {
+                    return Err("each mu must be nonnegative and each relaxation time positive");
+                }
+                // FrontISTR uses 1 - sum(mu) for the equilibrium shear fraction.
+                if terms.iter().map(|t| t.fraction).sum::<f64>() > 1.0 + 1e-14 {
+                    return Err("sum of shear fractions must not exceed 1");
+                }
+            }
+            Self::Norton { a, n, m } => {
+                if !a.is_finite() || *a <= 0.0 || !n.is_finite() || *n <= 0.0 {
+                    return Err("Norton A and n must be finite and positive");
+                }
+                // Integration starts at t=0 and uses t^(m+1)/(m+1).
+                if !m.is_finite() || *m <= -1.0 {
+                    return Err("Norton m must be finite and greater than -1");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hyperelastic {
+    MooneyRivlin { c10: f64, c01: f64, d: f64 },
+    ArrudaBoyce { mu: f64, lambda_m: f64, d: f64 },
+}
+
+impl Hyperelastic {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::MooneyRivlin { .. } => "MOONEY-RIVLIN",
+            Self::ArrudaBoyce { .. } => "ARRUDA-BOYCE",
+        }
+    }
+
+    /// FrontISTR data line order, in the model's own unit system.
+    pub fn coefficients(self) -> [f64; 3] {
+        match self {
+            Self::MooneyRivlin { c10, c01, d } => [c10, c01, d],
+            Self::ArrudaBoyce { mu, lambda_m, d } => [mu, lambda_m, d],
+        }
+    }
+
+    pub fn validate(self) -> Result<(), &'static str> {
+        let [first, second, d] = self.coefficients();
+        if !first.is_finite() || !second.is_finite() || !d.is_finite() {
+            return Err("hyperelastic coefficients must be finite");
+        }
+        if d <= 0.0 {
+            return Err("D must be positive");
+        }
+        match self {
+            Self::MooneyRivlin { c10, c01, .. } => {
+                // The initial shear modulus is 2 * (C10 + C01).
+                if c10 + c01 <= 0.0 || !(2.0 * (c10 + c01)).is_finite() {
+                    return Err("C10 + C01 must give a finite positive shear modulus");
+                }
+            }
+            Self::ArrudaBoyce { mu, lambda_m, .. } => {
+                if mu <= 0.0 || lambda_m <= 0.0 {
+                    return Err("mu and lambda_m must be positive");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plasticity {
     Bilinear {
         initial_yield_stress: f64,
         hardening_modulus: f64,
     },
     Multilinear(Vec<PlasticHardeningPoint>),
+    /// Bilinear Drucker-Prager. Omitted H defaults to zero, omitted psi to phi.
+    DruckerPrager {
+        cohesion: f64,
+        friction_deg: f64,
+        hardening_modulus: Option<f64>,
+        dilation_deg: Option<f64>,
+    },
 }
+
+/// Backwards-compatible name for code using the original von Mises variants.
+pub use Plasticity as MisesPlasticity;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlasticHardeningPoint {
@@ -383,7 +500,7 @@ pub struct PlasticHardeningPoint {
     pub plastic_strain: f64,
 }
 
-impl MisesPlasticity {
+impl Plasticity {
     pub fn validate(&self) -> Result<(), &'static str> {
         let positive = |value: f64| value.is_finite() && value > 0.0;
         match self {
@@ -396,6 +513,24 @@ impl MisesPlasticity {
                 }
                 if !hardening_modulus.is_finite() || *hardening_modulus < 0.0 {
                     return Err("hardening modulus must be finite and nonnegative");
+                }
+            }
+            Self::DruckerPrager {
+                cohesion,
+                friction_deg,
+                hardening_modulus,
+                dilation_deg,
+            } => {
+                if !cohesion.is_finite() || *cohesion < 0.0 {
+                    return Err("cohesion must be finite and nonnegative");
+                }
+                if !(0.0..90.0).contains(friction_deg)
+                    || dilation_deg.is_some_and(|angle| !(0.0..90.0).contains(&angle))
+                {
+                    return Err("angles must be in degrees from 0 to below 90");
+                }
+                if hardening_modulus.is_some_and(|h| !h.is_finite()) {
+                    return Err("hardening modulus must be finite");
                 }
             }
             Self::Multilinear(points) => {
@@ -512,6 +647,8 @@ pub enum StepGroup {
 /// A fixed-increment nonlinear static step. Missing values use FrontISTR defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NonlinearStep {
+    /// TYPE=VISCO selects quasi-static loading, independently of the material law.
+    pub visco: bool,
     pub time: Option<NonlinearStepTime>,
     pub substeps: Option<u32>,
     pub max_iterations: Option<u32>,
@@ -571,6 +708,8 @@ pub struct SolverSettings {
     pub dynamic_step: Option<DynamicStep>,
     /// Explicit nonlinear static steps in input order. Empty uses the editor's single-step setup.
     pub nonlinear_steps: Vec<NonlinearStep>,
+    /// STEP type for the automatically grouped single step only.
+    pub generated_step_visco: bool,
     pub contact_algorithm: ContactAlgorithm,
     /// FrontISTR AUGITER for ALAGRANGE. None leaves the FrontISTR default in effect.
     pub contact_augmentation_iterations: Option<u32>,
@@ -625,6 +764,7 @@ impl Default for SolverSettings {
             dynamic: None,
             dynamic_step: None,
             nonlinear_steps: Vec::new(),
+            generated_step_visco: false,
             contact_algorithm: ContactAlgorithm::default(),
             contact_augmentation_iterations: None,
             analysis_type: AnalysisType::Static,
@@ -659,6 +799,13 @@ impl Default for SolverSettings {
 }
 
 impl SolverSettings {
+    pub fn has_visco_step(&self) -> bool {
+        match self.nonlinear_steps.as_slice() {
+            [] => self.generated_step_visco,
+            steps => steps.iter().any(|step| step.visco),
+        }
+    }
+
     pub fn validate_contact_algorithm(&self) -> Result<(), &'static str> {
         if let Some(iterations) = self.contact_augmentation_iterations {
             if self.contact_algorithm != ContactAlgorithm::AugmentedLagrange {

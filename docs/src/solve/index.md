@@ -18,6 +18,8 @@ Nonlinearを選ぶと、**Contact algorithm** で `ALAGRANGE`（拡張ラグラ�
 
 既存の非線形静解析プロジェクトでは、固定増分の `!STEP` を複数読み込み、定義順と有効化する拘束・荷重・接触の `GRPID` を保持します。Solveでは各ステップの `DTIME`（増分）と `ETIME`（時間幅）、有効なグループを確認できます。複数ステップの場合、各ステップの設定は確認表示です。既存のステップを持つプロジェクトにグループを追加した場合、対象ステップから参照されているグループが有効になります。参照先のグループを削除すると、該当ステップを示して書き出しを止めます。 [FrontISTRの `!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
 
+非線形静解析で固定増分の `!STEP` が1件あり、時間のデータ行がある場合は **Increment (DTIME)** と **Duration (ETIME)** を編集できます。時間行だけで増分が指定されている場合、**Substeps** 欄は表示されません。**Step type** は読込時の設定を維持します。固定増分の単一ステップで時間行または **Substeps** がある場合と、新規の非線形静解析では **STATIC** と **VISCO** を切り替えられます。複数ステップの種類は確認のみです。[例題07と08の操作手順](../materials.md#粘弾性とクリープ)
+
 通常の強制変位は増分として適用されます。例えば同じ自由度に第1ステップで `-0.153`、第2ステップでも `-0.153` を与えると、総変位は `-0.306` です。 [FrontISTRの境界条件・荷重の仕様](https://source-docs.frontistr.com/functions_reference/04_boundary_load.html)
 
 Eigenvalueを選ぶと、独立した **EIGENVALUE | !EIGEN** 欄でモード数・許容差・最大反復数・シフト量を編集できます。[固有値解析の設定](eigen.md)を参照してください。
@@ -81,6 +83,23 @@ cargo test -p bevyistr-ui --lib --locked installed_frontistr_cavity_flow_mpi -- 
 
 **Export** や **Run FrontISTR** が入力検証で止まると、**Solve** の **INPUT VALIDATION ERRORS** に対象と理由が表示されます。該当する設定へのボタンがある場合は **Open Materials**、**Open Constraints**、**Open Loads**、**Open Contact** から修正します。モデルや設定を変更すると前回のエラー表示が消えるため、修正後に再度書き出しまたは実行して確認します。
 
+### 元の解析条件で実行する（Run Original Project）
+
+FrontISTRの例題などで **Input re-export blocked** が出た場合も、元のファイルを使って解析できます。信頼できるプロジェクトで使用してください。
+
+1. **Model → Open Project** から `hecmw_ctrl.dat` を開きます。MSHだけを開いた場合や、別の部品を追加した場合は、元のプロジェクトを開き直してください。
+2. **Solve → Run Original Project...** を押し、確認画面で元ファイルの場所と Direct／MPI の指定を確認します。**画面で編集した材料・荷重・ソルバー・出力設定は反映されません**。実行ファイルやOpenMPのスレッド数は画面の指定を使います。
+3. 保存先の親フォルダを選びます。毎回新しい `bevyistr-original-…` フォルダに制御ファイル、MSH、CNTをそのままコピーして実行します。過去の解析結果はコピーしません。通常の **Export** と **Run FrontISTR** の出力先は変わりません。
+4. 解析中は **Stop** で中止できます。完了後、元の設定で出力されたテキストRESを自動で読み込みます。実行先は **Full log** のパスで確認できます。
+
+`fstrMSH` が `HECMW-ENTIRE` ならDirect、`HECMW-DIST` なら元の `part_in`、`part_out`、`hecmw_part_ctrl.dat` を使い、指定された領域数で分割してMPI実行します。例題04にはML、14にはMUMPSに対応したFrontISTRが必要です。利用できない解法を自動で置き換えることはありません。
+
+例題12のように固定刻みを多数繰り返す陽解法では、FrontISTRのバージョンによっては最終結果の出力直後に `Number of substeps reached max number` で停止します。時刻の丸め誤差に対する修正（FrontISTR `e8d18b99`）を含む実行ファイルで再確認してください。異常終了時の結果は自動で読み込みません。
+
+例題20のように制御ファイルが複数ある場合は、実行する `hecmw_ctrl_761.dat` などを **Open Project** で選びます。コピー先では選んだファイルを `hecmw_ctrl.dat` として使います。
+
+単一の解析で、プロジェクト内の相対パスを使う構成が対象です。外部ファイルを読み込む `INPUT=`、再開始、例題17のような先行解析を伴う実行には対応していません。スクリプトは実行しません。読み込み後に入力ファイルのサイズや更新日時が変わった場合は再度 **Open Project** で開いてください。
+
 ### 読み込んだ設定に未対応項目がある場合
 
 読み込んだCNT・MSH・DATで、保持できない設定や解決できない参照を検出すると、画面上部に **Input re-export blocked** と表示します。件数は再出力を止めた入力上の指摘数です。
@@ -90,10 +109,11 @@ Solveの最下部には元ファイル名・行番号・
 
 | 項目 | 再出力できる代表例 | Export／Runが止まる代表例 |
 | --- | --- | --- |
+| 面グループ圧力 | [`!DLOAD` の `S`](../boundary-loads.md#面グループの圧力) は `!SGROUP` を参照します。圧力と `GRPID` を保持します。 | 参照先が不明、同名の面グループが複数ある、対象面が変わった場合 |
 | 拘束・荷重の`GRPID` | 基本の静解析・固有値では`GRPID=1`。省略時は1。非線形静解析および対応する動解析の明示的な`!STEP`では、複数の`GRPID`と`BOUNDARY`／`LOAD`参照を保持します。 | 未定義グループの参照、明示的な`!STEP`がない場合のグループ1以外の指定 |
 | `!SOLVER` | 上記の解法・前処理、標準の2データ行、ML AMG・SA-AMG・DIRECTmf の数値オプション、対応するヘッダー設定を保持します。 | 未対応の解法・前処理や、対応範囲を超えるデータ行・列 |
-| 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の流体時刻歴 | 動解析の複数ステップ、熱解析、自動増分、粘弾性・クリープのステップ |
-| 材料 | 等方弾性・密度。[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性モデルや超弾性 |
+| 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の流体時刻歴 | 動解析の複数ステップ、熱解析、自動増分、時間行がない `TYPE=VISCO` |
+| 材料 | 等方弾性・密度。[非線形静解析のMooney-Rivlin・Arruda-Boyce](../materials.md#超弾性材料)、[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)、[Drucker-Pragerの二直線硬化](../materials.md#drucker-pragerの弾塑性)、[粘弾性とNortonクリープ](../materials.md#粘弾性とクリープ)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性・超弾性モデル |
 | 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |
 | 保存間隔・出力項目 | 基本の`!WRITE`。`!OUTPUT_RES`／`!OUTPUT_VIS`のGROUP／ACTIONなどの拡張カードを保持し、複数部品の統合出力では一意の節点グループ参照を出力名に変換します。 | `!WRITE`の追加オプション、欠落・重複する名前付き出力GROUPの参照 |
 

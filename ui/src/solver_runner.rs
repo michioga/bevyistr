@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 #[path = "mpi_tools_ui.rs"]
 mod mpi_tools_ui;
+#[path = "original_project.rs"]
+mod original_project;
 pub(crate) use mpi_tools_ui::{update_mpi_partition, update_mpi_tools};
 
 const PANEL_BORDER: Color = Color::srgba(0.34, 0.40, 0.44, 0.72);
@@ -96,6 +98,8 @@ pub(crate) struct FrontistrRunState {
     last_output_directory: Option<PathBuf>,
     log_path: Option<PathBuf>,
     project: Option<FrontistrProjectTarget>,
+    original: Option<original_project::OriginalRun>,
+    original_directory: Option<PathBuf>,
     phase: SolverRunPhase,
     message: String,
     log_lines: VecDeque<String>,
@@ -142,6 +146,8 @@ impl Default for FrontistrRunState {
             last_output_directory: None,
             log_path: None,
             project: None,
+            original: None,
+            original_directory: None,
             phase: SolverRunPhase::Idle,
             message: "Press Run FrontISTR to choose an output folder and start.".to_string(),
             log_lines: VecDeque::new(),
@@ -221,6 +227,7 @@ impl FrontistrRunState {
     pub(crate) fn register_export(&mut self, directory: PathBuf, stem: String) {
         self.results_source = None;
         self.last_output_directory = Some(directory.clone());
+        self.original_directory = None;
         self.project = Some(FrontistrProjectTarget { directory, stem });
         if !self.is_running() {
             self.phase = SolverRunPhase::Ready;
@@ -233,6 +240,8 @@ impl FrontistrRunState {
         self.control_settings = Default::default();
         self.prepared_partition_prefix = None;
         self.project = None;
+        self.original = None;
+        self.original_directory = None;
         if self.is_running() {
             return;
         }
@@ -377,31 +386,22 @@ impl FrontistrRunState {
         }
         let dump_only = setup.solver.exit_after_matrix_dump
             && setup.solver.matrix_dump_format != fem_core::MatrixDumpFormat::None;
-        let auto_load_results = setup.output.write_res.enabled && !dump_only;
-        let mut results_source = if auto_load_results {
-            Some(
-                crate::run_results::RunResultSource::capture_with_subdirectories(
-                    &target.directory,
-                    &target.stem,
-                    &self.control_settings.result_header(&target.stem),
-                    if self.launch_mode == SolverLaunchMode::Mpi {
-                        self.mpi_ranks
-                    } else {
-                        1
-                    },
-                    model_version,
-                    self.control_settings.subdirectory_limit(),
-                )?,
-            )
-        } else {
-            None
-        };
-        let process = spawn_solver_process(SolverProcessConfig {
+        let mut config = self.process_config(target, dump_only);
+        config.prepared_partition_prefix = self.prepared_partition_prefix.take();
+        self.start_config(model_version, config, setup.output.write_res.enabled)
+    }
+
+    fn process_config(
+        &self,
+        target: &FrontistrProjectTarget,
+        dump_only: bool,
+    ) -> SolverProcessConfig {
+        SolverProcessConfig {
             dump_only,
             executable: self.executable.clone(),
             project_stem: target.stem.clone(),
             control_settings: self.control_settings.clone(),
-            prepared_partition_prefix: self.prepared_partition_prefix.take(),
+            prepared_partition_prefix: None,
             partitioner: self.partitioner.clone(),
             working_directory: target.directory.clone(),
             environment: self.runtime_environment.clone(),
@@ -409,8 +409,38 @@ impl FrontistrRunState {
             mpi_ranks: self.mpi_ranks,
             openmp_threads: self.openmp_threads,
             mpi_launcher: self.mpi_launcher.clone(),
-        })?;
+        }
+    }
 
+    fn start_config(
+        &mut self,
+        model_version: u64,
+        config: SolverProcessConfig,
+        write_res: bool,
+    ) -> Result<(), String> {
+        let dump_only = config.dump_only;
+        let auto_load_results = write_res && !dump_only;
+        let mut results_source = if auto_load_results {
+            Some(
+                crate::run_results::RunResultSource::capture_with_subdirectories(
+                    &config.working_directory,
+                    &config.project_stem,
+                    &config.control_settings.result_header(&config.project_stem),
+                    if config.launch_mode == SolverLaunchMode::Mpi {
+                        config.mpi_ranks
+                    } else {
+                        1
+                    },
+                    model_version,
+                    config.control_settings.subdirectory_limit(),
+                )?,
+            )
+        } else {
+            None
+        };
+        let control = config.control_settings.clone();
+        let process = spawn_solver_process(config)?;
+        self.control_settings = control;
         if let Some(source) = &mut results_source {
             source.partition_prefix = process.partition_prefix.clone();
         }
@@ -551,6 +581,9 @@ impl FrontistrRunState {
     }
 
     fn project_label(&self) -> String {
+        if let Some(directory) = &self.original_directory {
+            return format!("Original copy: {}", directory.display());
+        }
         self.project
             .as_ref()
             .map(|target| {
@@ -623,6 +656,9 @@ pub(crate) struct OpenMpThreadControls;
 
 #[derive(Component, FromTemplate)]
 pub(crate) struct RunFrontistrButton;
+
+#[derive(Component)]
+pub(crate) struct RunOriginalProjectButton;
 
 #[derive(Component, FromTemplate)]
 pub(crate) struct StopFrontistrButton;
@@ -697,6 +733,16 @@ pub(crate) fn spawn_solver_execution_ui(parent: &mut ChildSpawnerCommands) {
                 .insert((ChildOf(parent), FrontistrProjectText));
             commands
                 .spawn_scene(run_action_row())
+                .insert(ChildOf(parent));
+            commands
+                .spawn_scene(execution_icon_button(ButtonIcon::Run, "Run Original Project...", 11.0, TEXT_MAIN))
+                .insert((ChildOf(parent), RunOriginalProjectButton, Name::new("RunOriginalProjectButton"),
+                    BackgroundColor(BUTTON_NORMAL), BorderColor::all(PANEL_BORDER)));
+            commands
+                .spawn_scene(execution_text(
+                    "Open Project first. Original runs a copy of the files on disk and ignores edits in bevyistr.",
+                    9.5, TEXT_MUTED,
+                ))
                 .insert(ChildOf(parent));
             commands
                 .spawn_scene(execution_text(
@@ -993,12 +1039,26 @@ pub(crate) fn run_frontistr_button_system(
     setup: Res<AnalysisSetup>,
     mut state: ResMut<FrontistrRunState>,
     mut buttons: Query<
-        (Ref<ButtonInteraction>, &mut BackgroundColor, &mut BorderColor),
-        With<RunFrontistrButton>,
+        (
+            Ref<ButtonInteraction>,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            Has<RunOriginalProjectButton>,
+        ),
+        Or<(With<RunFrontistrButton>, With<RunOriginalProjectButton>)>,
     >,
 ) {
-    for (interaction, mut background, mut border) in &mut buttons {
+    for (interaction, mut background, mut border, original) in &mut buttons {
         let enabled = !state.is_running();
+        if original {
+            let version = version.as_deref().map_or(0, |v| v.value);
+            let available = enabled && state.original_available(version, status.as_deref());
+            *background = BackgroundColor(ordinary_button_color(*interaction, available));
+            if available && *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
+                state.choose_original_run(version);
+            }
+            continue;
+        }
         if enabled && *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
             state.preflight.clear();
             let Some(model) = model.as_ref() else {

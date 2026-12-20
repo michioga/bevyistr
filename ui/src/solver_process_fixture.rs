@@ -70,6 +70,20 @@ fn main() {
             if role == "bar-solver" {
                 write_bar_results();
             }
+            if Path::new("no-ml").exists() {
+                eprintln!(" ERROR: ML not enabled");
+                println!("job aborted:");
+                std::process::exit(20);
+            }
+            if Path::new("no-mumps").exists() {
+                eprintln!("STOP MUMPS not available");
+                return;
+            }
+            if Path::new("substep-limit").exists() {
+                println!("### Number of substeps reached max number: at total_step= 1");
+                eprintln!("job aborted:");
+                std::process::exit(10);
+            }
             if Path::new("fatal-zero").exists() {
                 eprintln!("Fatal error in MPI_Isend: Invalid rank");
                 for i in 0..2048 {

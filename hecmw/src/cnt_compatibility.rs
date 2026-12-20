@@ -24,6 +24,9 @@ pub(super) fn audit(
     let mut fluid_seen = false;
     let mut elastic_seen = false;
     let mut plastic_seen = false;
+    let mut time_law_seen = false;
+    let mut hyper_seen = false;
+    let mut item1_seen = false;
     let mut contact_names = HashSet::new();
     let mut visual = None;
     let mut i = 0;
@@ -83,6 +86,9 @@ pub(super) fn audit(
                 | "SOLVER"
                 | "FLUID"
                 | "PLASTIC"
+                | "HYPERELASTIC"
+                | "VISCOELASTIC"
+                | "CREEP"
                 | "DYNAMIC"
                 | "BOUNDARY"
                 | "CLOAD"
@@ -108,6 +114,26 @@ pub(super) fn audit(
         ) && !seen.insert(header.name.clone())
         {
             Some("Repeated control cards cannot be preserved".to_string())
+        } else if matches!(name, "VISCOELASTIC" | "CREEP") && (!material || !elastic_seen) {
+            Some(format!(
+                "{name} requires a preceding ELASTIC card within the same material"
+            ))
+        } else if (matches!(name, "VISCOELASTIC" | "CREEP")
+            && (time_law_seen || item1_seen || plastic_seen || fluid_seen || hyper_seen))
+            || (time_law_seen
+                && matches!(
+                    name,
+                    "ELASTIC" | "ITEM=1" | "PLASTIC" | "FLUID" | "HYPERELASTIC"
+                ))
+        {
+            Some("Repeated or conflicting time-dependent material laws".into())
+        } else if name == "HYPERELASTIC" && !material {
+            Some("HYPERELASTIC requires a preceding MATERIAL".into())
+        } else if (name == "HYPERELASTIC"
+            && (hyper_seen || elastic_seen || item1_seen || plastic_seen || fluid_seen))
+            || (hyper_seen && matches!(name, "ELASTIC" | "ITEM=1" | "PLASTIC" | "FLUID"))
+        {
+            Some("Repeated or conflicting constitutive laws for a hyperelastic material".into())
         } else if name == "FLUID" && material && fluid_seen {
             Some("Repeated FLUID cards within a material cannot be preserved".into())
         } else if name == "PLASTIC" && material && plastic_seen {
@@ -140,16 +166,30 @@ pub(super) fn audit(
         // The reader only consumes material subcards immediately after MATERIAL.
         material = name == "MATERIAL"
             || (material
-                && (matches!(name, "ELASTIC" | "DENSITY" | "FLUID" | "PLASTIC")
-                    || name.starts_with("ITEM")));
+                && (matches!(
+                    name,
+                    "ELASTIC"
+                        | "DENSITY"
+                        | "FLUID"
+                        | "PLASTIC"
+                        | "HYPERELASTIC"
+                        | "VISCOELASTIC"
+                        | "CREEP"
+                ) || name.starts_with("ITEM")));
         if !material || name == "MATERIAL" {
             fluid_seen = false;
             elastic_seen = false;
             plastic_seen = false;
+            time_law_seen = false;
+            hyper_seen = false;
+            item1_seen = false;
         } else {
             fluid_seen |= name == "FLUID";
             elastic_seen |= name == "ELASTIC";
+            item1_seen |= name == "ITEM=1";
+            hyper_seen |= name == "HYPERELASTIC";
             plastic_seen |= name == "PLASTIC";
+            time_law_seen |= matches!(name, "VISCOELASTIC" | "CREEP");
         }
     }
     if data
@@ -197,8 +237,9 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         "MATERIAL" => &["NAME"],
         "NGROUP" | "NGRP" => &["NGRP"],
         "WRITE" => &["RESULT", "VISUAL", "FREQUENCY"],
-        "ELASTIC" => &["TYPE"],
-        "FLUID" => &["TYPE", "DEPENDENCIES"],
+        "ELASTIC" | "HYPERELASTIC" => &["TYPE"],
+        "VISCOELASTIC" => &["DEPENDENCIES"],
+        "FLUID" | "CREEP" => &["TYPE", "DEPENDENCIES"],
         "PLASTIC" => &["YIELD", "HARDEN", "DEPENDENCIES"],
         "VERSION" | "END" | "STATIC" | "EIGEN" | "DENSITY" | "ITEM=1" | "ITEM=2" => &[],
         "STEP" => &["TYPE", "INC_TYPE", "SUBSTEPS", "MAXITER", "CONVERG"],
@@ -345,7 +386,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                     .to_ascii_uppercase();
                 !matches!(
                     kind.as_str(),
-                    "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "GRAV"
+                    "S" | "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "GRAV"
                 )
             }) =>
         {
@@ -355,22 +396,33 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             if body.is_empty()
                 || body.iter().any(|row| {
                     let fields: Vec<_> = row.split(',').map(str::trim).collect();
+                    let surface = fields
+                        .get(1)
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("S"));
                     let expected = if fields
                         .get(1)
-                        .is_some_and(|s| s.eq_ignore_ascii_case("GRAV"))
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("GRAV"))
                     {
                         6
                     } else {
                         3
                     };
                     fields.len() != expected
-                        || fields[2..]
-                            .iter()
-                            .any(|s| s.parse::<f32>().ok().is_none_or(|v| !v.is_finite()))
-                        || !data
-                            .distributed_loads
-                            .iter()
-                            .any(|load| load.name == fields[0] && load.group_id == group_id)
+                        || if surface {
+                            super::parse_surface_pressure(fields[2]).is_none()
+                        } else {
+                            fields[2..]
+                                .iter()
+                                .any(|s| s.parse::<f32>().ok().is_none_or(|v| !v.is_finite()))
+                        }
+                        || !data.distributed_loads.iter().any(|load| {
+                            load.name == fields[0]
+                                && load.group_id == group_id
+                                && matches!(
+                                    load.target,
+                                    fem_core::DistributedLoadTarget::SurfaceGroup { .. }
+                                ) == surface
+                        })
                 }) =>
         {
             Some("Distributed load row is incomplete or its target cannot be resolved")
@@ -398,6 +450,8 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
+        "HYPERELASTIC" => super::parse_hyperelastic(h, body).err(),
+        "VISCOELASTIC" | "CREEP" => super::parse_time_law(h, body).err(),
         "PLASTIC" => super::parse_plastic(h, body).err(),
         "ELASTIC" | "DENSITY" | "ITEM=1" | "ITEM=2" => {
             let elastic = matches!(name, "ELASTIC" | "ITEM=1");

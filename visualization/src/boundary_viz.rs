@@ -959,7 +959,8 @@ fn spawn_dload_arrows(
         match (dl.kind, &dl.target) {
             (
                 fem_core::DistributedLoadKind::Pressure,
-                fem_core::DistributedLoadTarget::Faces(faces),
+                fem_core::DistributedLoadTarget::Faces(faces)
+                | fem_core::DistributedLoadTarget::SurfaceGroup { faces, .. },
             ) => {
                 let lookup = face_lookup.entry(dl.mesh_index).or_insert_with(|| {
                     mesh.cached_boundary_faces()

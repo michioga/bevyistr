@@ -460,3 +460,58 @@ fn all_menu_choices_keep_existing_cnt_mapping() {
         }
     }
 }
+
+/// The solver workflow harness has already installed material editor widgets.
+pub(crate) fn select_project_visco_step(app: &mut App) {
+    app.world_mut().spawn(bevy::window::PrimaryWindow);
+    app.world_mut()
+        .commands()
+        .spawn(Node::default())
+        .with_children(spawn);
+    app.world_mut().flush();
+    register(app);
+    app.update();
+    open(app, Kind::StepType);
+    click_choice(app, Choice::ViscoStep(true));
+}
+
+#[test]
+fn step_type_menu_preserves_explicit_groups_and_generated_step_counts() {
+    let mut app = app();
+    {
+        let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+        setup.solver.analysis_type = AnalysisType::NlStatic;
+        setup.solver.substeps = 5;
+    }
+    app.update();
+    open(&mut app, Kind::StepType);
+    click_choice(&mut app, Choice::ViscoStep(true));
+    assert_export(&app, Choice::ViscoStep(true));
+    let step = fem_core::NonlinearStep {
+        visco: false,
+        time: None,
+        substeps: Some(5),
+        max_iterations: None,
+        convergence: Some(1e-5),
+        groups: vec![fem_core::StepGroup::Boundary(1)],
+    };
+    {
+        let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+        assert_eq!(setup.solver.substeps, 5);
+        setup.solver.nonlinear_steps.push(step.clone());
+        assert!(!setup.solver.has_visco_step());
+    }
+    app.update();
+    for visco in [true, false] {
+        open(&mut app, Kind::StepType);
+        click_choice(&mut app, Choice::ViscoStep(visco));
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert_eq!(
+            setup.solver.nonlinear_steps,
+            [fem_core::NonlinearStep {
+                visco,
+                ..step.clone()
+            }]
+        );
+    }
+}

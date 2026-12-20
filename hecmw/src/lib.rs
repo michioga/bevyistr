@@ -6,6 +6,7 @@ pub mod ctrl_writer;
 pub mod frd;
 pub mod inp;
 pub mod msh_writer;
+pub mod original_project;
 pub mod project_writer;
 pub mod result;
 pub mod native_result;

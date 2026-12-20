@@ -9,8 +9,8 @@ use std::{collections::{BTreeSet, HashMap}, fmt, io, ops::Range, path::Path};
 
 use fem_core::{
     AnalysisSetup, AnalysisType, BoundaryCondition, ContactSlaveRef, DistributedLoad,
-    DistributedLoadKind, DistributedLoadTarget, ElementFaceRef, ElementType, FemModel, NodalLoad,
-    OutputSettings, OutputTarget, RotationCenter, SectionKind,
+    DistributedLoadKind, DistributedLoadTarget, ElementType, FemModel, NodalLoad, OutputSettings,
+    OutputTarget, RotationCenter, SectionKind,
 };
 
 use crate::msh_writer::{element_type_code, part_group_prefixes, validate_single_mesh_all_groups};
@@ -628,6 +628,19 @@ fn validate_analysis_setup(
                 );
             }
         }
+        if let DistributedLoadTarget::SurfaceGroup { name, faces } = &load.target {
+            let mut groups = mesh
+                .surface_sets
+                .iter()
+                .filter(|set| set.name.eq_ignore_ascii_case(name));
+            if groups.next().is_none_or(|set| set.surfaces != *faces) || groups.next().is_some() {
+                report.error(
+                    &location,
+                    format!("surface group {name} is missing, ambiguous or changed"),
+                );
+            }
+            // Every MSH surface is already checked by mesh validation.
+        }
         if let DistributedLoadTarget::Faces(faces) = &load.target {
             for face in faces {
                 if let Some(element) = mesh.elements.iter().find(|item| item.id == face.element) {
@@ -658,18 +671,20 @@ fn validate_analysis_setup(
             // Fluid properties and the analysis type are checked by CNT export validation.
             continue;
         }
-        match material.young_modulus {
-            Some(value) if value.is_finite() && value > 0.0 => {}
-            Some(_) => report.error(&location, "Young's modulus must be finite and positive"),
-            None => report.error(&location, "Young's modulus is not defined"),
-        }
-        match material.poisson_ratio {
-            Some(value) if value.is_finite() && value > -1.0 && value < 0.5 => {}
-            Some(_) => report.error(
-                &location,
-                "Poisson ratio must be finite and between -1 and 0.5",
-            ),
-            None => report.warning(&location, "Poisson ratio is not defined; export uses 0"),
+        if material.hyperelastic.is_none() {
+            match material.young_modulus {
+                Some(value) if value.is_finite() && value > 0.0 => {}
+                Some(_) => report.error(&location, "Young's modulus must be finite and positive"),
+                None => report.error(&location, "Young's modulus is not defined"),
+            }
+            match material.poisson_ratio {
+                Some(value) if value.is_finite() && value > -1.0 && value < 0.5 => {}
+                Some(_) => report.error(
+                    &location,
+                    "Poisson ratio must be finite and between -1 and 0.5",
+                ),
+                None => report.warning(&location, "Poisson ratio is not defined; export uses 0"),
+            }
         }
         if let Some(density) = material.density {
             if !density.is_finite() || density <= 0.0 {
@@ -1090,25 +1105,20 @@ pub fn remap_setup_for_assembly(setup: &AnalysisSetup, offsets: &[(u32, u32)]) -
         .distributed_loads
         .iter()
         .map(|load| {
-            let target = match &load.target {
-                DistributedLoadTarget::Elements(elements) => DistributedLoadTarget::Elements(
-                    elements
-                        .iter()
-                        .map(|&element| remap_element(offsets, load.mesh_index, element))
-                        .collect(),
-                ),
-                DistributedLoadTarget::Faces(faces) => DistributedLoadTarget::Faces(
-                    faces
-                        .iter()
-                        .map(|face| {
-                            ElementFaceRef::new(
-                                remap_element(offsets, load.mesh_index, face.element),
-                                face.local_face,
-                            )
-                        })
-                        .collect(),
-                ),
-            };
+            let mut target = load.target.clone();
+            match &mut target {
+                DistributedLoadTarget::Elements(elements) => {
+                    for id in elements {
+                        *id = remap_element(offsets, load.mesh_index, *id);
+                    }
+                }
+                DistributedLoadTarget::Faces(faces)
+                | DistributedLoadTarget::SurfaceGroup { faces, .. } => {
+                    for face in faces {
+                        face.element = remap_element(offsets, load.mesh_index, face.element);
+                    }
+                }
+            }
 
             DistributedLoad {
                 target,
@@ -1144,6 +1154,11 @@ fn prefix_assembly_group_references(setup: &mut AnalysisSetup, model: &FemModel)
             *group = format!("{}_{}", prefixes[load.mesh_index], group);
         }
         prefix_rotation_center_group(load.rotation_center.as_mut(), &prefixes);
+    }
+    for load in &mut setup.distributed_loads {
+        if let DistributedLoadTarget::SurfaceGroup { name, .. } = &mut load.target {
+            *name = format!("{}_{}", prefixes[load.mesh_index], name);
+        }
     }
 }
 
@@ -1814,6 +1829,18 @@ mod tests {
             ],
         ));
 
+        setup.distributed_loads.push(DistributedLoad {
+            group_id: 1,
+            name: "SIDE".into(),
+            mesh_index: 1,
+            target: DistributedLoadTarget::SurfaceGroup {
+                name: "SIDE".into(),
+                faces: model.meshes[1].surface_sets[0].surfaces.clone(),
+            },
+            kind: DistributedLoadKind::Pressure,
+            value: 0.5,
+            direction: None,
+        });
         let summary = write_frontistr_project(&dir, "assembly", &model, &setup).unwrap();
         assert_eq!(summary.contact_count, 1);
         assert_eq!(summary.mpc_equation_count, 1);
@@ -1842,6 +1869,13 @@ mod tests {
 
         assert_eq!(control.boundary_conditions.len(), 1);
         let fixed = &control.boundary_conditions[0];
+        assert_eq!(
+            control.distributed_loads[0].target,
+            DistributedLoadTarget::SurfaceGroup {
+                name: "SECOND_SIDE".into(),
+                faces: vec![ElementFaceRef::new(ElementId(3), LocalFaceId(1))],
+            }
+        );
         assert_eq!(fixed.ngrp_name.as_deref(), Some("SECOND_FIX"));
         assert_eq!(fixed.nodes, [NodeId(6)]);
         assert_eq!(contacts.len(), 1);
@@ -1901,6 +1935,14 @@ mod tests {
         };
         cnt.merge_into(&mut imported);
         write_frontistr_project(&dir, "assembly", &flattened_model, &imported).unwrap();
+
+        // The saved pressure must not silently follow a repurposed SGROUP.
+        model.meshes[1].surface_sets[0].surfaces[0].local_face = LocalFaceId(2);
+        assert!(
+            validate_frontistr_project(&model, &setup)
+                .summary(20)
+                .contains("surface group SIDE")
+        );
 
         for file in ["hecmw_ctrl.dat", "assembly.msh", "assembly.cnt"] {
             std::fs::remove_file(dir.join(file)).unwrap();

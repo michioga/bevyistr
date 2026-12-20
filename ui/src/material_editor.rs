@@ -1,4 +1,4 @@
-//! Inline editing of constant elastic and fluid material properties.
+//! Inline editing of constant elastic, hyperelastic and fluid material properties.
 //!
 //! Text is a draft until Enter; changing the material, model, or page abandons
 //! that draft. Values are in the model's unit system, never implicitly converted.
@@ -11,7 +11,9 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui_widgets::SelectAllOnFocus;
-use fem_core::{AnalysisSetup, FemMaterial, FemModelVersion, MisesPlasticity, UiKeyboardState};
+use fem_core::{
+    AnalysisSetup, FemMaterial, FemModelVersion, Hyperelastic, Plasticity, UiKeyboardState,
+};
 
 const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
 const TEXT_MUTED: Color = Color::srgb(0.58, 0.66, 0.70);
@@ -25,16 +27,46 @@ pub(crate) enum MaterialField {
     Poisson,
     Density,
     Viscosity,
+    C10,
+    C01,
+    Mu,
+    LambdaM,
+    D,
 }
 
 impl MaterialField {
-    const ALL: [Self; 4] = [Self::Young, Self::Poisson, Self::Viscosity, Self::Density];
+    const ALL: [Self; 9] = [
+        Self::Young,
+        Self::Poisson,
+        Self::Viscosity,
+        Self::C10,
+        Self::C01,
+        Self::Mu,
+        Self::LambdaM,
+        Self::D,
+        Self::Density,
+    ];
 
-    fn available(self, fluid: bool) -> bool {
+    fn coefficient(self, law: &mut Hyperelastic) -> Option<&mut f64> {
+        match (self, law) {
+            (Self::C10, Hyperelastic::MooneyRivlin { c10, .. }) => Some(c10),
+            (Self::C01, Hyperelastic::MooneyRivlin { c01, .. }) => Some(c01),
+            (Self::Mu, Hyperelastic::ArrudaBoyce { mu, .. }) => Some(mu),
+            (Self::LambdaM, Hyperelastic::ArrudaBoyce { lambda_m, .. }) => Some(lambda_m),
+            (
+                Self::D,
+                Hyperelastic::MooneyRivlin { d, .. } | Hyperelastic::ArrudaBoyce { d, .. },
+            ) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn available(self, fluid: bool, law: Option<Hyperelastic>) -> bool {
         match self {
-            Self::Young | Self::Poisson => !fluid,
+            Self::Young | Self::Poisson => !fluid && law.is_none(),
             Self::Viscosity => fluid,
             Self::Density => true,
+            _ => law.is_some_and(|mut law| self.coefficient(&mut law).is_some()),
         }
     }
 
@@ -44,24 +76,57 @@ impl MaterialField {
             Self::Poisson => "Poisson ratio nu",
             Self::Density => "Density rho",
             Self::Viscosity => "Viscosity mu",
+            Self::C10 => "C10",
+            Self::C01 => "C01",
+            Self::Mu => "Modulus mu",
+            Self::LambdaM => "Limit lambda_m",
+            Self::D => "Compressibility D",
         }
     }
 
-    fn value(self, material: &FemMaterial) -> Option<f32> {
+    fn value(self, material: &FemMaterial) -> Option<f64> {
         match self {
-            Self::Young => material.young_modulus,
-            Self::Poisson => material.poisson_ratio,
-            Self::Density => material.density,
-            Self::Viscosity => material.dynamic_viscosity,
+            Self::Young => material.young_modulus.map(f64::from),
+            Self::Poisson => material.poisson_ratio.map(f64::from),
+            Self::Density => material.density.map(f64::from),
+            Self::Viscosity => material.dynamic_viscosity.map(f64::from),
+            _ => material
+                .hyperelastic
+                .and_then(|mut law| self.coefficient(&mut law).copied()),
         }
     }
 
-    fn set(self, material: &mut FemMaterial, value: Option<f32>) {
+    fn formatted(self, material: &FemMaterial) -> String {
+        let value = self.value(material);
+        if self.is_coefficient() {
+            value.map(|v| v.to_string()).unwrap_or_default()
+        } else {
+            value_text(value.map(|v| v as f32))
+        }
+    }
+
+    fn is_coefficient(self) -> bool {
+        matches!(
+            self,
+            Self::C10 | Self::C01 | Self::Mu | Self::LambdaM | Self::D
+        )
+    }
+
+    fn set(self, material: &mut FemMaterial, value: Option<f64>) {
+        let single = value.map(|v| v as f32);
         match self {
-            Self::Young => material.young_modulus = value,
-            Self::Poisson => material.poisson_ratio = value,
-            Self::Density => material.density = value,
-            Self::Viscosity => material.dynamic_viscosity = value,
+            Self::Young => material.young_modulus = single,
+            Self::Poisson => material.poisson_ratio = single,
+            Self::Density => material.density = single,
+            Self::Viscosity => material.dynamic_viscosity = single,
+            _ => {
+                if let Some(law) = &mut material.hyperelastic
+                    && let Some(slot) = self.coefficient(law)
+                    && let Some(value) = value
+                {
+                    *slot = value;
+                }
+            }
         }
     }
 }
@@ -74,6 +139,7 @@ pub(crate) struct MaterialFields;
 pub(crate) enum MaterialRow {
     Field(MaterialField),
     Units { fluid: bool },
+    HyperelasticUnits,
     Plasticity,
 }
 #[derive(Component)]
@@ -87,7 +153,7 @@ pub(crate) struct MaterialEditorHeading;
 struct MaterialFingerprint {
     name: String,
     fluid: bool,
-    values: [Option<u32>; MaterialField::ALL.len()],
+    values: [Option<u64>; MaterialField::ALL.len()],
 }
 
 impl From<&FemMaterial> for MaterialFingerprint {
@@ -95,7 +161,7 @@ impl From<&FemMaterial> for MaterialFingerprint {
         Self {
             name: material.name.clone(),
             fluid: material.is_fluid(),
-            values: MaterialField::ALL.map(|field| field.value(material).map(f32::to_bits)),
+            values: MaterialField::ALL.map(|field| field.value(material).map(f64::to_bits)),
         }
     }
 }
@@ -153,6 +219,13 @@ pub(crate) fn spawn_material_exact_editor(parent: &mut ChildSpawnerCommands) {
                         TextColor(TEXT_MAIN)
                     })
                     .insert(MaterialRow::Plasticity);
+                    fields.spawn_scene(bsn! {
+                        Node { display: Display::None }
+                        Text::new("")
+                        TextFont { font_size: FontSize::Px(9.0) }
+                        TextColor(TEXT_MUTED)
+                    })
+                    .insert(MaterialRow::HyperelasticUnits);
                     crate::plasticity_editor::spawn(fields);
                 });
             editor.spawn_scene(bsn! {
@@ -226,7 +299,7 @@ fn material_value_row(parent: &mut ChildSpawnerCommands, field: MaterialField) {
         });
 }
 
-fn parse_material_value(field: MaterialField, text: &str) -> Result<Option<f32>, &'static str> {
+fn parse_material_value(field: MaterialField, text: &str) -> Result<Option<f64>, &'static str> {
     if text.trim().is_empty() && field == MaterialField::Density {
         return Ok(None);
     }
@@ -235,7 +308,7 @@ fn parse_material_value(field: MaterialField, text: &str) -> Result<Option<f32>,
         .parse::<f64>()
         .map_err(|_| "enter a finite number")?;
     let value = parsed as f32;
-    if !parsed.is_finite() || !value.is_finite() {
+    if !parsed.is_finite() || (!field.is_coefficient() && !value.is_finite()) {
         return Err("enter a finite number");
     }
     let nonzero_mantissa = text
@@ -245,7 +318,7 @@ fn parse_material_value(field: MaterialField, text: &str) -> Result<Option<f32>,
         .unwrap_or_default()
         .bytes()
         .any(|digit| matches!(digit, b'1'..=b'9'));
-    if nonzero_mantissa && value == 0.0 {
+    if nonzero_mantissa && (parsed == 0.0 || (!field.is_coefficient() && value == 0.0)) {
         return Err("value is too small for the supported precision");
     }
     match field {
@@ -255,7 +328,8 @@ fn parse_material_value(field: MaterialField, text: &str) -> Result<Option<f32>,
         MaterialField::Poisson if value <= -1.0 || value >= 0.5 => {
             Err("must be greater than -1 and less than 0.5")
         }
-        _ => Ok(Some(value)),
+        _ if field.is_coefficient() => Ok(Some(parsed)),
+        _ => Ok(Some(f64::from(value))),
     }
 }
 
@@ -310,6 +384,7 @@ pub(crate) fn material_numeric_input_system(
     let context_changed = state.context.as_ref() != Some(&context);
     let active = *page == SidebarPage::Materials && index.is_some();
     let fluid = index.is_some_and(|i| setup.materials[i].is_fluid());
+    let law = index.and_then(|i| setup.materials[i].hyperelastic);
     if context_changed || !active {
         if focus.get().is_some_and(|entity| inputs.contains(entity)) {
             focus.clear();
@@ -322,20 +397,28 @@ pub(crate) fn material_numeric_input_system(
     let focused = focus.get();
     state.error = None;
     for (entity, field, mut input, mut border) in &mut inputs {
-        let is_focused = active && focused == Some(entity) && field.0.available(fluid);
+        let is_focused = active && focused == Some(entity) && field.0.available(fluid, law);
         if is_focused && !context_changed {
             if keys.just_pressed(KeyCode::Escape) {
                 focus.clear();
                 keyboard.text_editing = true;
                 state.error = None;
             } else {
-                let value = parse_material_value(field.0, &editable_value(&input)).and_then(|value| {
-                    if fluid && value.is_none() {
-                        Err("fluid density is required")
-                    } else {
-                        Ok(value)
-                    }
-                });
+                let value =
+                    parse_material_value(field.0, &editable_value(&input)).and_then(|value| {
+                        if let Some(mut model) = law
+                            && let Some(slot) = field.0.coefficient(&mut model)
+                            && let Some(value) = value
+                        {
+                            *slot = value;
+                            model.validate()?;
+                        }
+                        if fluid && value.is_none() {
+                            Err("fluid density is required")
+                        } else {
+                            Ok(value)
+                        }
+                    });
                 match value {
                     Ok(value) => {
                         state.error = None;
@@ -357,8 +440,9 @@ pub(crate) fn material_numeric_input_system(
             }
         }
         if focus.get() != Some(entity) || !active {
-            let desired =
-                value_text(index.and_then(|index| field.0.value(&setup.materials[index])));
+            let desired = index
+                .map(|i| field.0.formatted(&setup.materials[i]))
+                .unwrap_or_default();
             if editable_value(&input) != desired {
                 input.editor_mut().set_text(&desired);
                 input.queue_edit(bevy::text::TextEdit::TextEnd(false));
@@ -386,17 +470,50 @@ pub(crate) fn material_numeric_input_system(
         }
     }
     let plasticity = index.and_then(|index| setup.materials[index].plasticity.as_ref());
+    let time_law = index.and_then(|i| setup.materials[i].time_dependent.as_ref());
     for (row, mut node, text) in &mut rows {
         let visible = match *row {
-            MaterialRow::Field(field) => field.available(fluid),
-            MaterialRow::Units { fluid: fluid_units } => fluid == fluid_units,
+            MaterialRow::Field(field) => field.available(fluid, law),
+            MaterialRow::Units { fluid: fluid_units } => law.is_none() && fluid == fluid_units,
+            MaterialRow::HyperelasticUnits => {
+                if let (Some(model), Some(mut text)) = (law, text)
+                    && (context_changed || text.0.is_empty())
+                {
+                    let units = match model {
+                        Hyperelastic::MooneyRivlin { .. } => "C10, C01 in stress units",
+                        Hyperelastic::ArrudaBoyce { .. } => {
+                            "mu in stress units, lambda_m dimensionless"
+                        }
+                    };
+                    text.set_if_neq(Text::new(format!(
+                        "{units}\nD in inverse stress units, rho in mass/volume"
+                    )));
+                }
+                law.is_some()
+            }
             MaterialRow::Plasticity => {
-                if let (Some(plasticity), Some(mut text)) = (plasticity, text)
+                if let Some(mut text) = text
                     && (setup.is_changed() || context_changed || text.0.is_empty())
                 {
-                    text.set_if_neq(Text::new(plasticity_text(plasticity)));
+                    let summary = match time_law {
+                        Some(fem_core::TimeDependentLaw::Viscoelastic(terms)) => {
+                            let mut label = format!("Viscoelastic | {} term(s)", terms.len());
+                            if let [term] = terms.as_slice() {
+                                label.push_str(&format!(
+                                    "\nmu = {}, lambda = {}",
+                                    term.fraction, term.relaxation_time
+                                ));
+                            }
+                            label
+                        }
+                        Some(fem_core::TimeDependentLaw::Norton { a, n, m }) => {
+                            format!("Norton creep\nA = {a:e}, n = {n}, m = {m}")
+                        }
+                        None => plasticity.map(plasticity_text).unwrap_or_default(),
+                    };
+                    text.set_if_neq(Text::new(summary));
                 }
-                plasticity.is_some()
+                plasticity.is_some() || time_law.is_some()
             }
         };
         let display = if visible { Display::Flex } else { Display::None };
@@ -412,7 +529,10 @@ pub(crate) fn material_numeric_input_system(
                 .iter()
                 .filter(|section| section.material_name == *name)
                 .count();
-            format!("{name} | used by {uses} section(s)")
+            let model = law
+                .map(|law| format!(" | {}", law.keyword()))
+                .unwrap_or_default();
+            format!("{name}{model} | used by {uses} section(s)")
         })
         .unwrap_or_else(|| "Select or add a material".to_string());
     for mut text in &mut headings {
@@ -450,15 +570,27 @@ pub(crate) fn unique_material_index(setup: &AnalysisSetup, name: Option<&str>) -
     matches.next().is_none().then_some(index)
 }
 
-fn plasticity_text(plasticity: &MisesPlasticity) -> String {
+fn plasticity_text(plasticity: &Plasticity) -> String {
     match plasticity {
-        MisesPlasticity::Bilinear {
+        Plasticity::Bilinear {
             initial_yield_stress,
             hardening_modulus,
         } => format!(
             "von Mises | Bilinear\nYield stress: {initial_yield_stress:e}\nHardening modulus: {hardening_modulus:e}"
         ),
-        MisesPlasticity::Multilinear(points) => {
+        Plasticity::DruckerPrager {
+            cohesion,
+            friction_deg,
+            hardening_modulus,
+            dilation_deg,
+        } => {
+            let h = hardening_modulus.map_or_else(|| "default (0)".to_owned(), |h| h.to_string());
+            let psi = dilation_deg.map_or_else(|| "same as phi".to_owned(), |v| format!("{v} deg"));
+            format!(
+                "Drucker-Prager | Bilinear\nc = {cohesion}, phi = {friction_deg} deg\nH = {h}, psi = {psi}"
+            )
+        }
+        Plasticity::Multilinear(points) => {
             format!("von Mises | Multilinear | {} points", points.len())
         }
     }
@@ -466,4 +598,4 @@ fn plasticity_text(plasticity: &MisesPlasticity) -> String {
 
 #[cfg(test)]
 #[path = "material_editor_tests.rs"]
-mod tests;
+pub(crate) mod tests;

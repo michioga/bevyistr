@@ -50,7 +50,7 @@ mod visual;
 use fem_core::{
     AnalysisSetup, AnalysisType, BoundaryCondition, ContactAlgorithm, ContactPair, ContactType,
     DistributedLoad, DistributedLoadKind, ElementId, FemMaterial, FemMesh, LinearSolverMethod,
-    MatrixDumpFormat, MisesPlasticity, NodalLoad, NodeId, PlasticHardeningPoint, RotationCenter,
+    MatrixDumpFormat, NodalLoad, NodeId, PlasticHardeningPoint, Plasticity, RotationCenter,
     Section, SectionKind, SolverSettings, SolverTimeLog,
 };
 
@@ -110,17 +110,159 @@ fn parse_material_real(text: &str) -> Option<f32> {
     }
 }
 
-fn parse_plastic(header: &KeywordHeader, rows: &[&str]) -> Result<MisesPlasticity, &'static str> {
+/// Reject underflow as well as non-finite magnitudes before binding a load.
+fn parse_surface_pressure(token: &str) -> Option<f32> {
+    let value = parse_material_real(token)?;
+    let underflow = value == 0.0
+        && token
+            .split(['e', 'E', 'd', 'D'])
+            .next()
+            .unwrap_or_default()
+            .bytes()
+            .any(|b| matches!(b, b'1'..=b'9'));
+    (value.is_finite() && !underflow).then_some(value)
+}
+
+fn material_double(token: &str) -> Result<f64, &'static str> {
+    let token = token.trim().replace(['d', 'D'], "e");
+    let value = token
+        .parse::<f64>()
+        .map_err(|_| "Expected a material coefficient")?;
+    if !value.is_finite()
+        || (value == 0.0
+            && token
+                .split(['e', 'E'])
+                .next()
+                .unwrap_or_default()
+                .bytes()
+                .any(|digit| matches!(digit, b'1'..=b'9')))
+    {
+        return Err("Material coefficient outside double precision range");
+    }
+    Ok(value)
+}
+
+fn parse_time_law(
+    header: &KeywordHeader,
+    rows: &[&str],
+) -> Result<fem_core::TimeDependentLaw, &'static str> {
+    use fem_core::{RelaxationTerm, TimeDependentLaw};
     if header
         .params
-        .get("YIELD")
-        .is_some_and(|value| !value.eq_ignore_ascii_case("MISES"))
-        || header
-            .params
-            .get("DEPENDENCIES")
-            .is_some_and(|value| value.parse::<u32>() != Ok(0))
+        .get("DEPENDENCIES")
+        .is_some_and(|v| v.parse::<u32>() != Ok(0))
     {
-        return Err("PLASTIC requires von Mises yield without temperature dependencies");
+        return Err("Temperature-dependent material tables cannot be preserved");
+    }
+    let law = match header.name.as_str() {
+        "VISCOELASTIC" => {
+            let terms = rows
+                .iter()
+                .map(|row| {
+                    let (mu, lambda) = row
+                        .split_once(',')
+                        .ok_or("VISCOELASTIC requires mu, lambda on each row")?;
+                    Ok(RelaxationTerm {
+                        fraction: material_double(mu)?,
+                        relaxation_time: material_double(lambda)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, &'static str>>()?;
+            TimeDependentLaw::Viscoelastic(terms)
+        }
+        "CREEP" => {
+            if header
+                .params
+                .get("TYPE")
+                .is_some_and(|kind| !kind.eq_ignore_ascii_case("NORTON"))
+            {
+                return Err("Only TYPE=NORTON creep is supported");
+            }
+            let [row] = rows else {
+                return Err("Norton creep requires one A, n, m row");
+            };
+            let mut fields = row.splitn(3, ',');
+            let mut next = || material_double(fields.next().unwrap_or_default());
+            TimeDependentLaw::Norton {
+                a: next()?,
+                n: next()?,
+                m: next()?,
+            }
+        }
+        _ => return Err("Unknown time-dependent material law"),
+    };
+    law.validate()?;
+    Ok(law)
+}
+
+fn parse_hyperelastic(
+    header: &KeywordHeader,
+    rows: &[&str],
+) -> Result<fem_core::Hyperelastic, &'static str> {
+    use fem_core::Hyperelastic;
+    let kind = header.params.get("TYPE").map(|s| s.to_ascii_uppercase());
+    let make_law: fn(f64, f64, f64) -> Hyperelastic = match kind.as_deref() {
+        Some("MOONEY-RIVLIN") => |c10, c01, d| Hyperelastic::MooneyRivlin { c10, c01, d },
+        Some("ARRUDA-BOYCE") => |mu, lambda_m, d| Hyperelastic::ArrudaBoyce { mu, lambda_m, d },
+        _ => return Err("Unsupported HYPERELASTIC type (expected MOONEY-RIVLIN or ARRUDA-BOYCE)"),
+    };
+    let [row] = rows else {
+        return Err("HYPERELASTIC requires exactly one data row");
+    };
+    let mut fields = row.split(',');
+    let mut next = || material_double(fields.next().unwrap_or_default());
+    let (a, b, d) = (next()?, next()?, next()?);
+    if fields.next().is_some() {
+        return Err("Expected exactly three hyperelastic coefficients");
+    }
+    let law = make_law(a, b, d);
+    law.validate()?;
+    Ok(law)
+}
+
+fn parse_plastic(header: &KeywordHeader, rows: &[&str]) -> Result<Plasticity, &'static str> {
+    if header
+        .params
+        .get("DEPENDENCIES")
+        .is_some_and(|v| v.parse::<u32>() != Ok(0))
+    {
+        return Err("Temperature-dependent PLASTIC is not supported");
+    }
+    let yield_type = header.params.get("YIELD").map_or("MISES", String::as_str);
+    if yield_type.eq_ignore_ascii_case("DRUCKER-PRAGER") {
+        if header
+            .params
+            .get("HARDEN")
+            .is_some_and(|v| !v.eq_ignore_ascii_case("BILINEAR"))
+        {
+            return Err("Drucker-Prager supports only BILINEAR hardening");
+        }
+        let [row] = rows else {
+            return Err("Drucker-Prager requires one c, phi, H, psi row");
+        };
+        let mut fields = row.split(',').map(str::trim);
+        let law = Plasticity::DruckerPrager {
+            cohesion: material_double(fields.next().unwrap_or_default())?,
+            friction_deg: material_double(fields.next().unwrap_or_default())?,
+            hardening_modulus: fields
+                .next()
+                .filter(|v| !v.is_empty())
+                .map(material_double)
+                .transpose()?,
+            dilation_deg: fields
+                .next()
+                .filter(|v| !v.is_empty())
+                .map(material_double)
+                .transpose()?,
+        };
+        if fields.next().is_some() {
+            return Err("Drucker-Prager requires at most four coefficients");
+        }
+        law.validate()?;
+        return Ok(law);
+    }
+    if !yield_type.eq_ignore_ascii_case("MISES") {
+        return Err("Unsupported PLASTIC yield criterion");
     }
 
     fn read_pair(row: &str) -> Result<(f64, f64), &'static str> {
@@ -140,12 +282,12 @@ fn parse_plastic(header: &KeywordHeader, rows: &[&str]) -> Result<MisesPlasticit
                 return Err("bilinear PLASTIC requires one YIELD0, H row");
             };
             let (initial_yield_stress, hardening_modulus) = read_pair(row)?;
-            MisesPlasticity::Bilinear {
+            Plasticity::Bilinear {
                 initial_yield_stress,
                 hardening_modulus,
             }
         }
-        "MULTILINEAR" => MisesPlasticity::Multilinear(
+        "MULTILINEAR" => Plasticity::Multilinear(
             rows.iter()
                 .map(|row| {
                     let (yield_stress, plastic_strain) = read_pair(row)?;
@@ -817,8 +959,34 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                     }
 
                     let load_type = parts[1].to_uppercase();
+                    if load_type == "S" {
+                        let Some(value) = parse_surface_pressure(parts[2]) else {
+                            continue;
+                        };
+                        let mut sets = mesh
+                            .surface_sets
+                            .iter()
+                            .filter(|set| set.name.eq_ignore_ascii_case(parts[0]));
+                        if let Some(set) = sets.next()
+                            && sets.next().is_none()
+                            && !set.surfaces.is_empty()
+                        {
+                            data.distributed_loads.push(DistributedLoad {
+                                group_id,
+                                name: parts[0].to_string(),
+                                mesh_index,
+                                target: fem_core::DistributedLoadTarget::SurfaceGroup {
+                                    name: set.name.clone(),
+                                    faces: set.surfaces.clone(),
+                                },
+                                kind: DistributedLoadKind::Pressure,
+                                value,
+                                direction: None,
+                            });
+                        }
+                        continue;
+                    }
                     let value: f32 = parts[2].parse().unwrap_or(0.0);
-
                     let elements = resolve_element_group(parts[0], mesh);
 
                     // "P<n>" (P1..P6) names a specific local face — the same
@@ -965,6 +1133,20 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                                 i += 1;
                             }
                         }
+                    } else if sub_trimmed.split(',').next().map(str::trim) == Some("!HYPERELASTIC")
+                    {
+                        let hyper = parse_keyword_header(sub_trimmed);
+                        let rows = card_rows(&lines[i + 1..]);
+                        material.hyperelastic = parse_hyperelastic(&hyper, &rows).ok();
+                        i += 1;
+                    } else if matches!(
+                        sub_trimmed.split(',').next().map(str::trim),
+                        Some("!VISCOELASTIC" | "!CREEP")
+                    ) {
+                        let header = parse_keyword_header(sub_trimmed);
+                        let rows = card_rows(&lines[i + 1..]);
+                        material.time_dependent = parse_time_law(&header, &rows).ok();
+                        i += 1;
                     } else if sub_trimmed.split(',').next().map(str::trim) == Some("!PLASTIC") {
                         let plastic = parse_keyword_header(sub_trimmed);
                         let rows = card_rows(&lines[i + 1..]);

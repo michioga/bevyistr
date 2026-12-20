@@ -29,6 +29,8 @@ mod eigen_tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolverField {
     Substeps,
+    StepIncrement,
+    StepDuration,
     MaxIterations,
     ConvergenceTolerance,
     PreconditionerIterations,
@@ -59,6 +61,8 @@ impl SolverField {
     fn label(self) -> &'static str {
         match self {
             Self::Substeps => "Substeps",
+            Self::StepIncrement => "Step increment (DTIME)",
+            Self::StepDuration => "Step duration (ETIME)",
             Self::MaxIterations => "Linear max iterations",
             Self::ConvergenceTolerance => "Linear tolerance",
             Self::PreconditionerIterations => "Preconditioner iterations",
@@ -117,7 +121,16 @@ impl SolverField {
                 settings.analysis_type == AnalysisType::NlStatic
                     && settings.contact_algorithm == ContactAlgorithm::AugmentedLagrange
             }
-            Self::Substeps | Self::NonlinearMaxIterations | Self::NonlinearConvergenceTolerance => {
+            Self::StepIncrement | Self::StepDuration => {
+                settings.analysis_type == AnalysisType::NlStatic
+                    && matches!(settings.nonlinear_steps.as_slice(), [step] if step.time.is_some())
+            }
+            Self::Substeps => {
+                settings.analysis_type == AnalysisType::NlStatic
+                    && settings.nonlinear_steps.len() <= 1
+                    && !matches!(settings.nonlinear_steps.as_slice(), [step] if step.time.is_some() && step.substeps.is_none())
+            }
+            Self::NonlinearMaxIterations | Self::NonlinearConvergenceTolerance => {
                 settings.analysis_type == AnalysisType::NlStatic
                     && settings.nonlinear_steps.len() <= 1
             }
@@ -267,6 +280,12 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
             "NONLINEAR STEP | !STEP (fixed increment)",
             [
                 ("Substeps", Substeps, "SolverSubstepsInput"),
+                (
+                    "Increment (DTIME)",
+                    StepIncrement,
+                    "SolverStepIncrementInput",
+                ),
+                ("Duration (ETIME)", StepDuration, "SolverStepDurationInput"),
                 (
                     "Newton max iter.",
                     NonlinearMaxIterations,
@@ -498,7 +517,9 @@ pub(crate) fn solver_numeric_input_system(
         let visible = match group {
             SolverControlGroup::Linear => setup.solver.solver_method.is_iterative(),
             SolverControlGroup::Field(field) => field.active(&setup.solver),
-            SolverControlGroup::Nonlinear => SolverField::Substeps.active(&setup.solver),
+            SolverControlGroup::Nonlinear => {
+                SolverField::NonlinearMaxIterations.active(&setup.solver)
+            }
             SolverControlGroup::DirectHint => !setup.solver.solver_method.is_iterative(),
             SolverControlGroup::SolverOptions(kind) => setup.solver.active_option_kind() == Some(*kind),
             SolverControlGroup::Eigen => {
@@ -507,13 +528,23 @@ pub(crate) fn solver_numeric_input_system(
             SolverControlGroup::Dynamic => SolverField::DynamicSubsteps.active(&setup.solver),
             SolverControlGroup::NonlinearSteps => {
                 let steps = &setup.solver.nonlinear_steps;
-                let visible =
-                    setup.solver.analysis_type == AnalysisType::NlStatic && !steps.is_empty();
+                let inactive = !setup.solver.has_visco_step()
+                    && setup.materials.iter().any(|m| m.time_dependent.is_some());
+                let visible = setup.solver.analysis_type == AnalysisType::NlStatic
+                    && (!steps.is_empty() || inactive);
                 if visible
                     && let Some(mut text) = summary
                     && (setup.is_changed() || text.0.is_empty())
                 {
-                    text.set_if_neq(Text::new(nonlinear_steps_summary(steps)));
+                    let mut message = if steps.is_empty() {
+                        String::new()
+                    } else {
+                        nonlinear_steps_summary(steps)
+                    };
+                    if inactive {
+                        message.push_str("\nSTATIC: no time evolution for creep or viscoelasticity. VISCO changes loading and may require different increments.");
+                    }
+                    text.set_if_neq(Text::new(message));
                 }
                 visible
             }
@@ -608,6 +639,20 @@ pub(crate) fn solver_numeric_input_system(
 fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
     match field {
         SolverField::Substeps => settings.substeps.to_string(),
+        SolverField::StepIncrement => format_optional_real(
+            settings
+                .nonlinear_steps
+                .first()
+                .and_then(|s| s.time)
+                .map(|t| t.increment),
+        ),
+        SolverField::StepDuration => format_optional_real(
+            settings
+                .nonlinear_steps
+                .first()
+                .and_then(|s| s.time)
+                .map(|t| t.duration),
+        ),
         SolverField::ContactAugmentationIterations => {
             format_optional_count(settings.contact_augmentation_iterations)
         }
@@ -704,6 +749,9 @@ fn nonlinear_steps_summary(steps: &[NonlinearStep]) -> String {
             .convergence
             .map_or_else(|| "default".into(), |v| format!("{v:e}"));
         let _ = write!(text, "\nStep {}", index + 1);
+        if step.visco {
+            text.push_str(" | TYPE=VISCO");
+        }
         if steps.len() > 1 {
             let _ = write!(
                 text,
@@ -781,7 +829,14 @@ fn parse_solver_value(field: SolverField, text: &str) -> Result<ParsedSolverValu
     {
         return Err("tolerance must be finite and positive".into());
     }
-    if matches!(field, SolverField::DynamicIncrement | SolverField::NewmarkBeta) && value <= 0.0 {
+    if matches!(
+        field,
+        SolverField::DynamicIncrement
+            | SolverField::NewmarkBeta
+            | SolverField::StepIncrement
+            | SolverField::StepDuration
+    ) && value <= 0.0
+    {
         return Err("enter a finite positive number".into());
     }
     Ok(if optional {
@@ -797,6 +852,20 @@ fn apply_solver_value(
     value: ParsedSolverValue,
 ) {
     match (field, value) {
+        (
+            SolverField::StepIncrement | SolverField::StepDuration,
+            ParsedSolverValue::Double(value),
+        ) => {
+            if let [step] = settings.nonlinear_steps.as_mut_slice()
+                && let Some(time) = &mut step.time
+            {
+                if field == SolverField::StepIncrement {
+                    time.increment = value;
+                } else {
+                    time.duration = value;
+                }
+            }
+        }
         (SolverField::Substeps, ParsedSolverValue::Integer(value)) => {
             settings.substeps = value;
             if let [step] = settings.nonlinear_steps.as_mut_slice() {
@@ -887,6 +956,41 @@ fn apply_solver_value(
 mod tests {
     use super::*;
     use bevy::{asset::AssetPlugin, scene::ScenePlugin};
+
+    #[test]
+    fn visco_step_edits_time_without_inventing_a_substep_count() {
+        let mut settings = SolverSettings::default();
+        settings.analysis_type = AnalysisType::NlStatic;
+        settings.nonlinear_steps.push(NonlinearStep {
+            visco: true,
+            time: Some(fem_core::NonlinearStepTime {
+                increment: 0.2,
+                duration: 2.0,
+            }),
+            substeps: None,
+            max_iterations: None,
+            convergence: None,
+            groups: Vec::new(),
+        });
+        assert!(!SolverField::Substeps.active(&settings));
+        for (field, text) in [
+            (SolverField::StepIncrement, "0.125"),
+            (SolverField::StepDuration, "3"),
+        ] {
+            assert!(field.active(&settings));
+            assert!(parse_solver_value(field, "0").is_err());
+            apply_solver_value(
+                &mut settings,
+                field,
+                parse_solver_value(field, text).unwrap(),
+            );
+        }
+        let step = &settings.nonlinear_steps[0];
+        assert_eq!(step.time.unwrap().increment, 0.125);
+        assert_eq!(step.time.unwrap().duration, 3.0);
+        assert!(step.visco && step.substeps.is_none());
+        assert!(nonlinear_steps_summary(&settings.nonlinear_steps).contains("TYPE=VISCO"));
+    }
 
     #[test]
     fn solver_value_parser_enforces_integer_and_positive_domains() {
@@ -1048,6 +1152,7 @@ mod tests {
     fn tolerances_round_trip_without_display_rounding() {
         let mut settings = fem_core::SolverSettings::default();
         settings.nonlinear_steps.push(NonlinearStep {
+            visco: false,
             time: None,
             substeps: None,
             max_iterations: None,

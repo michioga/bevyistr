@@ -62,7 +62,7 @@ pub(crate) fn update_import_warning(
         let count = setup.import_issues.len();
         let entry_label = if count == 1 { "entry" } else { "entries" };
         text.set_if_neq(Text::new(format!(
-            "Input re-export blocked: {count} {entry_label}.\nSettings not preserved by bevyistr.\n{viewing}\nExport / Run blocked. {details}"
+            "Input re-export blocked: {count} {entry_label}.\nSettings not preserved by bevyistr.\n{viewing}\nExport / Run blocked for edits. Try Run Original Project. {details}"
         )));
     }
 }
@@ -214,7 +214,9 @@ pub(crate) fn update_analysis_setup_stats_text(
         if setup.import_issues.is_empty() {
             text.0.clear();
         } else {
-            let mut message = String::from("INPUT RE-EXPORT DETAILS\nExport / Run is blocked to prevent settings loss.\n");
+            let mut message = String::from(
+                "INPUT RE-EXPORT DETAILS\nExport / Run is blocked to prevent settings loss. Run Original Project uses the unedited files.\n",
+            );
             for issue in &setup.import_issues {
                 message.push_str(&format!("\n{issue}\n"));
             }

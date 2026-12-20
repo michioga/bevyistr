@@ -2,8 +2,8 @@
 //! Uses !ELASTIC / !DENSITY as confirmed from tutorial files.
 use fem_core::{
     AnalysisSetup, AnalysisType, BoundaryCondition, ContactPair, ContactType, DistributedLoad,
-    DistributedLoadKind, DistributedLoadTarget, DynamicStep, FemMaterial, MisesPlasticity,
-    NodalLoad, NonlinearStep, RotationCenter, StepGroup,
+    DistributedLoadKind, DistributedLoadTarget, DynamicStep, FemMaterial, NodalLoad, NonlinearStep,
+    Plasticity, RotationCenter, StepGroup,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -59,9 +59,36 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         .map(ToString::to_string)
         .collect();
     for material in &setup.materials {
-        if let Some(plasticity) = &material.plasticity {
+        if let Some(law) = material.hyperelastic {
             let name = &material.name;
-            if let Err(reason) = plasticity.validate() {
+            if let Err(reason) = law.validate() {
+                blockers.push(format!("Material {name}: {reason}"));
+            }
+            if material.is_fluid()
+                || material.plasticity.is_some()
+                || material.young_modulus.is_some()
+                || material.poisson_ratio.is_some()
+            {
+                blockers.push(format!(
+                    "Material {name}: conflicting hyperelastic and other material properties"
+                ));
+            }
+            if setup.solver.analysis_type != AnalysisType::NlStatic {
+                blockers.push(format!(
+                    "Material {name}: hyperelastic export requires nonlinear static analysis"
+                ));
+            }
+        }
+        if material.plasticity.is_some() || material.time_dependent.is_some() {
+            let name = &material.name;
+            let (kind, validation) = match (&material.plasticity, &material.time_dependent) {
+                (Some(law), None) => ("plasticity", law.validate()),
+                (None, Some(law)) if material.hyperelastic.is_none() => {
+                    ("time-dependent behavior", law.validate())
+                }
+                _ => ("material law", Err("conflicting constitutive laws")),
+            };
+            if let Err(reason) = validation {
                 blockers.push(format!("Material {name}: {reason}"));
             }
             if material.is_fluid()
@@ -73,12 +100,12 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                     .is_none_or(|nu| !nu.is_finite() || nu <= -1.0 || nu >= 0.5)
             {
                 blockers.push(format!(
-                    "Material {name}: plasticity requires valid isotropic elastic properties"
+                    "Material {name}: {kind} requires valid isotropic elastic properties"
                 ));
             }
             if setup.solver.analysis_type != AnalysisType::NlStatic {
                 blockers.push(format!(
-                    "Material {name}: plasticity requires nonlinear static analysis"
+                    "Material {name}: {kind} requires nonlinear static analysis"
                 ));
             }
         }
@@ -137,6 +164,18 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         blockers.push(format!("Linear solver: {reason}"));
     }
     for load in &setup.distributed_loads {
+        if let DistributedLoadTarget::SurfaceGroup { name, faces } = &load.target
+            && (load.kind != DistributedLoadKind::Pressure
+                || faces.is_empty()
+                || !load.value.is_finite()
+                || name.trim().is_empty()
+                || name.contains([',', '\r', '\n', '!', '#']))
+        {
+            blockers.push(format!(
+                "DLOAD {}: invalid surface group pressure",
+                load.name
+            ));
+        }
         if load.kind == DistributedLoadKind::Pressure
             && matches!(load.target, DistributedLoadTarget::Elements(_))
         {
@@ -243,6 +282,12 @@ pub(crate) fn step_contact_blockers(
                         index + 1
                     ));
                 }
+            }
+            if step.visco && step.time.is_none() && step.substeps.is_none() {
+                blockers.push(format!(
+                    "STEP {}: VISCO needs SUBSTEPS or DTIME and ETIME",
+                    index + 1
+                ));
             }
             if step
                 .substeps
@@ -357,8 +402,15 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     } else if s.analysis_type == AnalysisType::NlStatic {
         writeln!(
             o,
-            "!STEP, SUBSTEPS={}, MAXITER={}, CONVERG={:.8e}",
-            s.substeps, s.nonlinear_max_iterations, s.nonlinear_convergence_tol
+            "!STEP, {}SUBSTEPS={}, MAXITER={}, CONVERG={:.8e}",
+            if s.generated_step_visco {
+                "TYPE=VISCO, "
+            } else {
+                ""
+            },
+            s.substeps,
+            s.nonlinear_max_iterations,
+            s.nonlinear_convergence_tol
         )
         .unwrap();
         if !setup.boundary_conditions.is_empty() {
@@ -623,7 +675,11 @@ fn write_dynamic_step(out: &mut String, step: &DynamicStep) {
 }
 
 fn write_nonlinear_step(out: &mut String, step: &NonlinearStep) {
-    write!(out, "!STEP, INC_TYPE=FIXED").unwrap();
+    if step.visco {
+        write!(out, "!STEP, TYPE=VISCO, INC_TYPE=FIXED").unwrap();
+    } else {
+        write!(out, "!STEP, INC_TYPE=FIXED").unwrap();
+    }
     if let Some(substeps) = step.substeps {
         write!(out, ", SUBSTEPS={substeps}").unwrap();
     }
@@ -732,10 +788,18 @@ fn write_dynamic(output: &mut String, settings: &fem_core::DynamicSettings) {
 }
 
 fn write_material(o: &mut String, mat: &FemMaterial) {
-    // Nine significant decimal digits round-trip every finite f32. In
-    // particular, fixed-point six-decimal nu formatting can turn 5e-8 into 0.
+    // Shortest round-tripping decimals avoid exposing f32 rounding noise
+    // to the double-precision solver (e.g. nu = 0.2, not 0.200000003).
     writeln!(o, "!MATERIAL, NAME={}", mat.name).unwrap();
-    if let Some(mu) = mat.dynamic_viscosity {
+    if let Some(law) = mat.hyperelastic {
+        let [a, b, d] = law.coefficients();
+        writeln!(
+            o,
+            "!HYPERELASTIC, TYPE={}\n {a:e}, {b:e}, {d:e}",
+            law.keyword()
+        )
+        .unwrap();
+    } else if let Some(mu) = mat.dynamic_viscosity {
         writeln!(o, "!FLUID, TYPE=INCOMP_NEWTONIAN\n {mu:.8e}").unwrap();
     } else if mat.young_modulus.is_some() || mat.poisson_ratio.is_some() {
         writeln!(o, "!ELASTIC").unwrap();
@@ -743,22 +807,52 @@ fn write_material(o: &mut String, mat: &FemMaterial) {
             o,
             " {}, {}, 0.0",
             mat.young_modulus
-                .map(|v| format!("{v:.8e}"))
+                .map(|v| format!("{v:e}"))
                 .unwrap_or_default(),
             mat.poisson_ratio
-                .map(|v| format!("{v:.8e}"))
+                .map(|v| format!("{v:e}"))
                 .unwrap_or_default(),
         )
         .unwrap();
     }
+    match &mat.time_dependent {
+        Some(fem_core::TimeDependentLaw::Viscoelastic(terms)) => {
+            writeln!(o, "!VISCOELASTIC").unwrap();
+            for term in terms {
+                writeln!(o, " {:e}, {:e}", term.fraction, term.relaxation_time).unwrap();
+            }
+        }
+        Some(fem_core::TimeDependentLaw::Norton { a, n, m }) => {
+            writeln!(o, "!CREEP, TYPE=NORTON\n {a:e}, {n:e}, {m:e}").unwrap();
+        }
+        None => {}
+    }
     match &mat.plasticity {
-        Some(MisesPlasticity::Bilinear {
+        Some(Plasticity::DruckerPrager {
+            cohesion,
+            friction_deg,
+            hardening_modulus,
+            dilation_deg,
+        }) => {
+            writeln!(o, "!PLASTIC, YIELD=DRUCKER-PRAGER, HARDEN=BILINEAR").unwrap();
+            write!(o, " {cohesion:e}, {friction_deg:e}").unwrap();
+            if let Some(h) = hardening_modulus {
+                write!(o, ", {h:e}").unwrap();
+            } else if dilation_deg.is_some() {
+                write!(o, ",").unwrap();
+            }
+            if let Some(psi) = dilation_deg {
+                write!(o, ", {psi:e}").unwrap();
+            }
+            writeln!(o).unwrap();
+        }
+        Some(Plasticity::Bilinear {
             initial_yield_stress,
             hardening_modulus,
         }) => {
             writeln!(o, "!PLASTIC, YIELD=MISES, HARDEN=BILINEAR\n {initial_yield_stress:e}, {hardening_modulus:e}").unwrap();
         }
-        Some(MisesPlasticity::Multilinear(points)) => {
+        Some(Plasticity::Multilinear(points)) => {
             writeln!(o, "!PLASTIC, YIELD=MISES, HARDEN=MULTILINEAR").unwrap();
             for point in points {
                 writeln!(o, " {:e}, {:e}", point.yield_stress, point.plastic_strain).unwrap();
@@ -835,6 +929,9 @@ fn write_cload(o: &mut String, load: &NodalLoad) {
 }
 fn write_dload(o: &mut String, dl: &DistributedLoad) {
     match (dl.kind, &dl.target) {
+        (DistributedLoadKind::Pressure, DistributedLoadTarget::SurfaceGroup { name, .. }) => {
+            writeln!(o, " {name},S,{:e}", dl.value).unwrap();
+        }
         // Pressure: one line per element, using that element's own picked
         // local face (P1..P6) — different elements in the same named load
         // can (and often do) have the surface on a different local face,
@@ -881,6 +978,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drucker_prager_optional_fields_and_surface_pressure_targets_round_trip() {
+        let mesh = crate::parse_mesh_str(concat!(
+            "!NODE\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n",
+            "!ELEMENT,TYPE=341\n1,1,2,3,4\n",
+            "!SGROUP,SGRP=DL0\n1,1\n1,3\n!EGROUP,EGRP=DL0\n1\n"
+        ))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("can.cnt");
+        let source = concat!(
+            "!SOLUTION,TYPE=NLSTATIC\n!MATERIAL,NAME=M1\n!ELASTIC\n24000,0.2\n",
+            "!PLASTIC,YIELD=DRUCKER-PRAGER\n500,20,,0\n",
+            "!DLOAD,GRPID=1\ndl0,S,5.0D-1\n!STEP,SUBSTEPS=10\nLOAD,1\n!END\n"
+        );
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            crate::load_cnt_file(&path, &mesh, 0).unwrap()
+        };
+        let mut setup = AnalysisSetup::default();
+        read(source).merge_into(&mut setup);
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        assert!(
+            matches!(&setup.distributed_loads[0].target, DistributedLoadTarget::SurfaceGroup { name, faces }
+            if name == "DL0" && faces.len() == 2)
+        );
+        assert_eq!(
+            setup.materials[0].plasticity,
+            Some(Plasticity::DruckerPrager {
+                cohesion: 500.0,
+                friction_deg: 20.0,
+                hardening_modulus: None,
+                dilation_deg: Some(0.0),
+            })
+        );
+        write_cnt_file(&path, &setup).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("DL0,S,5e-1"));
+        assert!(text.contains("2.4e4, 2e-1, 0.0"));
+        let reload = read(&text);
+        assert!(
+            reload.import_issues.is_empty(),
+            "{:?}",
+            reload.import_issues
+        );
+        assert_eq!(reload.materials, setup.materials);
+        assert_eq!(
+            reload.distributed_loads[0].target,
+            setup.distributed_loads[0].target
+        );
+        for invalid in [
+            "500,,1,2",
+            "500,20,1,2,3",
+            "500,90",
+            "500,20,NaN",
+            "500,20\n1,2",
+            "500,20,0,-5",
+        ] {
+            assert!(
+                !read(&source.replace("500,20,,0", invalid))
+                    .import_issues
+                    .is_empty(),
+                "{invalid}"
+            );
+        }
+        for bad in [
+            "MISSING,S,1",
+            "1,S,1",
+            "DL0,S,",
+            "DL0,S,inf",
+            "DL0,S,1e-100",
+            "DL0,S,1,2",
+        ] {
+            assert!(
+                !read(&source.replace("dl0,S,5.0D-1", bad))
+                    .import_issues
+                    .is_empty(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn material_constants_round_trip_at_stored_precision() {
         let mut setup = AnalysisSetup::default();
         setup.add_material("EXACT", Some(215_123.45), Some(5.0e-8), Some(1.2345679e-28));
@@ -897,6 +1076,77 @@ mod tests {
         let loaded = crate::load_cnt_file(&path, &fem_core::FemMesh::demo_hex8(), 0);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(loaded.unwrap().materials, setup.materials);
+    }
+
+    #[test]
+    fn hyperelastic_cards_preserve_density_and_reject_lossy_exports() {
+        let mesh = fem_core::FemMesh::demo_hex8();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("law.cnt");
+        let card = "!HYPERELASTIC, TYPE=MOONEY-RIVLIN\n1.486D-1,0.4849,0.0789";
+        let read = |body: &str| {
+            std::fs::write(&path, format!("!SOLUTION,TYPE=NLSTATIC\n{body}\n!END\n")).unwrap();
+            crate::load_cnt_file(&path, &mesh, 0).unwrap()
+        };
+        let mut setup = AnalysisSetup::default();
+        read(&format!("!MATERIAL,NAME=A\n{card}\n!DENSITY\n1.25")).merge_into(&mut setup);
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        assert_eq!(setup.materials[0].density, Some(1.25));
+        write_cnt_file(&path, &setup).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("!ELASTIC"));
+        assert_eq!(
+            crate::load_cnt_file(&path, &mesh, 0).unwrap().materials,
+            setup.materials
+        );
+        setup.solver.analysis_type = AnalysisType::Static;
+        assert!(write_cnt_file(&path, &setup).is_err());
+        setup.solver.analysis_type = AnalysisType::NlStatic;
+        setup.materials[0].young_modulus = Some(100.0);
+        assert!(write_cnt_file(&path, &setup).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert!(!read(card).import_issues.is_empty());
+        for invalid in [
+            "1,,3",
+            "1,2,3,4",
+            "1,2,3\n4,5,6",
+            "1,2,0",
+            "NaN,1,2",
+            "1,inf,3",
+            "1e-999,2,3",
+            "1,-1,2",
+            "1,2,3\n!ELASTIC\n100,0.3",
+            "1,2,3\n!PLASTIC\n1,0",
+            "1,2,3\n!HYPERELASTIC,TYPE=ARRUDA-BOYCE\n1,2,3",
+        ] {
+            let body = format!("!MATERIAL,NAME=A\n!HYPERELASTIC,TYPE=MOONEY-RIVLIN\n{invalid}");
+            assert!(!read(&body).import_issues.is_empty(), "{body}");
+        }
+        for params in ["0,1,2", "1,0,2", "1,1,-1"] {
+            assert!(
+                !read(&format!(
+                    "!MATERIAL,NAME=A
+!HYPERELASTIC,TYPE=ARRUDA-BOYCE
+{params}"
+                ))
+                .import_issues
+                .is_empty()
+            );
+        }
+        for kind in [
+            "NEOHOOKE",
+            "USER",
+            "ARRUDA-BOYCE,DEPENDENCIES=1",
+            "MOONEY-RIVLIN-ANISO",
+        ] {
+            assert!(
+                !read(&format!(
+                    "!MATERIAL,NAME=A\n!HYPERELASTIC,TYPE={kind}\n1,2,3"
+                ))
+                .import_issues
+                .is_empty()
+            );
+        }
     }
 
     #[test]
@@ -928,12 +1178,12 @@ mod tests {
         };
         assert_eq!(curve.density, Some(7.85e-9));
         assert!(
-            matches!(&curve.plasticity, Some(MisesPlasticity::Multilinear(points))
+            matches!(&curve.plasticity, Some(Plasticity::Multilinear(points))
             if points.len() == 3 && points[0].yield_stress == 450.000000000001)
         );
         assert_eq!(
             perfect.plasticity,
-            Some(MisesPlasticity::Bilinear {
+            Some(Plasticity::Bilinear {
                 initial_yield_stress: 450.0,
                 hardening_modulus: 0.0,
             })

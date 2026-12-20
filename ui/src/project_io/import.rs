@@ -113,6 +113,7 @@ pub(crate) fn queue_project_input(
     };
     run_state.clear_export_target();
     run_state.use_project_launch(distributed, partition.as_ref().map(|p| p.domains.get()));
+    run_state.remember_original(ctrl_path, &content, partition.as_ref(), &mesh_path, version);
     load_status.loading(mesh_path.clone());
     request.request(mesh_path);
     pending_cnt.request(cnt_path, 0, version);
@@ -176,6 +177,7 @@ pub(crate) fn apply_pending_cnt_system(
     version: Res<FemModelVersion>,
     mut pending_cnt: ResMut<fem_core::PendingCntLoad>,
     mut setup: ResMut<fem_core::AnalysisSetup>,
+    run: Option<ResMut<FrontistrRunState>>,
 ) {
     if pending_cnt.path.is_none() {
         return;
@@ -191,6 +193,7 @@ pub(crate) fn apply_pending_cnt_system(
         return;
     };
 
+    let project = pending_cnt.project_control.is_some();
     if let Some(import) = pending_cnt.project_control.take() {
         setup.frontistr_control = import.control;
         setup.frontistr_partition = import.partition;
@@ -198,6 +201,9 @@ pub(crate) fn apply_pending_cnt_system(
     }
     match hecmw::load_cnt_file(&path, mesh, mesh_index) {
         Ok(data) => {
+            if project && let Some(mut run) = run {
+                run.original_loaded(version.value, &data);
+            }
             let counts = (
                 data.boundary_conditions.len(),
                 data.boundary_conditions

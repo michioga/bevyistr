@@ -437,3 +437,78 @@ fn invalid_authoring_values_are_rejected_by_preflight() {
             .contains("Linear solver")
     );
 }
+
+#[test]
+fn time_dependent_materials_preserve_coefficients_and_distinct_step_types() {
+    let text = concat!(
+        "!SOLUTION,TYPE=NLSTATIC\n!STEP,TYPE=VISCO,CONVERG=1e-5\n0.2,2\nBOUNDARY,1\n",
+        "!STEP,SUBSTEPS=5\nBOUNDARY,1\n!BOUNDARY,GRPID=1\n1,1,3,0\n",
+        "!MATERIAL,NAME=V\n!ELASTIC\n206900,0.29\n!VISCOELASTIC\n0.25,1\n0.125,2.0000000000001\n",
+        "!DENSITY\n1.5\n!MATERIAL,NAME=C\n!ELASTIC\n206900,0.29\n!CREEP,TYPE=NORTON\n1D-10,5,0\n!END\n"
+    );
+    let data = parsed(text);
+    assert!(data.import_issues.is_empty(), "{:?}", data.import_issues);
+    let mut setup = AnalysisSetup::default();
+    data.merge_into(&mut setup);
+    let steps = &setup.solver.nonlinear_steps;
+    assert!(steps[0].visco && !steps[1].visco);
+    assert_eq!(steps[0].time.unwrap().duration, 2.0);
+    assert_eq!(steps[1].substeps, Some(5));
+    assert_eq!(setup.materials[0].density, Some(1.5));
+    assert!(
+        matches!(&setup.materials[0].time_dependent, Some(fem_core::TimeDependentLaw::Viscoelastic(terms))
+        if terms.len()==2 && terms[1].relaxation_time==2.0000000000001)
+    );
+    assert_eq!(
+        setup.materials[1].time_dependent,
+        Some(fem_core::TimeDependentLaw::Norton {
+            a: 1e-10,
+            n: 5.0,
+            m: 0.0
+        })
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("time.cnt");
+    crate::write_cnt_file(&file, &setup).unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved.matches("TYPE=VISCO,").count(), 1);
+    let after = parsed(&saved);
+    assert!(after.import_issues.is_empty(), "{:?}", after.import_issues);
+    assert_eq!(after.materials, setup.materials);
+    assert_eq!(after.solver.unwrap().nonlinear_steps, *steps);
+    setup.solver.nonlinear_steps[0].time = None;
+    assert!(crate::write_cnt_file(&file, &setup).is_err());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+}
+
+#[test]
+fn time_dependent_materials_block_invalid_or_unrepresentable_cards() {
+    let text = "!SOLUTION,TYPE=NLSTATIC\n!MATERIAL,NAME=M\n!ELASTIC\n1000,0.3\n";
+    for card in [
+        "!VISCOELASTIC\n1,0",
+        "!VISCOELASTIC\n0.5,1,2",
+        "!VISCOELASTIC\n0.6,1\n0.7,2",
+        "!VISCOELASTIC,DEPENDENCIES=1\n0.5,1,20",
+        "!VISCOELASTIC,INFINITESIMAL\n0.5,1",
+        "!VISCOELASTIC\n0.5,1\n!CREEP\n1e-10,5,0",
+        "!VISCOELASTIC\n0.5,1\n!PLASTIC\n100,0",
+        "!PLASTIC\n100,0\n!CREEP\n1e-10,5,0",
+        "!CREEP,TYPE=USER\n1,2,3",
+        "!CREEP\n1,2",
+        "!CREEP\n1,2,0,5",
+        "!CREEP\n1,2,0\n1,3,0",
+        "!CREEP\n1,2,-1",
+        "!CREEP\n1,2,1e-900",
+        "!CREEP\n1,NaN,0",
+        "!CREEP\n1,2,0\n!CREEP\n1,2,0",
+        "!MATERIAL,NAME=N\n!VISCOELASTIC\n0.5,1",
+        "!STEP,TYPE=VISCO,INC_TYPE=AUTO\n0.1,1",
+    ] {
+        assert!(
+            !parsed(&format!("{text}{card}\n!END"))
+                .import_issues
+                .is_empty(),
+            "{card}"
+        );
+    }
+}

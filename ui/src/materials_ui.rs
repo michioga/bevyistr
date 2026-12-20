@@ -525,6 +525,24 @@ pub(crate) fn setup_entry_row(
 fn format_material_line(material: &fem_core::FemMaterial) -> String {
     let mut parts = Vec::new();
 
+    if let Some(law) = material.hyperelastic {
+        parts.push(law.keyword().to_owned());
+    }
+    if matches!(
+        material.plasticity,
+        Some(fem_core::Plasticity::DruckerPrager { .. })
+    ) {
+        parts.push("Drucker-Prager".to_owned());
+    }
+    if let Some(law) = &material.time_dependent {
+        parts.push(
+            match law {
+                fem_core::TimeDependentLaw::Viscoelastic(_) => "Viscoelastic",
+                fem_core::TimeDependentLaw::Norton { .. } => "Norton creep",
+            }
+            .to_owned(),
+        );
+    }
     if let Some(young) = material.young_modulus {
         parts.push(format!("E={young:.3e}"));
     }

@@ -22,7 +22,7 @@ pub(crate) struct RunResultSource {
     pub(crate) model_version: u64,
     directory: PathBuf,
     result_header: String,
-    mesh_file: PathBuf,
+    pub(crate) mesh_file: PathBuf,
     ranks: u16,
     subdirectory_limit: Option<u32>,
     before: Snapshot,

@@ -53,14 +53,22 @@ pub(super) fn parse_nonlinear(
     header: &KeywordHeader,
     rows: &[&str],
 ) -> Result<NonlinearStep, &'static str> {
-    for (key, allowed) in [("TYPE", "STATIC"), ("INC_TYPE", "FIXED")] {
-        if header
-            .params
-            .get(key)
-            .is_some_and(|v| !v.eq_ignore_ascii_case(allowed))
-        {
-            return Err("Nonlinear static STEP requires TYPE=STATIC and INC_TYPE=FIXED");
-        }
+    let visco = match header
+        .params
+        .get("TYPE")
+        .map(|v| v.to_ascii_uppercase())
+        .as_deref()
+    {
+        None | Some("STATIC") => false,
+        Some("VISCO") => true,
+        _ => return Err("Nonlinear STEP requires TYPE=STATIC or VISCO"),
+    };
+    if header
+        .params
+        .get("INC_TYPE")
+        .is_some_and(|v| !v.eq_ignore_ascii_case("FIXED"))
+    {
+        return Err("Nonlinear STEP requires INC_TYPE=FIXED");
     }
     let count = |key| {
         header
@@ -90,10 +98,15 @@ pub(super) fn parse_nonlinear(
         });
         remaining = rest;
     }
+    let substeps = count("SUBSTEPS")?;
+    if visco && time.is_none() && substeps.is_none() {
+        return Err("VISCO STEP needs SUBSTEPS or a DTIME, ETIME row");
+    }
     let groups = parse_groups(remaining, true)?;
     Ok(NonlinearStep {
+        visco,
         time,
-        substeps: count("SUBSTEPS")?,
+        substeps,
         max_iterations: count("MAXITER")?,
         convergence,
         groups,

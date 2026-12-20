@@ -14,3 +14,11 @@
 モデル、材料定数、荷重の単位系は整合させる必要があります。アプリは既存メッシュの単位を推測して変換しません。
 
 解析設定の変更はCtrl＋Z／Ctrl＋Yで取り消し・やり直しできます。細かな条件別の操作例と撮影素材は今後追加します。
+
+## 面グループの圧力
+
+MSHの `!SGROUP` を参照する `!DLOAD` の `S` は、その面グループ全体に作用する圧力です。**Open Project** で読み込むと、**BC / Loads** の一覧に `[DLoad S]`、面グループ名、面数、荷重の `GRPID` が表示されます。スクロールして対象の **Pressure** 欄を選び、数値を入力してEnterで確定します。Escで編集を取り消せます。
+
+[例題06](materials.md#drucker-pragerの弾塑性)の初期値は `DL0` が1、`DL1` が1、`DL2` が0.5です。いずれも `GRPID=1` で、`!STEP` の `LOAD, 1` により有効になります。各面を再選択する必要はありません。対象の面グループが消失、重複、変更された場合は、作用先を確認できるまで再出力が止まります。
+
+[FrontISTRの `!DLOAD` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dload.html)

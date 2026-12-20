@@ -12,8 +12,7 @@ use crate::bc_loads_ui::{
 use crate::face_editor::{
     FaceEditor, FaceEditorAnchor, FaceEditorText, selected_face_parts, spawn_face_editor_text,
 };
-use crate::layout::ChildSceneExt;
-use crate::layout::UiInputCapture;
+use crate::layout::{ChildSceneExt, SidebarPage, UiInputCapture};
 use crate::measurement::{editable_value, format_measurement, parse_measurement};
 use crate::setup_checklist::{ChecklistAnchor, ChecklistItem};
 use crate::slider::{SliderId, SliderState, SliderTrack};
@@ -553,6 +552,14 @@ fn wide_value_row(parent: &mut ChildSpawnerCommands, label: &'static str, field:
 }
 
 fn numeric_input(parent: &mut ChildSpawnerCommands, field: EngineeringField) {
+    numeric_input_with_marker(parent, EngineeringValueInput(field), "0");
+}
+
+fn numeric_input_with_marker(
+    parent: &mut ChildSpawnerCommands,
+    marker: impl Component,
+    initial: &str,
+) {
     parent
         .spawn_scene(bsn! {
             Node {
@@ -574,7 +581,7 @@ fn numeric_input(parent: &mut ChildSpawnerCommands, field: EngineeringField) {
                 visible_width: Some(10.0),
                 max_characters: Some(32),
                 allow_newlines: false,
-                ..EditableText::new("0")
+                ..EditableText::new(initial)
             },
             EditableTextFilter::new(|character| {
                 character.is_ascii_digit() || matches!(character, '+' | '-' | '.' | 'e' | 'E')
@@ -590,8 +597,93 @@ fn numeric_input(parent: &mut ChildSpawnerCommands, field: EngineeringField) {
             },
             SelectAllOnFocus,
             UiInputCapture,
-            EngineeringValueInput(field),
+            marker,
         ));
+}
+
+#[derive(Component)]
+pub(crate) struct GroupPressureInput(usize);
+
+pub(crate) fn group_pressure_input(parent: &mut ChildSpawnerCommands, index: usize, value: f32) {
+    parent
+        .spawn_scene(bsn! {
+            Node { column_gap: px(6.0), align_items: AlignItems::Center }
+        })
+        .with_children(|row| {
+            row.spawn_scene(bsn! {
+                Text::new("Pressure (Enter to apply)")
+                TextFont { font_size: FontSize::Px(10.0) }
+                TextColor(TEXT_MUTED)
+            });
+            numeric_input_with_marker(row, GroupPressureInput(index), &value.to_string());
+        });
+}
+
+/// The list is rebuilt on every setup change. Never commit a draft to a
+/// different load if the collection was replaced or reordered in this frame.
+pub(crate) fn edit_group_pressure(
+    page: Res<SidebarPage>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut focus: ResMut<InputFocus>,
+    mut keyboard: ResMut<UiKeyboardState>,
+    mut setup: ResMut<fem_core::AnalysisSetup>,
+    mut inputs: Query<(
+        Entity,
+        &GroupPressureInput,
+        &mut EditableText,
+        &mut BorderColor,
+    )>,
+) {
+    for (entity, field, mut input, mut border) in &mut inputs {
+        let focused = focus.get() == Some(entity);
+        if !focused && !focus.is_changed() {
+            continue;
+        }
+        let Some(load) = setup.distributed_loads.get(field.0) else {
+            continue;
+        };
+        if focused
+            && *page == SidebarPage::Loads
+            && !setup.is_changed()
+            && !keys.just_pressed(KeyCode::Escape)
+        {
+            keyboard.text_editing = true;
+            let text = editable_value(&input);
+            let value = parse_measurement(&text).ok().filter(|v| {
+                *v != 0.0
+                    || !text
+                        .split(['e', 'E'])
+                        .next()
+                        .unwrap_or_default()
+                        .bytes()
+                        .any(|b| matches!(b, b'1'..=b'9'))
+            });
+            let Some(value) = value else {
+                border.set_if_neq(BorderColor::all(INPUT_ERROR_BORDER));
+                continue;
+            };
+            border.set_if_neq(BorderColor::all(INPUT_FOCUS_BORDER));
+            if !keys.just_pressed(KeyCode::Enter)
+                || input.is_composing()
+                || input.pending_paste.is_some()
+            {
+                continue;
+            }
+            if value != load.value {
+                setup.distributed_loads[field.0].value = value;
+            }
+        }
+        let saved = setup.distributed_loads[field.0].value.to_string();
+        if editable_value(&input) != saved {
+            input.editor_mut().set_text(&saved);
+            input.queue_edit(bevy::text::TextEdit::TextEnd(false));
+        }
+        if focused {
+            focus.clear();
+            keyboard.text_editing = true;
+        }
+        border.set_if_neq(BorderColor::all(INPUT_BORDER));
+    }
 }
 
 fn apply_button(
@@ -1074,6 +1166,86 @@ fn constraint_nodes_by_mesh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_surface_pressure_preserves_other_groups_and_step() {
+        use crate::bc_loads_ui::{BoundaryLoadsListContainer, rebuild_boundary_loads_list};
+        use fem_core::{AnalysisSetup, ElementFaceRef, ElementId, FemSurfaceSet, LocalFaceId};
+        let mut mesh = fem_core::FemMesh::demo_hex8();
+        for i in 0..3 {
+            mesh.surface_sets.push(FemSurfaceSet {
+                name: format!("DL{i}"),
+                surfaces: vec![ElementFaceRef::new(ElementId(1), LocalFaceId(i + 1))],
+            });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pressure.cnt");
+        std::fs::write(
+            &path,
+            concat!(
+                "!SOLUTION,TYPE=NLSTATIC\n!DLOAD,GRPID=1\nDL0,S,1\nDL1,S,1\nDL2,S,0.5\n",
+                "!STEP,SUBSTEPS=10\nLOAD,1\n!END\n"
+            ),
+        )
+        .unwrap();
+        let mut setup = AnalysisSetup::default();
+        hecmw::load_cnt_file(&path, &mesh, 0)
+            .unwrap()
+            .merge_into(&mut setup);
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        let mut expected = setup.distributed_loads.clone();
+        expected[2].value = 0.75;
+        let mut app = App::new();
+        crate::widget_test_input::enable_bsn(&mut app);
+        app.insert_resource(setup)
+            .insert_resource(SidebarPage::Loads)
+            .init_resource::<InputFocus>()
+            .init_resource::<UiKeyboardState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(
+                Update,
+                (edit_group_pressure, rebuild_boundary_loads_list).chain(),
+            );
+        app.world_mut()
+            .spawn((Node::default(), BoundaryLoadsListContainer));
+        app.update();
+        let input = app
+            .world_mut()
+            .query::<(Entity, &GroupPressureInput)>()
+            .iter(app.world())
+            .find_map(|(id, field)| (field.0 == 2).then_some(id))
+            .unwrap();
+        for (draft, key, value) in [
+            ("1e-100", KeyCode::Enter, 0.5),
+            ("2", KeyCode::Escape, 0.5),
+            ("0.75", KeyCode::Enter, 0.75),
+        ] {
+            let world = app.world_mut();
+            world
+                .resource_mut::<InputFocus>()
+                .set(input, bevy::input_focus::FocusCause::Navigated);
+            world
+                .get_mut::<EditableText>(input)
+                .unwrap()
+                .editor_mut()
+                .set_text(draft);
+            world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .reset_all();
+            assert_eq!(
+                app.world().resource::<AnalysisSetup>().distributed_loads[2].value,
+                value
+            );
+        }
+        hecmw::write_cnt_file(&path, app.world().resource::<AnalysisSetup>()).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("SUBSTEPS=10") && saved.contains("LOAD, 1"));
+        let after = hecmw::load_cnt_file(&path, &mesh, 0).unwrap();
+        assert!(after.import_issues.is_empty(), "{:?}", after.import_issues);
+        assert_eq!(after.distributed_loads, expected);
+    }
 
     #[test]
     fn preset_enables_only_requested_dofs_and_zeros_them() {

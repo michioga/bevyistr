@@ -426,9 +426,12 @@ fn installed_frontistr_parallel_smoke() {
 }
 
 #[test]
-fn zero_exit_does_not_hide_solver_failure() {
+fn solver_failure_reports_the_cause_even_after_mpi_abort_or_zero_exit() {
     for (marker, expected) in [
         ("fatal-zero", "Invalid rank"),
+        ("no-ml", "exit 20): ML not enabled"),
+        ("no-mumps", "exit 0): MUMPS not available"),
+        ("substep-limit", "exit 10): Substep limit reached"),
         ("wrong-ranks", "reported 1"),
         ("missing-completion", "without a FrontISTR completion"),
     ] {

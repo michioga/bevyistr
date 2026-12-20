@@ -24,6 +24,7 @@ use fem_core::{
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Analysis,
+    StepType,
     Method,
     Preconditioner,
     Scaling,
@@ -48,6 +49,7 @@ struct Popup {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Analysis(AnalysisType),
+    ViscoStep(bool),
     Method(LinearSolverMethod),
     Preconditioner(u8),
     Scaling(Option<bool>),
@@ -64,6 +66,7 @@ impl Kind {
     fn title(self) -> &'static str {
         match self {
             Self::Analysis => "Analysis type",
+            Self::StepType => "Step type",
             Self::Method => "Linear solver",
             Self::Preconditioner => "Preconditioner",
             Self::Scaling => "Matrix scaling",
@@ -79,6 +82,14 @@ impl Kind {
     fn available(self, settings: &SolverSettings) -> bool {
         match self {
             Self::Preconditioner | Self::Scaling => settings.solver_method.is_iterative(),
+            Self::StepType => {
+                settings.analysis_type == AnalysisType::NlStatic
+                    && match settings.nonlinear_steps.as_slice() {
+                        [] => true,
+                        [step] => step.time.is_some() || step.substeps.is_some(),
+                        _ => false,
+                    }
+            }
             Self::ContactAlgorithm => settings.analysis_type == AnalysisType::NlStatic,
             Self::FallbackMethod => settings.solver_method.supports_fallback(),
             _ => true,
@@ -86,6 +97,7 @@ impl Kind {
     }
     fn current(self, settings: &SolverSettings) -> Choice {
         match self {
+            Self::StepType => Choice::ViscoStep(settings.has_visco_step()),
             Self::Analysis => Choice::Analysis(settings.analysis_type),
             Self::Method => Choice::Method(settings.solver_method),
             Self::Preconditioner => Choice::Preconditioner(settings.preconditioner),
@@ -101,6 +113,7 @@ impl Kind {
     }
     fn choices(self) -> Vec<Choice> {
         match self {
+            Self::StepType => vec![Choice::ViscoStep(false), Choice::ViscoStep(true)],
             Self::Analysis => [
                 AnalysisType::Static,
                 AnalysisType::NlStatic,
@@ -153,6 +166,8 @@ impl Kind {
 impl Choice {
     fn label(self) -> &'static str {
         match self {
+            Self::ViscoStep(false) => "STATIC",
+            Self::ViscoStep(true) => "VISCO",
             Self::Analysis(a) => a.label(),
             Self::Method(m) => m.label(),
             Self::Preconditioner(1) => "SSOR (1)",
@@ -186,6 +201,8 @@ impl Choice {
     }
     fn keyword(self) -> String {
         match self {
+            Self::ViscoStep(true) => "!STEP, TYPE=VISCO".into(),
+            Self::ViscoStep(false) => "!STEP (STATIC by default)".into(),
             Self::Analysis(AnalysisType::NlStatic) => "!SOLUTION, TYPE=STATIC, NONLINEAR".into(),
             Self::Analysis(a) => format!("!SOLUTION, TYPE={}", a.frontistr_type()),
             Self::Method(m) => format!("!SOLVER, METHOD={}", m.frontistr_method()),
@@ -210,6 +227,7 @@ impl Choice {
     }
     fn selected(self, settings: &SolverSettings) -> bool {
         match self {
+            Self::ViscoStep(value) => settings.has_visco_step() == value,
             Self::Analysis(a) => settings.analysis_type == a,
             Self::Method(m) => settings.solver_method == m,
             Self::Preconditioner(code) => settings.preconditioner == code,
@@ -229,6 +247,7 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
     let panel = parent.target_entity();
     for kind in [
         Kind::Analysis,
+        Kind::StepType,
         Kind::Method,
         Kind::Preconditioner,
         Kind::FallbackMethod,
@@ -454,6 +473,11 @@ fn choose(
     }
     match *choice {
         Choice::Analysis(value) => setup.solver.analysis_type = value,
+        Choice::ViscoStep(value) => match setup.solver.nonlinear_steps.as_mut_slice() {
+            [] => setup.solver.generated_step_visco = value,
+            [step] => step.visco = value,
+            _ => return,
+        },
         Choice::Method(value) => setup.solver.solver_method = value,
         Choice::Preconditioner(code) => setup.solver.preconditioner = code,
         Choice::FallbackMethod(value) => setup.solver.fallback_method = value,
@@ -533,4 +557,4 @@ fn sync(
 
 #[cfg(test)]
 #[path = "solver_menu_tests.rs"]
-mod tests;
+pub(crate) mod tests;

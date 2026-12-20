@@ -1439,3 +1439,419 @@ fn write_step_box(directory: &Path) {
 
 #[path = "step_contact_workflow_tests.rs"]
 mod step_contact;
+
+fn run_original_and_reload(
+    app: &mut App,
+    input: &Path,
+    output: &Path,
+    stem: &str,
+    timeout: u64,
+) -> PathBuf {
+    let version = app.world().resource::<FemModelVersion>().value;
+    let state = app.world().resource::<FrontistrRunState>();
+    assert!(state.original_available(version, Some(app.world().resource::<MeshLoadStatus>())));
+    let previous = state.project().cloned();
+    app.world_mut()
+        .resource_mut::<FrontistrRunState>()
+        .start_original(version, output)
+        .unwrap();
+    let run = app.world().resource::<FrontistrRunState>();
+    assert_eq!(run.project(), previous.as_ref());
+    let directory = run.log_path.as_ref().unwrap().parent().unwrap().to_owned();
+    println!("Original run: {}", directory.display());
+    assert_eq!(directory.parent(), Some(output));
+    for name in [
+        "hecmw_ctrl.dat".into(),
+        format!("{stem}.cnt"),
+        format!("{stem}.msh"),
+    ] {
+        assert!(
+            std::fs::read(input.join(&name)).unwrap()
+                == std::fs::read(directory.join(&name)).unwrap(),
+            "{name} was altered"
+        );
+    }
+    wait_until(app, timeout, |world| {
+        let run = world.resource::<FrontistrRunState>();
+        let status = &world.resource::<SolveResultsState>().status;
+        assert!(
+            run.is_running()
+                || (run.completed_results().is_some() && !status.starts_with("Could not")),
+            "{}\n{status}\n{}",
+            run.status_label(),
+            run.log_label()
+        );
+        *world.resource::<SidebarPage>() == SidebarPage::Results
+    });
+    let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+    let last = frames.last().expect("No results loaded");
+    println!(
+        "{stem}: {} frames, last step {}, time {}",
+        frames.len(),
+        last.step,
+        last.time
+    );
+    directory
+}
+
+#[test]
+fn original_project_bypasses_only_reexport_and_ignores_ui_edits() {
+    let input = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    write_reference_project(input.path());
+    let cnt = input.path().join("bar.cnt");
+    let mut source = std::fs::read_to_string(&cnt).unwrap();
+    source.insert_str(0, "!UNSUPPORTED_TEST_CARD\n");
+    std::fs::write(&cnt, &source).unwrap();
+    std::fs::write(input.path().join("bar.res.0.999"), "old result").unwrap();
+    let (mut app, run, _) = load_project(input.path(), output.path(), fixture_run(output.path()));
+    click(&mut app, run);
+    assert_eq!(
+        app.world().resource::<FrontistrRunState>().phase,
+        SolverRunPhase::Blocked
+    );
+    let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+    setup.output.write_res.enabled = false;
+    setup.nodal_loads.clear();
+    let mut state = app.world_mut().resource_mut::<FrontistrRunState>();
+    state.set_launch_mode(SolverLaunchMode::Mpi);
+    let directory = run_original_and_reload(&mut app, input.path(), output.path(), "bar", 30);
+    assert!(!directory.join("bar.res.0.999").exists());
+    assert_eq!(std::fs::read_to_string(&cnt).unwrap(), source);
+    assert_eq!(app.world().resource::<FemResultSet>().by_mesh[0].len(), 2);
+    assert!(
+        app.world()
+            .resource::<AnalysisSetup>()
+            .nodal_loads
+            .is_empty()
+    );
+    assert_eq!(
+        app.world().resource::<FrontistrRunState>().launch_mode,
+        SolverLaunchMode::Mpi
+    );
+    let version = app.world().resource::<FemModelVersion>().value;
+    let mut run = app.world_mut().resource_mut::<FrontistrRunState>();
+    assert!(run.start_original(version + 1, output.path()).is_err());
+    std::fs::write(&cnt, "changed after open").unwrap();
+    assert!(
+        run.start_original(version, output.path())
+            .unwrap_err()
+            .contains("changed")
+    );
+}
+
+macro_rules! original_tutorial {
+    ($test:ident, $case:literal, $stem:literal, $frames:literal) => {
+        #[test]
+        #[ignore = "Requires installed FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+        fn $test() {
+            let input =
+                PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join($case);
+            let temp = tempfile::tempdir().unwrap();
+            let output = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| temp.path().to_owned());
+            println!("Original tutorial: {}", $case);
+            let (mut app, button, _) = load_workflow_project(
+                &input,
+                &output,
+                $stem,
+                installed_run(SolverLaunchMode::Direct),
+            );
+            if !app
+                .world()
+                .resource::<AnalysisSetup>()
+                .import_issues
+                .is_empty()
+            {
+                click(&mut app, button);
+                assert_eq!(
+                    app.world().resource::<FrontistrRunState>().phase,
+                    SolverRunPhase::Blocked
+                );
+            }
+            run_original_and_reload(&mut app, &input, &output, $stem, 3600);
+            let results = &app.world().resource::<FemResultSet>().by_mesh[0];
+            assert_eq!(results.len(), $frames);
+        }
+    };
+}
+
+original_tutorial!(
+    installed_original_02,
+    "02_elastic_hinge_parallel",
+    "hinge",
+    2
+);
+original_tutorial!(
+    installed_original_03,
+    "03_hyperelastic_cylinder",
+    "cylinder",
+    6
+);
+original_tutorial!(installed_original_04, "04_hyperelastic_spring", "spring", 2);
+original_tutorial!(installed_original_06, "06_plastic_can", "can", 11);
+original_tutorial!(
+    installed_original_07,
+    "07_viscoelastic_cylinder",
+    "cylinder",
+    11
+);
+original_tutorial!(installed_original_08, "08_creep_cylinder", "cylinder", 6);
+original_tutorial!(installed_original_12, "12_dynamic_beam", "beam", 101);
+original_tutorial!(
+    installed_original_13,
+    "13_dynamic_beam_nonlinear",
+    "beam",
+    1001
+);
+original_tutorial!(
+    installed_original_14,
+    "14_dynamic_plate_contact",
+    "plateToGround",
+    21
+);
+original_tutorial!(installed_original_16, "16_heat_block", "block", 1);
+
+#[test]
+#[ignore = "Requires FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_normal_hyperelastic_03() {
+    check_hyperelastic_run(
+        "03_hyperelastic_cylinder",
+        "cylinder",
+        "MOONEY-RIVLIN",
+        6,
+        None,
+    );
+}
+
+#[test]
+#[ignore = "Requires FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_edited_hyperelastic_03() {
+    check_hyperelastic_run(
+        "03_hyperelastic_cylinder",
+        "cylinder",
+        "MOONEY-RIVLIN",
+        6,
+        Some("0.1786"),
+    );
+}
+
+#[test]
+#[ignore = "Requires FrontISTR with ML and BEVYISTR_TUTORIAL_DIR"]
+fn installed_normal_hyperelastic_04() {
+    check_hyperelastic_run("04_hyperelastic_spring", "spring", "ARRUDA-BOYCE", 2, None);
+}
+
+#[test]
+#[ignore = "Requires FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_normal_plastic_can_06() {
+    check_material_run("06_plastic_can", "can", 11, 1.0, |app| {
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert_eq!(
+            setup.materials[0].plasticity,
+            Some(fem_core::Plasticity::DruckerPrager {
+                cohesion: 500.0,
+                friction_deg: 20.0,
+                hardening_modulus: Some(0.0),
+                dilation_deg: None,
+            })
+        );
+        assert_eq!(setup.distributed_loads.len(), 3);
+        for (load, (target, value)) in
+            setup
+                .distributed_loads
+                .iter()
+                .zip([("DL0", 1.0), ("DL1", 1.0), ("DL2", 0.5)])
+        {
+            assert_eq!((load.group_id, load.value), (1, value));
+            assert!(
+                matches!(&load.target, fem_core::DistributedLoadTarget::SurfaceGroup { name, faces }
+                if name == target && !faces.is_empty())
+            );
+        }
+    });
+}
+
+fn check_hyperelastic_run(
+    case: &str,
+    stem: &str,
+    law: &str,
+    count: usize,
+    edited_c10: Option<&str>,
+) {
+    check_material_run(case, stem, count, 1.0, |app| {
+        if let Some(value) = edited_c10 {
+            use crate::material_editor::{MaterialField, tests::edit_project_coefficient};
+            edit_project_coefficient(app, MaterialField::C10, value);
+        }
+        let model = app.world().resource::<AnalysisSetup>().materials[0]
+            .hyperelastic
+            .unwrap();
+        assert_eq!(model.keyword(), law);
+        if let Some(value) = edited_c10 {
+            assert_eq!(model.coefficients()[0], value.parse::<f64>().unwrap());
+        }
+    });
+}
+
+#[test]
+#[ignore = "Requires FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_viscoelastic_07() {
+    use fem_core::{RelaxationTerm, TimeDependentLaw};
+    for edited in [false, true] {
+        check_material_run("07_viscoelastic_cylinder", "cylinder", 11, 2.0, |app| {
+            if edited {
+                crate::material_editor::tests::edit_project_law(app, "RelaxationTerms", "0.4, 1");
+            }
+            let setup = app.world().resource::<AnalysisSetup>();
+            let step = &setup.solver.nonlinear_steps[0];
+            assert!(step.visco);
+            assert_eq!(step.substeps, None);
+            assert_eq!(step.time.unwrap().increment, 0.2);
+            assert_eq!(step.time.unwrap().duration, 2.0);
+            assert_eq!(
+                setup.materials[0].time_dependent,
+                Some(TimeDependentLaw::Viscoelastic(vec![RelaxationTerm {
+                    fraction: if edited { 0.4 } else { 0.5 },
+                    relaxation_time: 1.0
+                }]))
+            );
+        });
+    }
+}
+
+#[test]
+#[ignore = "Requires FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_norton_creep_08() {
+    for edited in [false, true] {
+        check_material_run("08_creep_cylinder", "cylinder", 6, 1.0, |app| {
+            if edited {
+                crate::material_editor::tests::edit_project_law(app, "CreepA", "2e-10");
+            }
+            let setup = app.world().resource::<AnalysisSetup>();
+            let step = &setup.solver.nonlinear_steps[0];
+            assert!(!step.visco && step.time.is_none());
+            assert_eq!(step.substeps, Some(5));
+            assert_eq!(
+                setup.materials[0].time_dependent,
+                Some(fem_core::TimeDependentLaw::Norton {
+                    a: if edited { 2e-10 } else { 1e-10 },
+                    n: 5.0,
+                    m: 0.0,
+                })
+            );
+        });
+    }
+}
+
+// The tutorial's default STATIC step passes zero material time. Use a
+// separate pair of VISCO runs with coefficients that converge for this mesh.
+#[test]
+#[ignore = "Requires FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_norton_creep_08_visco_sensitivity() {
+    let maxima = ["1e-24", "2e-24"].map(|a| {
+        check_material_run("08_creep_cylinder", "cylinder", 6, 1.0, |app| {
+            crate::material_editor::tests::edit_project_law(app, "CreepA", a);
+            crate::solver_menu::tests::select_project_visco_step(app);
+            let setup = app.world().resource::<AnalysisSetup>();
+            assert!(setup.solver.nonlinear_steps[0].visco);
+            assert_eq!(setup.solver.nonlinear_steps[0].substeps, Some(5));
+            assert_eq!(
+                setup.materials[0].time_dependent,
+                Some(fem_core::TimeDependentLaw::Norton {
+                    a: a.parse().unwrap(),
+                    n: 5.0,
+                    m: 0.0
+                })
+            );
+        })
+    });
+    assert!((maxima[0] - maxima[1]).abs() > 1e-4, "{maxima:?}");
+}
+
+fn check_material_run(
+    case: &str,
+    stem: &str,
+    count: usize,
+    end_time: f32,
+    check: impl FnOnce(&mut App),
+) -> f32 {
+    let input = PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join(case);
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT").map_or_else(
+        || temp.path().to_owned(),
+        |root| {
+            tempfile::Builder::new()
+                .prefix(case)
+                .tempdir_in(root)
+                .unwrap()
+                .keep()
+        },
+    );
+    println!("Normal Run FrontISTR: {}", output.display());
+    let (mut app, button, _) = load_workflow_project(
+        &input,
+        &output,
+        stem,
+        installed_run(SolverLaunchMode::Direct),
+    );
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    check(&mut app);
+    let setup = app.world().resource::<AnalysisSetup>();
+    let material = setup.materials[0].clone();
+    let pressures = setup.distributed_loads.clone();
+    let solver = setup.solver.clone();
+    click(&mut app, button);
+    let run = app.world().resource::<FrontistrRunState>();
+    assert!(run.is_running(), "{}", run.status_label());
+    assert!(run.original_directory.is_none());
+    let cnt = output.join(format!("{stem}.cnt"));
+    let mesh = hecmw::load_mesh_file(output.join(format!("{stem}.msh"))).unwrap();
+    let reloaded = hecmw::load_cnt_file(&cnt, &mesh, 0).unwrap();
+    assert!(
+        reloaded.import_issues.is_empty(),
+        "{:?}",
+        reloaded.import_issues
+    );
+    assert_eq!(reloaded.materials, vec![material]);
+    assert_eq!(reloaded.distributed_loads, pressures);
+    let mut after = AnalysisSetup::default();
+    reloaded.merge_into(&mut after);
+    assert_eq!(after.solver.preconditioner, solver.preconditioner);
+    assert_eq!(after.solver.nonlinear_steps, solver.nonlinear_steps);
+    wait_until(&mut app, 900, |world| {
+        let run = world.resource::<FrontistrRunState>();
+        let status = &world.resource::<SolveResultsState>().status;
+        assert!(
+            run.is_running()
+                || (run.completed_results().is_some() && !status.starts_with("Could not")),
+            "{}\n{status}\n{}",
+            run.status_label(),
+            run.log_label()
+        );
+        *world.resource::<SidebarPage>() == SidebarPage::Results
+    });
+    let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+    assert_eq!(frames.len(), count);
+    let mut last_max = 0.0;
+    for (i, frame) in frames.iter().enumerate() {
+        assert_eq!(frame.step, i as u32);
+        let Some(ResultField::NodeVector {
+            values, max_mag, ..
+        }) = frame.field_by_name("Displacement")
+        else {
+            panic!("No displacement for frame {i}");
+        };
+        last_max = *max_mag;
+        assert_eq!(values.len(), mesh.nodes.len());
+        assert!(values.iter().all(|v| v.is_finite()));
+        println!(
+            "step {} time {} max displacement {max_mag}",
+            frame.step, frame.time
+        );
+    }
+    assert_eq!(frames.last().unwrap().time, end_time);
+    last_max
+}

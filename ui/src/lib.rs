@@ -344,6 +344,10 @@ impl Plugin for UiPlugin {
                 engineering_numeric_input_system
                     .after(update_ui_keyboard_state)
                     .after(face_editor::open_from_selected_faces),
+                boundary_editor::edit_group_pressure
+                    .after(update_ui_keyboard_state)
+                    .after(sidebar_page_button_system)
+                    .before(rebuild_boundary_loads_list),
                 solver_numeric_input_system.after(update_ui_keyboard_state),
                 output_interval::update.after(update_ui_keyboard_state).after(sidebar_page_button_system),
             )

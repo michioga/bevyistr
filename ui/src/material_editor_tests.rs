@@ -61,7 +61,7 @@ fn editor_app() -> App {
 fn imported_plasticity_is_shown_for_the_selected_material() {
     let mut app = editor_app();
     app.world_mut().resource_mut::<AnalysisSetup>().materials[0].plasticity =
-        Some(MisesPlasticity::Bilinear {
+        Some(Plasticity::Bilinear {
             initial_yield_stress: 450.0,
             hardening_modulus: 0.0,
         });
@@ -107,7 +107,7 @@ fn bilinear_plasticity_is_committed_as_one_change_and_round_trips() {
 
     type_plasticity(&mut app, "PlasticityModulus", "0");
     click_widget(&mut app, "PlasticityApply");
-    let expected = Some(MisesPlasticity::Bilinear {
+    let expected = Some(Plasticity::Bilinear {
         initial_yield_stress: 450.0000000001,
         hardening_modulus: 0.0,
     });
@@ -169,7 +169,7 @@ fn multilinear_paste_validates_the_table_and_stale_drafts_do_not_apply() {
     );
     assert_eq!(plasticity(&app, 0), None);
     click_widget(&mut app, "PlasticityApply");
-    let expected = Some(MisesPlasticity::Multilinear(vec![
+    let expected = Some(Plasticity::Multilinear(vec![
         PlasticHardeningPoint {
             yield_stress: 450.0,
             plastic_strain: 0.0,
@@ -210,7 +210,7 @@ fn multilinear_paste_validates_the_table_and_stale_drafts_do_not_apply() {
     assert_eq!(plasticity(&app, 0), None);
 }
 
-fn plasticity(app: &App, index: usize) -> Option<MisesPlasticity> {
+fn plasticity(app: &App, index: usize) -> Option<Plasticity> {
     app.world().resource::<AnalysisSetup>().materials[index]
         .plasticity
         .clone()
@@ -343,7 +343,10 @@ fn material_domains_reject_invalid_values_but_allow_auxetic_poisson_ratios() {
                 "{field:?} {invalid}"
             );
         }
-        assert!(parse_material_value(field, "1e-90").is_err());
+        assert_eq!(
+            parse_material_value(field, "1e-90").is_ok(),
+            field.is_coefficient()
+        );
     }
     for field in [MaterialField::Young, MaterialField::Density] {
         for invalid in ["-1", "0", "-0"] {
@@ -355,7 +358,7 @@ fn material_domains_reject_invalid_values_but_allow_auxetic_poisson_ratios() {
     }
     assert_eq!(
         parse_material_value(MaterialField::Poisson, "-0.2"),
-        Ok(Some(-0.2))
+        Ok(Some(f64::from(-0.2_f32)))
     );
     assert_eq!(
         parse_material_value(MaterialField::Poisson, "0"),
@@ -363,7 +366,7 @@ fn material_domains_reject_invalid_values_but_allow_auxetic_poisson_ratios() {
     );
     assert_eq!(
         parse_material_value(MaterialField::Density, " 7.85e-9 "),
-        Ok(Some(7.85e-9))
+        Ok(Some(f64::from(7.85e-9_f32)))
     );
     assert_eq!(parse_material_value(MaterialField::Density, " "), Ok(None));
     assert!(parse_material_value(MaterialField::Young, " ").is_err());
@@ -696,4 +699,255 @@ fn material_editor_integrates_with_the_full_ui_schedule() {
             .initialize(world)
             .expect("UI schedule must have no dependency cycles or conflicting queries");
     });
+}
+
+#[test]
+fn hyperelastic_fields_commit_precision_and_round_trip_through_cnt() {
+    use MaterialField::*;
+    for (model, initial, fields, edits) in [
+        (
+            "MOONEY-RIVLIN",
+            "0.1486,0.4849,0.0789",
+            [C10, C01, D],
+            ["0.14860000000001", "-0.1", "0.07"],
+        ),
+        (
+            "ARRUDA-BOYCE",
+            "0.71,1.7029,0.1408",
+            [Mu, LambdaM, D],
+            ["0.71000000000001", "1.8", "0.16"],
+        ),
+    ] {
+        let mut app = editor_app();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("hyper.cnt");
+        let mesh = fem_core::FemMesh::demo_hex8();
+        std::fs::write(&path, format!("!SOLUTION, TYPE=NLSTATIC\n!MATERIAL, NAME=STEEL\n!HYPERELASTIC, TYPE={model}\n{initial}\n!END\n")).unwrap();
+        let data = hecmw::load_cnt_file(&path, &mesh, 0).unwrap();
+        assert!(data.import_issues.is_empty(), "{:?}", data.import_issues);
+        data.merge_into(&mut app.world_mut().resource_mut::<AnalysisSetup>());
+        app.update();
+        for field in MaterialField::ALL {
+            let input = input_entity(&mut app, field);
+            let row = app.world().get::<ChildOf>(input).unwrap().parent();
+            let expected = fields.contains(&field) || field == Density;
+            assert_eq!(
+                app.world().get::<Node>(row).unwrap().display == Display::Flex,
+                expected
+            );
+        }
+        for ((field, original), edit) in fields.into_iter().zip(initial.split(',')).zip(edits) {
+            assert_eq!(text(&mut app, field), original);
+            type_value(&mut app, field, edit);
+            key(&mut app, KeyCode::Enter);
+            assert_eq!(text(&mut app, field), edit);
+        }
+        type_value(&mut app, D, "0");
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Escape);
+        assert_eq!(text(&mut app, D), edits[2]);
+        let setup = app.world().resource::<AnalysisSetup>();
+        let law = setup.materials[0].hyperelastic.unwrap();
+        assert_eq!(law.coefficients(), edits.map(|v| v.parse::<f64>().unwrap()));
+        hecmw::write_cnt_file(&path, setup).unwrap();
+        let reloaded = hecmw::load_cnt_file(&path, &mesh, 0).unwrap();
+        assert!(
+            reloaded.import_issues.is_empty(),
+            "{:?}",
+            reloaded.import_issues
+        );
+        assert_eq!(reloaded.materials[0].hyperelastic, Some(law));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        key(&mut app, KeyCode::KeyZ);
+        assert_eq!(
+            app.world().resource::<AnalysisSetup>().materials[0]
+                .hyperelastic
+                .unwrap()
+                .coefficients()[2],
+            initial.split(',').last().unwrap().parse::<f64>().unwrap()
+        );
+    }
+}
+
+/// Exercise the same material widgets in an already loaded solver workflow.
+fn open_project_material(app: &mut App) {
+    let name = app.world().resource::<AnalysisSetup>().materials[0]
+        .name
+        .clone();
+    crate::widget_test_input::enable_bsn(app);
+    crate::widget_test_input::enable_menu_widgets(app);
+    app.insert_resource(SidebarPage::Materials)
+        .insert_resource(SelectedMaterialForSection(Some(name)))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<InputFocus>()
+        .init_resource::<UiKeyboardState>()
+        .init_resource::<MaterialEditorState>()
+        .init_resource::<crate::plasticity_editor::PlasticityEditor>()
+        .add_systems(
+            Update,
+            (
+                crate::plasticity_editor::update,
+                material_numeric_input_system,
+            )
+                .chain(),
+        );
+    app.world_mut()
+        .commands()
+        .spawn(Node::default())
+        .with_children(spawn_material_exact_editor);
+    app.world_mut().flush();
+    app.update();
+}
+
+pub(crate) fn edit_project_law(app: &mut App, field: &str, value: &str) {
+    open_project_material(app);
+    click_widget(app, "PlasticityOpen");
+    type_plasticity(app, field, value);
+    click_widget(app, "PlasticityApply");
+    app.insert_resource(SidebarPage::Solve);
+    app.update();
+}
+
+pub(crate) fn edit_project_coefficient(app: &mut App, field: MaterialField, value: &str) {
+    open_project_material(app);
+    type_value(app, field, value);
+    key(app, KeyCode::Enter);
+    assert_eq!(text(app, field), value);
+    app.insert_resource(SidebarPage::Solve);
+    app.update();
+}
+
+#[test]
+fn drucker_prager_draft_preserves_omitted_dilation_and_explicit_zero() {
+    let mut app = editor_app();
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .solver
+        .analysis_type = fem_core::AnalysisType::NlStatic;
+    app.update();
+    click_widget(&mut app, "PlasticityOpen");
+    click_widget(&mut app, "PlasticityDruckerPrager");
+    type_plasticity(&mut app, "PlasticityCohesion", "500.00000000001");
+    type_plasticity(&mut app, "PlasticityFriction", "90");
+    type_plasticity(&mut app, "PlasticityDruckerModulus", "0");
+    click_widget(&mut app, "PlasticityApply");
+    assert!(plasticity_status(&mut app).contains("degrees"));
+    assert_eq!(plasticity(&app, 0), None);
+    type_plasticity(&mut app, "PlasticityFriction", "20");
+    click_widget(&mut app, "PlasticityApply");
+    let expected = Some(Plasticity::DruckerPrager {
+        cohesion: 500.00000000001,
+        friction_deg: 20.0,
+        hardening_modulus: Some(0.0),
+        dilation_deg: None,
+    });
+    assert_eq!(plasticity(&app, 0), expected);
+    click_widget(&mut app, "PlasticityOpen");
+    click_widget(&mut app, "PlasticityBilinear");
+    click_widget(&mut app, "PlasticityDruckerPrager");
+    type_plasticity(&mut app, "PlasticityDilation", "0");
+    click_widget(&mut app, "PlasticityApply");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edited.cnt");
+    hecmw::write_cnt_file(&path, app.world().resource::<AnalysisSetup>()).unwrap();
+    let loaded = hecmw::load_cnt_file(&path, &fem_core::FemMesh::demo_hex8(), 0).unwrap();
+    assert!(
+        loaded.import_issues.is_empty(),
+        "{:?}",
+        loaded.import_issues
+    );
+    assert_eq!(
+        loaded.materials[0].plasticity,
+        Some(Plasticity::DruckerPrager {
+            cohesion: 500.00000000001,
+            friction_deg: 20.0,
+            hardening_modulus: Some(0.0),
+            dilation_deg: Some(0.0),
+        })
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlLeft);
+    key(&mut app, KeyCode::KeyZ);
+    assert_eq!(plasticity(&app, 0), expected);
+}
+
+#[test]
+fn time_law_drafts_edit_relaxation_and_norton_without_changing_step_type() {
+    use fem_core::{RelaxationTerm, TimeDependentLaw};
+    let mut app = editor_app();
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .solver
+        .analysis_type = fem_core::AnalysisType::NlStatic;
+    app.update();
+    let law = |app: &App| {
+        app.world().resource::<AnalysisSetup>().materials[0]
+            .time_dependent
+            .clone()
+    };
+    click_widget(&mut app, "PlasticityOpen");
+    click_widget(&mut app, "ViscoelasticLaw");
+    type_plasticity(&mut app, "RelaxationTerms", "0.5,0");
+    click_widget(&mut app, "PlasticityApply");
+    assert!(law(&app).is_none());
+    type_plasticity(
+        &mut app,
+        "RelaxationTerms",
+        "0.5, 1.00000000000001\n0.2\t5.0",
+    );
+    click_widget(&mut app, "PlasticityApply");
+    let terms = Some(TimeDependentLaw::Viscoelastic(vec![
+        RelaxationTerm {
+            fraction: 0.5,
+            relaxation_time: 1.00000000000001,
+        },
+        RelaxationTerm {
+            fraction: 0.2,
+            relaxation_time: 5.0,
+        },
+    ]));
+    assert_eq!(law(&app), terms);
+    click_widget(&mut app, "PlasticityOpen");
+    click_widget(&mut app, "NortonLaw");
+    type_plasticity(&mut app, "CreepA", "2.0000000000001D-10");
+    type_plasticity(&mut app, "CreepN", "5");
+    type_plasticity(&mut app, "CreepM", "-1");
+    click_widget(&mut app, "PlasticityApply");
+    assert_eq!(law(&app), terms);
+    type_plasticity(&mut app, "CreepM", "0");
+    click_widget(&mut app, "PlasticityApply");
+    assert_eq!(
+        law(&app),
+        Some(TimeDependentLaw::Norton {
+            a: 2.0000000000001e-10,
+            n: 5.0,
+            m: 0.0
+        })
+    );
+    click_widget(&mut app, "PlasticityOpen");
+    type_plasticity(&mut app, "CreepM", "1");
+    click_widget(&mut app, "PlasticityCancel");
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert!(setup.solver.nonlinear_steps.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("time.cnt");
+    hecmw::write_cnt_file(&path, setup).unwrap();
+    let after = hecmw::load_cnt_file(&path, &fem_core::FemMesh::demo_hex8(), 0).unwrap();
+    assert!(after.import_issues.is_empty(), "{:?}", after.import_issues);
+    assert_eq!(
+        after.materials[0].time_dependent,
+        Some(TimeDependentLaw::Norton {
+            a: 2.0000000000001e-10,
+            n: 5.0,
+            m: 0.0
+        })
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlLeft);
+    key(&mut app, KeyCode::KeyZ);
+    assert_eq!(law(&app), terms);
 }
