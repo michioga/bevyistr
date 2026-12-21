@@ -1,4 +1,4 @@
-//! Strict subset of !DYNAMIC for implicit Newmark time-history input.
+//! Strict subset of !DYNAMIC for structural and flow time-history input.
 use super::KeywordHeader;
 use fem_core::DynamicSettings;
 
@@ -20,9 +20,11 @@ pub(super) fn parse(
         return Err("DYNAMIC requires six complete data rows");
     };
     let [integrator, response] = columns(method)?;
-    if count(integrator)? != 1 || count(response)? != 1 {
-        return Err("Only implicit Newmark time-history DYNAMIC (1, 1) is supported");
-    }
+    let integration = match (count(integrator)?, count(response)?) {
+        (1, 1) => fem_core::TimeIntegration::Newmark,
+        (11, 1) => fem_core::TimeIntegration::CentralDifference,
+        _ => return Err("Expected time-history DYNAMIC (1,1) or (11,1)"),
+    };
     let [start, end, substeps, increment] = columns(time)?;
     let [gamma, beta] = columns(newmark)?;
     let [mass_matrix, damping, rayleigh_mass, rayleigh_stiffness] = columns(mass)?;
@@ -47,6 +49,7 @@ pub(super) fn parse(
         output_flags[index] = flag as u8;
     }
     let settings = DynamicSettings {
+        integration,
         nonlinear,
         start_time: real(start)?,
         end_time: real(end)?,

@@ -33,7 +33,7 @@ pub fn write_cnt_file_with_contacts(
     let mut blockers = export_blockers(setup);
     blockers.extend(step_contact_blockers(setup, contacts));
     if setup.solver.analysis_type == AnalysisType::Dynamic && !contacts.is_empty() {
-        blockers.push("Flow setup does not support contact pairs".into());
+        blockers.push("Dynamic setup does not support contact pairs".into());
     }
     if !blockers.is_empty() {
         return Err(io::Error::new(
@@ -58,6 +58,16 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         .iter()
         .map(ToString::to_string)
         .collect();
+    if let Err(reason) = crate::msh_writer::validate_amplitudes(setup) {
+        blockers.push(reason);
+    }
+    if setup
+        .output
+        .log_frequency
+        .is_some_and(|n| !(1..=i32::MAX as u32).contains(&n))
+    {
+        blockers.push("WRITE LOG requires a positive FrontISTR frequency".into());
+    }
     for material in &setup.materials {
         if let Some(law) = material.hyperelastic {
             let name = &material.name;
@@ -73,9 +83,14 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                     "Material {name}: conflicting hyperelastic and other material properties"
                 ));
             }
-            if setup.solver.analysis_type != AnalysisType::NlStatic {
+            if setup.solver.analysis_type != AnalysisType::NlStatic
+                && !(setup.solver.analysis_type == AnalysisType::Dynamic
+                    && setup.solver.dynamic.as_ref().is_some_and(|d| {
+                        d.nonlinear && d.integration == fem_core::TimeIntegration::Newmark
+                    }))
+            {
                 blockers.push(format!(
-                    "Material {name}: hyperelastic export requires nonlinear static analysis"
+                    "Material {name}: hyperelastic export requires nonlinear static analysis or nonlinear Newmark dynamics"
                 ));
             }
         }
@@ -126,7 +141,7 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         }
     }
     if setup.solver.analysis_type == AnalysisType::Dynamic {
-        if let Err(details) = validate_flow_controls(setup) {
+        if let Err(details) = validate_dynamic_controls(setup) {
             blockers.push(format!("Dynamic setup is incomplete: {details}"));
         }
     } else {
@@ -311,7 +326,7 @@ pub(crate) fn step_contact_blockers(
     blockers
 }
 
-fn validate_flow_controls(setup: &AnalysisSetup) -> Result<(), &'static str> {
+fn validate_dynamic_controls(setup: &AnalysisSetup) -> Result<(), &'static str> {
     let dynamic = setup
         .solver
         .dynamic
@@ -327,9 +342,53 @@ fn validate_flow_controls(setup: &AnalysisSetup) -> Result<(), &'static str> {
         .iter()
         .any(|material| material.mesh_fluid_placeholder)
     {
-        return Err("Dynamic project output supports only flow with a mesh-side fluid material.");
+        if setup.materials.is_empty()
+            || setup.materials.iter().any(|m| {
+                m.is_fluid()
+                    || m.density.is_none_or(|v| !v.is_finite() || v <= 0.0)
+                    || (m.hyperelastic.is_none()
+                        && m.young_modulus.is_none_or(|v| !v.is_finite() || v <= 0.0))
+            })
+        {
+            return Err("Structural dynamics requires structural materials with positive density.");
+        }
+        if !setup.mpc_equations.is_empty() {
+            return Err("Structural dynamics with MPC is not supported.");
+        }
+        if dynamic.integration == fem_core::TimeIntegration::CentralDifference
+            && (dynamic.mass_matrix != 1 || dynamic.nonlinear)
+        {
+            return Err("Central difference requires a linear model and lumped mass.");
+        }
+        if [
+            step.increment,
+            step.duration,
+            dynamic.fallback_increment,
+            dynamic.end_time - dynamic.start_time,
+            dynamic.beta,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || *v <= 0.0)
+            || dynamic.fallback_substeps == 0
+            || dynamic.monitor_interval == 0
+        {
+            return Err("Dynamic increments, durations, counts and beta must be positive.");
+        }
+        let groups: HashSet<_> = condition_groups(setup).collect();
+        let mut seen = HashSet::new();
+        if groups
+            .iter()
+            .any(|g| !(1..=i32::MAX as u32).contains(&group_id(*g)))
+            || step
+                .groups
+                .iter()
+                .any(|g| !groups.contains(g) || !seen.insert(*g))
+        {
+            return Err("Dynamic STEP requires distinct, defined boundary and load groups.");
+        }
+        return Ok(());
     }
-    if !dynamic.nonlinear {
+    if !dynamic.nonlinear || dynamic.integration != fem_core::TimeIntegration::Newmark {
         return Err("Flow requires nonlinear implicit Newmark time integration.");
     }
     // FrontISTR versions differ on which card supplies the fixed increment.
@@ -462,12 +521,23 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     // BOUNDARY — retain each condition's analysis group and rotation center.
     let mut last = None;
     for bc in &setup.boundary_conditions {
-        let key = (bc.name.as_str(), bc.group_id, bc.rotation_center.as_ref());
+        let key = (
+            bc.name.as_str(),
+            bc.group_id,
+            bc.rotation_center.as_ref(),
+            bc.amplitude.as_deref(),
+        );
         if last != Some(key) {
             if last.is_some() {
                 writeln!(o).unwrap();
             }
-            write_condition_header(&mut o, "BOUNDARY", bc.group_id, bc.rotation_center.as_ref());
+            write_condition_header(
+                &mut o,
+                "BOUNDARY",
+                bc.group_id,
+                bc.rotation_center.as_ref(),
+                bc.amplitude.as_deref(),
+            );
             last = Some(key);
         }
         write_bc(&mut o, bc);
@@ -496,6 +566,7 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
             load.name.as_str(),
             load.group_id,
             load.rotation_center.as_ref(),
+            load.amplitude.as_deref(),
         );
         if last != Some(key) {
             if last.is_some() {
@@ -506,6 +577,7 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
                 "CLOAD",
                 load.group_id,
                 load.rotation_center.as_ref(),
+                load.amplitude.as_deref(),
             );
             last = Some(key);
         }
@@ -523,7 +595,7 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
             if last.is_some() {
                 writeln!(o).unwrap();
             }
-            write_condition_header(&mut o, "DLOAD", dl.group_id, None);
+            write_condition_header(&mut o, "DLOAD", dl.group_id, None, None);
             last = Some(key);
         }
         write_dload(&mut o, dl);
@@ -606,6 +678,9 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     }
 
     writeln!(o).unwrap();
+    if let Some(frequency) = setup.output.log_frequency {
+        writeln!(o, "!WRITE, LOG, FREQUENCY={frequency}").unwrap();
+    }
     for (name, control) in [
         ("RESULT", &setup.output.write_res),
         ("VISUAL", &setup.output.write_vis),
@@ -716,8 +791,12 @@ fn write_condition_header(
     keyword: &str,
     group_id: u32,
     center: Option<&RotationCenter>,
+    amplitude: Option<&str>,
 ) {
     write!(out, "!{keyword}, GRPID={group_id}").unwrap();
+    if let Some(name) = amplitude {
+        write!(out, ", AMP={name}").unwrap();
+    }
     if let Some(token) = center.and_then(rotation_center_token) {
         write!(out, ", ROT_CENTER={token}").unwrap();
     }
@@ -762,8 +841,17 @@ fn write_contact(out: &mut String, contact: &ContactPair, group_id: u32) {
 }
 
 fn write_dynamic(output: &mut String, settings: &fem_core::DynamicSettings) {
-    let kind = if settings.nonlinear { "NONLINEAR" } else { "LINEAR" };
-    writeln!(output, "!DYNAMIC, TYPE={kind}\n 1, 1").unwrap();
+    let kind = if settings.nonlinear {
+        "NONLINEAR"
+    } else {
+        "LINEAR"
+    };
+    writeln!(
+        output,
+        "!DYNAMIC, TYPE={kind}\n {}, 1",
+        settings.integration.code()
+    )
+    .unwrap();
     writeln!(
         output,
         " {:e}, {:e}, {}, {:e}",
@@ -792,13 +880,13 @@ fn write_material(o: &mut String, mat: &FemMaterial) {
     // to the double-precision solver (e.g. nu = 0.2, not 0.200000003).
     writeln!(o, "!MATERIAL, NAME={}", mat.name).unwrap();
     if let Some(law) = mat.hyperelastic {
-        let [a, b, d] = law.coefficients();
-        writeln!(
-            o,
-            "!HYPERELASTIC, TYPE={}\n {a:e}, {b:e}, {d:e}",
-            law.keyword()
-        )
-        .unwrap();
+        let row = law
+            .coefficients()
+            .iter()
+            .map(|v| format!("{v:e}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(o, "!HYPERELASTIC, TYPE={}\n {row}", law.keyword()).unwrap();
     } else if let Some(mu) = mat.dynamic_viscosity {
         writeln!(o, "!FLUID, TYPE=INCOMP_NEWTONIAN\n {mu:.8e}").unwrap();
     } else if mat.young_modulus.is_some() || mat.poisson_ratio.is_some() {
@@ -865,7 +953,7 @@ fn write_material(o: &mut String, mat: &FemMaterial) {
         if mat.dynamic_viscosity.is_some() {
             writeln!(o, " {rho:.8e}").unwrap();
         } else {
-            writeln!(o, " {rho:.8e}, 0.0").unwrap();
+            writeln!(o, " {rho:e}, 0.0").unwrap();
         }
     }
     writeln!(o).unwrap();
@@ -905,6 +993,7 @@ pub(crate) struct GroupedLoadKey<'a> {
     name: &'a str,
     dof: u8,
     value: u32,
+    amplitude: Option<&'a str>,
     rotation_center: Option<&'a RotationCenter>,
 }
 
@@ -916,6 +1005,7 @@ pub(crate) fn grouped_load_key(load: &NodalLoad) -> Option<GroupedLoadKey<'_>> {
         name: &load.name,
         dof: load.dof,
         value: load.value.to_bits(),
+        amplitude: load.amplitude.as_deref(),
         rotation_center: load.rotation_center.as_ref(),
     })
 }
@@ -1405,6 +1495,7 @@ mod tests {
             mesh_index: 0,
             nodes: vec![NodeId(42)],
             ngrp_name: None,
+            amplitude: None,
             rotation_center: None,
             dof_start: 4,
             dof_end: 4,
@@ -1416,6 +1507,7 @@ mod tests {
             mesh_index: 0,
             node: NodeId(42),
             ngrp_name: None,
+            amplitude: None,
             rotation_center: None,
             dof: 6,
             value: -12.5,
@@ -1437,6 +1529,7 @@ mod tests {
             mesh_index: 0,
             nodes: vec![NodeId(42)],
             ngrp_name: None,
+            amplitude: None,
             rotation_center: Some(center.clone()),
             dof_start: 1,
             dof_end: 1,
@@ -1448,6 +1541,7 @@ mod tests {
             mesh_index: 0,
             node: NodeId(42),
             ngrp_name: None,
+            amplitude: None,
             rotation_center: Some(center),
             dof: 3,
             value: -12.5,
@@ -1469,6 +1563,7 @@ mod tests {
                 mesh_index: 0,
                 node,
                 ngrp_name: Some("LOADED_NODES".into()),
+                amplitude: None,
                 rotation_center: None,
                 dof: 1,
                 value: 25.0,

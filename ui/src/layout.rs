@@ -1241,31 +1241,57 @@ pub(crate) fn delete_setup_entry_button_system(
 /// Watches for Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z and applies undo/redo.
 pub(crate) fn undo_redo_system(
     keys: Res<ButtonInput<KeyCode>>,
+    mut events: Option<MessageReader<bevy::input::keyboard::KeyboardInput>>,
+    mut modifiers: Local<[bool; 4]>,
     keyboard_state: Res<fem_core::UiKeyboardState>,
     mut setup: ResMut<fem_core::AnalysisSetup>,
     mut stack: ResMut<UndoStack>,
     mut in_progress: ResMut<UndoInProgress>,
 ) {
+    use KeyCode::{ControlLeft, ControlRight, KeyY, KeyZ, ShiftLeft, ShiftRight};
+    // Ctrl and Shift can already be released by the end of the frame.
+    // Sample them at the actual Z/Y press, even for a single-frame chord.
+    let modifier_keys = [ControlLeft, ControlRight, ShiftLeft, ShiftRight];
+    let mut chord = None;
+    if let Some(events) = events.as_mut() {
+        for event in events.read() {
+            if let Some(i) = modifier_keys.iter().position(|key| *key == event.key_code) {
+                modifiers[i] = event.state.is_pressed();
+            } else if matches!(event.key_code, KeyZ | KeyY)
+                && event.state.is_pressed()
+                && !event.repeat
+            {
+                chord = Some((event.key_code, *modifiers));
+            }
+        }
+    }
+    // Resync after focus changes and allow ButtonInput-only sources.
+    *modifiers = modifier_keys.map(|key| keys.pressed(key));
     if keyboard_state.text_editing {
         return;
     }
-    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let Some((key, [left_ctrl, right_ctrl, left_shift, right_shift])) = chord.or_else(|| {
+        [KeyZ, KeyY]
+            .into_iter()
+            .find(|key| keys.just_pressed(*key))
+            .map(|key| (key, *modifiers))
+    }) else {
+        return;
+    };
+    if !left_ctrl && !right_ctrl || !keys.just_pressed(key) {
+        return;
+    }
 
-    if ctrl && keys.just_pressed(KeyCode::KeyZ) && !shift {
+    if key == KeyZ && !left_shift && !right_shift {
         if let Some(prev) = stack.undo.pop() {
             let current = std::mem::replace(&mut *setup, prev);
             stack.redo.push(current);
             in_progress.0 = true;
         }
-    }
-
-    if ctrl && (keys.just_pressed(KeyCode::KeyY) || (shift && keys.just_pressed(KeyCode::KeyZ))) {
-        if let Some(next) = stack.redo.pop() {
-            let current = std::mem::replace(&mut *setup, next);
-            stack.undo.push(current);
-            in_progress.0 = true;
-        }
+    } else if let Some(next) = stack.redo.pop() {
+        let current = std::mem::replace(&mut *setup, next);
+        stack.undo.push(current);
+        in_progress.0 = true;
     }
 }
 

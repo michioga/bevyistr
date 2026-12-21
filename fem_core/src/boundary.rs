@@ -152,6 +152,8 @@ pub struct BoundaryCondition {
     /// In that form data-line DOFs 1..3 are rotations about global X/Y/Z;
     /// this is distinct from direct shell/beam rotational DOFs 4..6.
     pub rotation_center: Option<RotationCenter>,
+    /// Reference to a named mesh amplitude, independent of GRPID.
+    pub amplitude: Option<String>,
 
     pub dof_start: u8,
 
@@ -225,6 +227,8 @@ pub struct NodalLoad {
     /// data-line DOFs 1..3 describe torque components about global X/Y/Z;
     /// without it DOFs 1..3 are ordinary concentrated forces.
     pub rotation_center: Option<RotationCenter>,
+    /// Reference to a named mesh amplitude, independent of GRPID.
+    pub amplitude: Option<String>,
 
     /// DOF the load acts on: `1=Fx, 2=Fy, 3=Fz` (4-6 for moments).
     pub dof: u8,
@@ -369,6 +373,8 @@ pub struct FemMaterial {
     pub density: Option<f32>,
     /// Compressible isotropic CNT law. Replaces Young's modulus and Poisson ratio.
     pub hyperelastic: Option<Hyperelastic>,
+    /// MSH elastic items overridden by a CNT hyperelastic model.
+    pub mesh_elastic: Option<(f32, f32, Option<f32>)>,
     /// Plastic constitutive law from the CNT `!PLASTIC` card.
     pub plasticity: Option<Plasticity>,
     /// Additional properties defined after the isotropic ELASTIC card.
@@ -430,6 +436,7 @@ impl TimeDependentLaw {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hyperelastic {
+    NeoHooke { c10: f64, d: f64 },
     MooneyRivlin { c10: f64, c01: f64, d: f64 },
     ArrudaBoyce { mu: f64, lambda_m: f64, d: f64 },
 }
@@ -437,28 +444,39 @@ pub enum Hyperelastic {
 impl Hyperelastic {
     pub fn keyword(self) -> &'static str {
         match self {
+            Self::NeoHooke { .. } => "NEOHOOKE",
             Self::MooneyRivlin { .. } => "MOONEY-RIVLIN",
             Self::ArrudaBoyce { .. } => "ARRUDA-BOYCE",
         }
     }
 
     /// FrontISTR data line order, in the model's own unit system.
-    pub fn coefficients(self) -> [f64; 3] {
+    pub fn coefficients(self) -> Vec<f64> {
         match self {
-            Self::MooneyRivlin { c10, c01, d } => [c10, c01, d],
-            Self::ArrudaBoyce { mu, lambda_m, d } => [mu, lambda_m, d],
+            Self::NeoHooke { c10, d } => vec![c10, d],
+            Self::MooneyRivlin { c10, c01, d } => vec![c10, c01, d],
+            Self::ArrudaBoyce { mu, lambda_m, d } => vec![mu, lambda_m, d],
         }
     }
 
     pub fn validate(self) -> Result<(), &'static str> {
-        let [first, second, d] = self.coefficients();
-        if !first.is_finite() || !second.is_finite() || !d.is_finite() {
+        let d = match self {
+            Self::NeoHooke { d, .. }
+            | Self::MooneyRivlin { d, .. }
+            | Self::ArrudaBoyce { d, .. } => d,
+        };
+        if self.coefficients().iter().any(|v| !v.is_finite()) {
             return Err("hyperelastic coefficients must be finite");
         }
         if d <= 0.0 {
             return Err("D must be positive");
         }
         match self {
+            Self::NeoHooke { c10, .. } => {
+                if c10 <= 0.0 || !(2.0 * c10).is_finite() {
+                    return Err("Neo-Hookean C10 must give a finite positive shear modulus");
+                }
+            }
             Self::MooneyRivlin { c10, c01, .. } => {
                 // The initial shear modulus is 2 * (C10 + C01).
                 if c10 + c01 <= 0.0 || !(2.0 * (c10 + c01)).is_finite() {
@@ -932,9 +950,26 @@ impl SolverOptionRows {
     }
 }
 
-/// Six-row implicit Newmark time-history card. The first row is always 1, 1.
+/// Time-history integration methods supported by FrontISTR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeIntegration {
+    Newmark,
+    CentralDifference,
+}
+
+impl TimeIntegration {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Newmark => 1,
+            Self::CentralDifference => 11,
+        }
+    }
+}
+
+/// Six-row time-history card. STEP time data is kept separately.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DynamicSettings {
+    pub integration: TimeIntegration,
     pub nonlinear: bool,
     pub start_time: f64,
     pub end_time: f64,
@@ -1233,8 +1268,48 @@ impl FrontistrPartitionMethod {
     }
 }
 
+/// Default tabular !AMPLITUDE. FrontISTR stores value first, time second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Amplitude {
+    pub name: String,
+    pub points: std::sync::Arc<[(f64, f64)]>,
+}
+
+impl Amplitude {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !self
+            .name
+            .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || self.name.len() > 63
+            || self
+                .name
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("HECMW"))
+            || !self
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err("Invalid amplitude name");
+        }
+        if self.points.is_empty()
+            || self
+                .points
+                .iter()
+                .any(|(v, t)| !v.is_finite() || !t.is_finite())
+            || self.points.windows(2).any(|p| p[0].1 >= p[1].1)
+        {
+            return Err(
+                "Amplitude requires finite value/time pairs in strictly increasing time order",
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct AnalysisSetup {
+    pub amplitudes: Vec<Amplitude>,
     pub boundary_conditions: Vec<BoundaryCondition>,
 
     pub nodal_loads: Vec<NodalLoad>,
@@ -1263,6 +1338,7 @@ pub struct AnalysisSetup {
 impl Default for AnalysisSetup {
     fn default() -> Self {
         Self {
+            amplitudes: Vec::new(),
             boundary_conditions: Vec::new(),
             nodal_loads: Vec::new(),
             distributed_loads: Vec::new(),
@@ -1280,7 +1356,8 @@ impl Default for AnalysisSetup {
 
 impl AnalysisSetup {
     pub fn is_empty(&self) -> bool {
-        self.boundary_conditions.is_empty()
+        self.amplitudes.is_empty()
+            && self.boundary_conditions.is_empty()
             && self.nodal_loads.is_empty()
             && self.distributed_loads.is_empty()
             && self.materials.is_empty()
@@ -1290,6 +1367,7 @@ impl AnalysisSetup {
     }
 
     pub fn clear(&mut self) {
+        self.amplitudes.clear();
         self.boundary_conditions.clear();
         self.nodal_loads.clear();
         self.distributed_loads.clear();
@@ -1328,6 +1406,7 @@ impl AnalysisSetup {
             mesh_index,
             nodes,
             ngrp_name: None,
+            amplitude: None,
             rotation_center: None,
             dof_start,
             dof_end,
@@ -1357,6 +1436,7 @@ impl AnalysisSetup {
                 mesh_index,
                 node,
                 ngrp_name: None,
+                amplitude: None,
                 rotation_center: None,
                 dof,
                 value,
@@ -1425,19 +1505,18 @@ impl AnalysisSetup {
         }
     }
 
-    /// Removes every [`NodalLoad`] sharing the name of the entry at
-    /// `index` — since [`AnalysisSetup::add_load`] splits one multi-node
-    /// load into several same-named [`NodalLoad`] entries, removing "the
-    /// load" means removing all of them together, not just the one at
-    /// `index`.
+    /// A group load expands into one entry per node. Only remove the
+    /// entries with the same target, activation group and amplitude.
     pub fn remove_load_group(&mut self, index: usize) {
         let Some(load) = self.nodal_loads.get(index) else {
             return;
         };
-        let (name, group_id) = (load.name.clone(), load.group_id);
+        let (name, group_id, amplitude) =
+            (load.name.clone(), load.group_id, load.amplitude.clone());
 
-        self.nodal_loads
-            .retain(|load| load.name != name || load.group_id != group_id);
+        self.nodal_loads.retain(|load| {
+            load.name != name || load.group_id != group_id || load.amplitude != amplitude
+        });
     }
 
     /// Removes the distributed load at `index`, if present.

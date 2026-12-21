@@ -55,15 +55,30 @@ ML AMG、SA-AMG、DIRECTmf を選択すると、それぞれの数値欄が表�
 
 ## 実行する
 
-### 時刻歴解析の時間積分を確認・編集する
+### はりの時刻歴解析を実行する（例題12・13）
 
-`18_cavity_flow` の `hecmw_ctrl.dat` を **Open Project** で開くと、**Solve → TIME INTEGRATION | !DYNAMIC (Newmark)** に時間積分設定が表示されます。**Fallback substeps**（`n_step`）、**Increment (t_delta)**（`t_delta`）、**Newmark gamma**、**Newmark beta** をEnterで確定できます。例題で読み込む値は順に `10000`、`10`、`0.5`、`0.25` です。[`!DYNAMIC` の公式仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dynamic.html)
+1. **Model → Open Project** で例題の `hecmw_ctrl.dat` を開きます。`beam.msh` の振幅表と `beam.cnt` の拘束・荷重を一緒に読み込みます。
+2. **Solve** で時間積分法、監視節点 `3121`、`STEP DTIME`、`STEP ETIME` を確認します。例題13の材料は **Setup → Materials → M1** で[Neo-Hookeanの係数](../materials.md#超弾性材料)を編集できます。
+3. **Direct → Run FrontISTR** で新しい出力フォルダを選びます。解析が正常に終了すると **Results** が開きます。入力を再確認するには、出力先の `hecmw_ctrl.dat` を **Open Project** で開き直します。
 
-`!DYNAMIC` は `TYPE=LINEAR`／`NONLINEAR`、先頭データ行が `1, 1` の陰解法Newmark時刻歴解析に対応します。6行を読み込み、質量行列、Rayleigh減衰、監視対象と間隔、出力フラグも保持します。HHT、陽解法、周波数応答は互換性の指摘として表示します。
+| 元の設定 | 12_dynamic_beam | 13_dynamic_beam_nonlinear |
+|---|---|---|
+| 時間積分 | 線形・陽解法（中央差分 `11, 1`） | 非線形・陰解法（Newmark `1, 1`） |
+| `!DYNAMIC` の終了時刻 | 1 | 0.1 |
+| `!STEP` の DTIME / ETIME | 1e-8 / 5e-3 | 1e-8 / 1e-3 |
+| ステップ数の上限 | 500000 | 100000 |
+| RES出力間隔 | 5000 | 100 |
+| 初期状態を含むフレーム数 | 101 | 1001 |
 
-明示的な固定増分の `!STEP` が1つある場合は、**Solve → IMPORTED !STEP | fixed increment** で `DTIME`（入力上の増分）、`ETIME`（ステップ時間幅）、反復設定、有効な拘束・荷重のグループを確認できます。この欄は読込内容の表示用です。例題の `DTIME` は `10`、`ETIME` は `100000`、`BOUNDARY` はグループ1と2です。`!STEP` の `DTIME` と `!DYNAMIC` の `t_delta` は別々に保持します。使用するFrontISTRの版に応じて、固定増分の扱いも確認してください。 [FrontISTRの `!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
+**TIME INTEGRATION** の **End time**、**Fallback substeps**、**Increment (t_delta)** は `!DYNAMIC` の値です。固定増分の `!STEP` には **STEP DTIME**（増分）、**STEP ETIME**（時間幅）、**STEP substeps**（上限）を個別に指定します。片方を編集しても他方は変わりません。Newmarkのgamma、betaは陰解法の場合に表示します。**LOG every (steps)** は `!WRITE,LOG` の間隔です。空欄にするとこの指定を省略します。RES出力間隔は **SAVE RESULTS** で別に設定します。
+
+**MSH !AMPLITUDE** で表名と点数を確認します。複数の表がある場合は **Table no.**、次に **Point no.** に1から始まる番号を入力し、各欄で **Enter** を押します。**Value** と **Time** はそれぞれ **Enter** で確定、**Esc** で取り消します。時刻は隣の点と重ならない昇順にします。両例題の `AMP1` は501点あり、`FIX` の拘束と `CL1` の集中荷重が同じ表を参照します。表の変更は両方に適用されます。
+
+構造の時刻歴解析は単一メッシュ、正の密度、固定増分の `!STEP` 1件が対象です。陽解法は線形・集中質量、超弾性材料は非線形Newmarkに対応します。振幅表は標準の相対値・ステップ時間（値、時刻の順）を読み込み、`!BOUNDARY` と `!CLOAD` の `AMP` を保持します。動的接触、MPC、HHT、周波数応答は対象外です。[FrontISTRの `!DYNAMIC` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dynamic.html) · [`!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
 
 ### 18_cavity_flow をMPIで書き出し・実行する
+
+**Solve → TIME INTEGRATION** で **Fallback substeps**、**Increment (t_delta)**、**Newmark gamma**、**Newmark beta** を確認します。例題の値は順に `10000`、`10`、`0.5`、`0.25` です。`!STEP` の DTIME は `10`、ETIME は `100000`、BOUNDARY はグループ1と2です。
 
 1. **Model → Open Project** で `18_cavity_flow/hecmw_ctrl.dat` を開きます。
 2. **Solve → FrontISTR Execution → MPI** を選びます。例題から読み込んだ **8 ranks** と **KMETIS** を確認します。
@@ -112,8 +127,8 @@ Solveの最下部には元ファイル名・行番号・
 | 面グループ圧力 | [`!DLOAD` の `S`](../boundary-loads.md#面グループの圧力) は `!SGROUP` を参照します。圧力と `GRPID` を保持します。 | 参照先が不明、同名の面グループが複数ある、対象面が変わった場合 |
 | 拘束・荷重の`GRPID` | 基本の静解析・固有値では`GRPID=1`。省略時は1。非線形静解析および対応する動解析の明示的な`!STEP`では、複数の`GRPID`と`BOUNDARY`／`LOAD`参照を保持します。 | 未定義グループの参照、明示的な`!STEP`がない場合のグループ1以外の指定 |
 | `!SOLVER` | 上記の解法・前処理、標準の2データ行、ML AMG・SA-AMG・DIRECTmf の数値オプション、対応するヘッダー設定を保持します。 | 未対応の解法・前処理や、対応範囲を超えるデータ行・列 |
-| 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の流体時刻歴 | 動解析の複数ステップ、熱解析、自動増分、時間行がない `TYPE=VISCO` |
-| 材料 | 等方弾性・密度。[非線形静解析のMooney-Rivlin・Arruda-Boyce](../materials.md#超弾性材料)、[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)、[Drucker-Pragerの二直線硬化](../materials.md#drucker-pragerの弾塑性)、[粘弾性とNortonクリープ](../materials.md#粘弾性とクリープ)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性・超弾性モデル |
+| 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の構造・流体の時刻歴解析 | 動解析の複数ステップ、熱解析、自動増分、時間行がない `TYPE=VISCO` |
+| 材料 | 等方弾性・密度。[Mooney-Rivlin・Arruda-Boyce・Neo-Hookean](../materials.md#超弾性材料)、[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)、[Drucker-Pragerの二直線硬化](../materials.md#drucker-pragerの弾塑性)、[粘弾性とNortonクリープ](../materials.md#粘弾性とクリープ)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性・超弾性モデル |
 | 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |
 | 保存間隔・出力項目 | 基本の`!WRITE`。`!OUTPUT_RES`／`!OUTPUT_VIS`のGROUP／ACTIONなどの拡張カードを保持し、複数部品の統合出力では一意の節点グループ参照を出力名に変換します。 | `!WRITE`の追加オプション、欠落・重複する名前付き出力GROUPの参照 |
 
@@ -128,7 +143,7 @@ FrontISTRの仕様を確認する際は、設定項目ごとのページを参�
 - 新しいモデルをOpen Model／Open Projectで開き直すと、そのモデルの設定として再評価します。
   警告を消す目的で原本から必要な設定を削除しないでください。
 
-動解析のExport／Runには、流体メッシュと対応する材料・断面・時間積分・境界条件が必要です。
+時刻歴解析のExport／Runには、解析種別に対応したメッシュ・材料・断面・時間積分・境界条件が必要です。
 互換性検査は、対応する入力設定と参照を保持できるかを確認します。解析モデルの妥当性は別途確認してください。
 
 `hecmw_ctrl.dat` の `REFINE=0` は細分化なしの既定値として扱います。単独可視化用の `mesh` と `result` は、計算用の全体メッシュと `fstrRES` と同じファイルを指す場合、書き出し先でも対応するファイルを参照します。`fstrDYNA`、`result-in`、`fstrTEMP` は再出力制限の対象です。 [結果ファイルの指定](https://source-docs.frontistr.com/en/keyword_reference/dat/result.html)

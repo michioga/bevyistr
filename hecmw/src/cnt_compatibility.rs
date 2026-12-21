@@ -230,13 +230,13 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             "METHOD", "PRECOND", "ITERLOG", "TIMELOG", "SCALING", "DUMPTYPE", "DUMPEXIT",
             "LOGLEVEL", "ESTCOND", "RECOMPUTE_RESIDUAL", "METHOD2", "CONTACT_ELIM",
         ],
-        "BOUNDARY" | "CLOAD" => &["GRPID", "ROT_CENTER"],
+        "BOUNDARY" | "CLOAD" => &["GRPID", "ROT_CENTER", "AMP"],
         "DLOAD" => &["GRPID"],
         "CONTACT" => &["GRPID", "INTERACTION"],
         "CONTACT_ALGO" => &["TYPE", "AUGITER"],
         "MATERIAL" => &["NAME"],
         "NGROUP" | "NGRP" => &["NGRP"],
-        "WRITE" => &["RESULT", "VISUAL", "FREQUENCY"],
+        "WRITE" => &["RESULT", "VISUAL", "LOG", "FREQUENCY"],
         "ELASTIC" | "HYPERELASTIC" => &["TYPE"],
         "VISCOELASTIC" => &["DEPENDENCIES"],
         "FLUID" | "CREEP" => &["TYPE", "DEPENDENCIES"],
@@ -272,6 +272,15 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
     let value = |key: &str| parameter_value(h, key);
     let is = |key: &str, expected: &str| parameter_is(h, key, expected);
     let group_id = condition_group_id(h);
+    if matches!(name, "BOUNDARY" | "CLOAD")
+        && h.params.contains_key("AMP")
+        && data
+            .solver
+            .as_ref()
+            .is_none_or(|solver| solver.analysis_type != AnalysisType::Dynamic)
+    {
+        return Some("AMP requires dynamic analysis".into());
+    }
     let reason = match name {
         "SOLUTION" => {
             if !matches!(
@@ -1216,7 +1225,7 @@ mod tests {
         let error = crate::write_cnt_file(&path, &setup)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Dynamic project output supports only flow"));
+        assert!(error.contains("Structural dynamics requires structural materials"));
         assert!(!path.exists());
 
         for (before, after, keyword) in [
@@ -1273,7 +1282,7 @@ mod tests {
 
         for (before, after) in [
             ("1,1\n0,1d5", "2,1\n0,1d5"),
-            ("1,1\n0,1d5", "11,1\n0,1d5"),
+            ("1,1\n0,1d5", "12,1\n0,1d5"),
             ("1,1\n0,1d5", "1,2\n0,1d5"),
             ("10000,10", "10000,0"),
             ("0.5,0.25", "0.5,NaN"),

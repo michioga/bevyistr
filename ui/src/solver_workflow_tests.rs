@@ -75,6 +75,7 @@ fn reference_bar(mesh_index: usize) -> (FemMesh, AnalysisSetup) {
             .map(|node| node.id)
             .collect(),
         ngrp_name: None,
+        amplitude: None,
         rotation_center: None,
         dof_start: 1,
         dof_end: 3,
@@ -90,6 +91,7 @@ fn reference_bar(mesh_index: usize) -> (FemMesh, AnalysisSetup) {
                 mesh_index,
                 node: node.id,
                 ngrp_name: None,
+                amplitude: None,
                 rotation_center: None,
                 dof: 1,
                 value: NODAL_FORCE,
@@ -1282,6 +1284,7 @@ fn step_model_preserves_analysis_groups_in_mesh_and_solver_inputs() {
         mesh_index: 0,
         nodes: fixed.nodes.clone(),
         ngrp_name: Some(fixed.name.clone()),
+        amplitude: None,
         rotation_center: None,
         dof_start: 1,
         dof_end: 3,
@@ -1295,6 +1298,7 @@ fn step_model_preserves_analysis_groups_in_mesh_and_solver_inputs() {
             mesh_index: 0,
             node,
             ngrp_name: Some(loaded.name.clone()),
+            amplitude: None,
             rotation_center: None,
             dof: 1,
             value: NODAL_FORCE,
@@ -1854,4 +1858,158 @@ fn check_material_run(
     }
     assert_eq!(frames.last().unwrap().time, end_time);
     last_max
+}
+
+#[test]
+#[ignore = "Requires FrontISTR tutorials and installed fistr1 (500000 steps)"]
+fn installed_normal_dynamic_12() {
+    check_dynamic_run("12_dynamic_beam", 5000, 101, 0.005, false);
+}
+
+#[test]
+#[ignore = "Requires FrontISTR tutorials and installed fistr1 (100000 steps)"]
+fn installed_normal_dynamic_13() {
+    check_dynamic_run("13_dynamic_beam_nonlinear", 100, 1001, 0.001, false);
+}
+
+#[test]
+#[ignore = "Requires FrontISTR tutorials and installed fistr1"]
+fn installed_edited_dynamic_12_and_13() {
+    check_dynamic_run("12_dynamic_beam", 5000, 3, 5e-5, true);
+    check_dynamic_run("13_dynamic_beam_nonlinear", 100, 3, 1e-6, true);
+}
+
+fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit: bool) {
+    let stem = "beam";
+    let input = PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join(case);
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT").map_or_else(
+        || temp.path().to_owned(),
+        |root| {
+            tempfile::Builder::new()
+                .prefix(&format!("{}{case}", if edit { "edited-" } else { "" }))
+                .tempdir_in(root)
+                .unwrap()
+                .keep()
+        },
+    );
+    println!("Normal Run FrontISTR: {}", output.display());
+    let (mut app, button, _) = load_workflow_project(
+        &input,
+        &output,
+        stem,
+        installed_run(SolverLaunchMode::Direct),
+    );
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    assert_eq!(setup.amplitudes.len(), 1);
+    assert_eq!(setup.amplitudes[0].points.len(), 501);
+    assert_eq!(
+        setup.boundary_conditions[0].amplitude.as_deref(),
+        Some("AMP1")
+    );
+    assert_eq!(setup.nodal_loads[0].amplitude.as_deref(), Some("AMP1"));
+    assert_eq!(setup.output.write_res.frequency, stride);
+    let linear = case == "12_dynamic_beam";
+    assert_eq!(setup.output.log_frequency, linear.then_some(5000));
+    assert_eq!(
+        setup.solver.dynamic.as_ref().unwrap().integration.code(),
+        if linear { 11 } else { 1 }
+    );
+    if !linear {
+        assert_eq!(
+            setup.materials[0].hyperelastic,
+            Some(fem_core::Hyperelastic::NeoHooke {
+                c10: 1000.0,
+                d: 0.00005
+            })
+        );
+    }
+    if edit {
+        if !linear {
+            use crate::material_editor::{MaterialField, tests::edit_project_coefficient};
+            edit_project_coefficient(&mut app, MaterialField::C10, "975");
+        }
+        crate::solver_editor::dynamic_tests::edit_dynamic_project(&mut app, stride * 2);
+    }
+    let setup = app.world().resource::<AnalysisSetup>().clone();
+    click(&mut app, button);
+    let run = app.world().resource::<FrontistrRunState>();
+    assert!(
+        run.is_running(),
+        "{} {}",
+        run.status_label(),
+        run.log_label()
+    );
+    assert!(run.original_directory.is_none());
+    let project = hecmw::load_mesh_project(output.join("beam.msh")).unwrap();
+    assert!(
+        project.import_issues.is_empty(),
+        "{:?}",
+        project.import_issues
+    );
+    assert_eq!(project.amplitudes, setup.amplitudes);
+    let reloaded = hecmw::load_cnt_file(output.join("beam.cnt"), &project.mesh, 0).unwrap();
+    assert!(
+        reloaded.import_issues.is_empty(),
+        "{:?}",
+        reloaded.import_issues
+    );
+    let mut after = AnalysisSetup::default();
+    after.materials = project.materials;
+    reloaded.merge_into(&mut after);
+    assert_eq!(after.solver.dynamic, setup.solver.dynamic);
+    assert_eq!(after.solver.dynamic_step, setup.solver.dynamic_step);
+    assert_eq!(after.materials, setup.materials);
+    if edit && !linear {
+        assert_eq!(
+            after.materials[0].hyperelastic,
+            Some(fem_core::Hyperelastic::NeoHooke {
+                c10: 975.0,
+                d: 0.00005
+            })
+        );
+    }
+    assert_eq!(after.output.write_res, setup.output.write_res);
+    assert_eq!(after.output.log_frequency, setup.output.log_frequency);
+    assert_eq!(
+        after.nodal_loads[0].amplitude,
+        setup.nodal_loads[0].amplitude
+    );
+    assert_eq!(
+        after.boundary_conditions[0].amplitude,
+        setup.boundary_conditions[0].amplitude
+    );
+    wait_until(&mut app, 7200, |world| {
+        let run = world.resource::<FrontistrRunState>();
+        let status = &world.resource::<SolveResultsState>().status;
+        assert!(
+            run.is_running()
+                || (run.completed_results().is_some() && !status.starts_with("Could not")),
+            "{}\n{status}\n{}",
+            run.status_label(),
+            run.log_label()
+        );
+        *world.resource::<SidebarPage>() == SidebarPage::Results
+    });
+    let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+    assert_eq!(frames.len(), count);
+    for (i, frame) in frames.iter().enumerate() {
+        assert_eq!(frame.step, i as u32 * stride);
+        let Some(ResultField::NodeVector {
+            values, max_mag, ..
+        }) = frame.field_by_name("Displacement")
+        else {
+            panic!("No displacement for frame {i}")
+        };
+        assert_eq!(values.len(), project.mesh.nodes.len());
+        assert!(values.iter().all(|v| v.is_finite()));
+        if i + 1 == count {
+            println!(
+                "{case} step {} time {} max displacement {max_mag}",
+                frame.step, frame.time
+            );
+        }
+    }
+    assert!((frames.last().unwrap().time - end_time).abs() < 1e-9);
 }

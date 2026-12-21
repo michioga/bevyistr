@@ -6,7 +6,7 @@
 //!
 //!   `!HEADER`, `!NODE`, `!ELEMENT` (one block per element type),
 //!   `!NGROUP`, `!EGROUP`, `!SGROUP`, `!MATERIAL`, `!SECTION`,
-//!   `!CONTACT PAIR`, `!END`
+//!   `!CONTACT PAIR`, `!AMPLITUDE`, `!END`
 //!
 //! Coordinates are written in full `f64`-formatted `f32` values (6 decimal
 //! places) so precision is not lost in a read-modify-write round-trip even
@@ -109,6 +109,36 @@ pub fn write_msh_file_with_setup(
     write_msh_file_impl(path, model, mesh_index, Some(setup))
 }
 
+pub(crate) fn validate_amplitudes(setup: &AnalysisSetup) -> Result<(), String> {
+    let mut names = std::collections::HashSet::new();
+    for table in &setup.amplitudes {
+        table.validate()?;
+        if !names.insert(table.name.to_ascii_uppercase()) {
+            return Err(format!("Duplicate AMPLITUDE {}", table.name));
+        }
+    }
+    for amp in setup
+        .boundary_conditions
+        .iter()
+        .filter_map(|b| b.amplitude.as_ref())
+        .chain(
+            setup
+                .nodal_loads
+                .iter()
+                .filter_map(|l| l.amplitude.as_ref()),
+        )
+    {
+        if setup.solver.analysis_type != fem_core::AnalysisType::Dynamic
+            || !names.contains(&amp.to_ascii_uppercase())
+        {
+            return Err(format!(
+                "AMP={amp} requires dynamic analysis and a matching mesh AMPLITUDE"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn write_msh_file_impl(
     path: impl AsRef<Path>,
     model: &FemModel,
@@ -120,6 +150,9 @@ fn write_msh_file_impl(
         .get(mesh_index)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "mesh index out of range"))?;
 
+    if let Some(setup) = setup {
+        validate_amplitudes(setup).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    }
     validate_single_mesh_all_groups(mesh)?;
     let contacts = resolve_contact_pairs(model, Some(mesh_index), None)?;
     let setup = setup.map(|setup| (setup, model.mesh_rotation(mesh_index)));
@@ -196,6 +229,12 @@ fn write_msh_assembly_impl(
         return Ok((n, e, model.meshes.len()));
     }
 
+    if setup.is_some_and(|s| !s.amplitudes.is_empty()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Named amplitudes require a single mesh",
+        ));
+    }
     let mut combined = String::with_capacity(1024 * 64 * model.meshes.len());
     writeln!(combined, "!HEADER").unwrap();
     writeln!(
@@ -644,17 +683,19 @@ fn write_mesh_materials(out: &mut String, materials: &[FemMaterial]) {
             continue;
         }
 
-        let item_count = if material.density.is_some() { 2 } else { 1 };
+        let (young, poisson, density) = material
+            .mesh_elastic
+            .filter(|_| material.hyperelastic.is_some())
+            .unwrap_or((
+                material.young_modulus.unwrap_or(0.0),
+                material.poisson_ratio.unwrap_or(0.0),
+                material.density,
+            ));
+        let item_count = if density.is_some() { 2 } else { 1 };
         writeln!(out, "!MATERIAL,NAME={},ITEM={item_count}", material.name,).unwrap();
         writeln!(out, "!ITEM=1,SUBITEM=2").unwrap();
-        writeln!(
-            out,
-            " {},{}",
-            material.young_modulus.unwrap_or(0.0),
-            material.poisson_ratio.unwrap_or(0.0),
-        )
-        .unwrap();
-        if let Some(density) = material.density {
+        writeln!(out, " {},{}", young, poisson,).unwrap();
+        if let Some(density) = density {
             writeln!(out, "!ITEM=2,SUBITEM=1").unwrap();
             writeln!(out, " {density}").unwrap();
         }
@@ -828,6 +869,12 @@ fn build_msh(
     }
 
     if let Some((setup, rotation)) = setup {
+        for table in &setup.amplitudes {
+            writeln!(out, "!AMPLITUDE, NAME={}", table.name).unwrap();
+            for (value, time) in table.points.iter() {
+                writeln!(out, " {value:e}, {time:e}").unwrap();
+            }
+        }
         write_mesh_materials(&mut out, &setup.materials);
         for section in setup
             .sections

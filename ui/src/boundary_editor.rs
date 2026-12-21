@@ -1008,6 +1008,7 @@ pub(crate) fn apply_constraint_button_system(
                         mesh_index,
                         nodes: nodes.clone(),
                         ngrp_name: None,
+                        amplitude: None,
                         rotation_center,
                         dof_start: dof,
                         dof_end: dof,

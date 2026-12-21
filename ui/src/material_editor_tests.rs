@@ -812,7 +812,13 @@ pub(crate) fn edit_project_law(app: &mut App, field: &str, value: &str) {
 
 pub(crate) fn edit_project_coefficient(app: &mut App, field: MaterialField, value: &str) {
     open_project_material(app);
-    type_value(app, field, value);
+    let input = input_entity(app, field);
+    crate::widget_test_input::focus_text_input(app, input);
+    app.world_mut()
+        .get_mut::<EditableText>(input)
+        .unwrap()
+        .editor_mut()
+        .set_text(value);
     key(app, KeyCode::Enter);
     assert_eq!(text(app, field), value);
     app.insert_resource(SidebarPage::Solve);
@@ -950,4 +956,44 @@ fn time_law_drafts_edit_relaxation_and_norton_without_changing_step_type() {
         .press(KeyCode::ControlLeft);
     key(&mut app, KeyCode::KeyZ);
     assert_eq!(law(&app), terms);
+}
+
+#[test]
+fn neo_hooke_fields_accept_pointer_focus_and_keep_two_coefficients() {
+    let mut app = editor_app();
+    let mut mat = fem_core::FemMaterial::new("STEEL".to_string());
+    mat.hyperelastic = Some(fem_core::Hyperelastic::NeoHooke {
+        c10: 1000.,
+        d: 5e-5,
+    });
+    app.world_mut().resource_mut::<AnalysisSetup>().materials[0] = mat;
+    app.update();
+    for (field, edit) in [(MaterialField::C10, "975"), (MaterialField::D, "0.00006")] {
+        let input = input_entity(&mut app, field);
+        crate::widget_test_input::focus_text_input(&mut app, input);
+        app.world_mut()
+            .get_mut::<EditableText>(input)
+            .unwrap()
+            .editor_mut()
+            .set_text(edit);
+        key(&mut app, KeyCode::Enter);
+    }
+    let law = app.world().resource::<AnalysisSetup>().materials[0]
+        .hyperelastic
+        .unwrap();
+    assert_eq!(law.coefficients(), [975., 6e-5]);
+    for (shortcut, c10, d) in [
+        (KeyCode::KeyZ, "975", "0.00005"),
+        (KeyCode::KeyZ, "1000", "0.00005"),
+        (KeyCode::KeyY, "975", "0.00005"),
+        (KeyCode::KeyY, "975", "0.00006"),
+    ] {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        key(&mut app, shortcut);
+        app.update();
+        assert_eq!(text(&mut app, MaterialField::C10), c10);
+        assert_eq!(text(&mut app, MaterialField::D), d);
+    }
 }

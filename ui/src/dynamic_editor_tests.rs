@@ -1,0 +1,148 @@
+use super::*;
+use bevy::asset::AssetPlugin;
+use fem_core::AnalysisSetup;
+
+fn type_value(app: &mut App, field: SolverField, value: &str) {
+    let entity = app
+        .world_mut()
+        .query::<(Entity, &SolverValueInput)>()
+        .iter(app.world())
+        .find(|(_, f)| f.0 == field)
+        .unwrap()
+        .0;
+    crate::widget_test_input::focus_text_input(app, entity);
+    app.world_mut()
+        .get_mut::<EditableText>(entity)
+        .unwrap()
+        .editor_mut()
+        .set_text(value);
+}
+
+fn key(app: &mut App, code: KeyCode) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(code);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+}
+
+/// Exercise the same Bevy text widgets and Enter handling as the Solve panel.
+pub(crate) fn edit_dynamic_project(app: &mut App, steps: u32) {
+    use SolverField::*;
+    attach(app);
+    let count = steps.to_string();
+    let duration = format!("{:e}", steps as f64 * 5e-9);
+    for (field, value) in [
+        (DynamicEnd, "0.02"),
+        (DynamicIncrement, "5e-9"),
+        (DynamicSubsteps, &count),
+        (DynamicStepIncrement, "5e-9"),
+        (DynamicStepDuration, &duration),
+        (DynamicStepCount, &count),
+        (DynamicLog, "100"),
+        (TableValue, "0.5"),
+        (TableRow, "2"),
+        (TableValue, "0.75"),
+        (TableTime, "9e-6"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<InputFocus>().get().is_none(),
+            "{field:?}"
+        );
+    }
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+    app.update();
+    let setup = app.world().resource::<AnalysisSetup>();
+    let d = setup.solver.dynamic.as_ref().unwrap();
+    assert_eq!(
+        (d.end_time, d.fallback_increment, d.fallback_substeps),
+        (0.02, 5e-9, steps)
+    );
+    let step = setup.solver.dynamic_step.as_ref().unwrap();
+    assert_eq!(
+        (step.increment, step.duration, step.substeps),
+        (5e-9, steps as f64 * 5e-9, Some(steps))
+    );
+    assert_eq!(setup.output.log_frequency, Some(100));
+    assert_eq!(setup.amplitudes[0].points[..2], [(0.5, 0.0), (0.75, 9e-6)]);
+}
+
+fn attach(app: &mut App) {
+    if !app.is_plugin_added::<AssetPlugin>() {
+        crate::widget_test_input::enable_bsn(app);
+    }
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<InputFocus>()
+        .init_resource::<UiKeyboardState>()
+        .init_resource::<SolverEditorState>()
+        .add_systems(Update, solver_numeric_input_system);
+    app.world_mut()
+        .commands()
+        .spawn(Node::default())
+        .with_children(spawn_solver_exact_editor);
+    app.world_mut().flush();
+    app.update();
+}
+
+#[test]
+fn selecting_points_updates_the_heading_and_time_edits_respect_neighbors() {
+    use SolverField::*;
+    let mut app = App::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("beam.cnt");
+    std::fs::write(
+        &path,
+        concat!(
+            "!SOLUTION,TYPE=DYNAMIC\n!DYNAMIC,TYPE=LINEAR\n",
+            "11,1\n0,1,500000,1e-8\n0.5,0.25\n1,1,0,0\n100000,1,500\n1,1,1,1,1,1\n",
+            "!STEP,SUBSTEPS=500000\n1e-8,5e-3\n!END\n",
+        ),
+    )
+    .unwrap();
+    let mut setup = AnalysisSetup::default();
+    hecmw::load_cnt_file(&path, &fem_core::FemMesh::demo_hex8(), 0)
+        .unwrap()
+        .merge_into(&mut setup);
+    setup.amplitudes.push(fem_core::Amplitude {
+        name: "AMP1".into(),
+        points: vec![(1., 0.), (2., 1e-5), (3., 2e-5)].into(),
+    });
+    let original = setup.amplitudes[0].clone();
+    app.insert_resource(setup);
+    attach(&mut app);
+    type_value(&mut app, TableRow, "2");
+    key(&mut app, KeyCode::Enter);
+    let world = app.world_mut();
+    let heading = world
+        .query::<(&SolverControlGroup, &Text)>()
+        .iter(world)
+        .find(|(g, _)| matches!(g, SolverControlGroup::AmplitudeInfo))
+        .unwrap()
+        .1;
+    assert!(heading.0.contains("Point 2 / 3"), "{}", heading.0);
+    let settings = &world.resource::<AnalysisSetup>().solver;
+    assert!(!NewmarkGamma.active(settings));
+    assert!(!NewmarkBeta.active(settings));
+    for (field, bad) in [
+        (TableRow, "4"),
+        (TableTime, "0"),
+        (TableTime, "2e-5"),
+        (TableValue, "NaN"),
+    ] {
+        type_value(&mut app, field, bad);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<SolverEditorState>().error.is_some());
+        key(&mut app, KeyCode::Escape);
+    }
+    type_value(&mut app, TableTime, "9.5e-6");
+    key(&mut app, KeyCode::Enter);
+    let table = &app.world().resource::<AnalysisSetup>().amplitudes[0];
+    assert_eq!(table.points[1], (2., 9.5e-6));
+    assert_eq!(original.points[1], (2., 1e-5));
+}

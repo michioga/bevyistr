@@ -181,6 +181,7 @@ pub struct HecmwMeshProject {
     pub sections: Vec<fem_core::Section>,
     pub contacts: Vec<HecmwContactPairDefinition>,
     pub equations: Vec<fem_core::MpcEquation>,
+    pub amplitudes: Vec<fem_core::Amplitude>,
     pub import_issues: Vec<fem_core::SetupImportIssue>,
 }
 
@@ -190,7 +191,7 @@ pub fn load_mesh_project(path: impl AsRef<Path>) -> Result<HecmwMeshProject, Hec
     let source = fs::read_to_string(path)?;
     let mesh = parse_mesh_str(&source).map_err(HecmwLoadError::from)?;
     let (mut materials, mut sections) = parse_msh_setup(&source, 0);
-    let (import_issues, fluid_placeholders) =
+    let (import_issues, fluid_placeholders, amplitudes) =
         msh_compatibility::audit(&source, path, &mesh, &sections);
     for material in &mut materials {
         if fluid_placeholders.contains(&material.name) {
@@ -210,7 +211,15 @@ pub fn load_mesh_project(path: impl AsRef<Path>) -> Result<HecmwMeshProject, Hec
     let contacts = parse_msh_contact_pairs(&source);
     let equation_source = expand_msh_equation_inputs(&source, path)?;
     let equations = parse_msh_equations(&equation_source, &mesh);
-    Ok(HecmwMeshProject { mesh, materials, sections, contacts, equations, import_issues })
+    Ok(HecmwMeshProject {
+        mesh,
+        materials,
+        sections,
+        contacts,
+        equations,
+        amplitudes,
+        import_issues,
+    })
 }
 
 #[derive(Debug, Clone)]

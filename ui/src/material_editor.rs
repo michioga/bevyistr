@@ -49,13 +49,18 @@ impl MaterialField {
 
     fn coefficient(self, law: &mut Hyperelastic) -> Option<&mut f64> {
         match (self, law) {
-            (Self::C10, Hyperelastic::MooneyRivlin { c10, .. }) => Some(c10),
+            (
+                Self::C10,
+                Hyperelastic::MooneyRivlin { c10, .. } | Hyperelastic::NeoHooke { c10, .. },
+            ) => Some(c10),
             (Self::C01, Hyperelastic::MooneyRivlin { c01, .. }) => Some(c01),
             (Self::Mu, Hyperelastic::ArrudaBoyce { mu, .. }) => Some(mu),
             (Self::LambdaM, Hyperelastic::ArrudaBoyce { lambda_m, .. }) => Some(lambda_m),
             (
                 Self::D,
-                Hyperelastic::MooneyRivlin { d, .. } | Hyperelastic::ArrudaBoyce { d, .. },
+                Hyperelastic::NeoHooke { d, .. }
+                | Hyperelastic::MooneyRivlin { d, .. }
+                | Hyperelastic::ArrudaBoyce { d, .. },
             ) => Some(d),
             _ => None,
         }
@@ -275,6 +280,7 @@ fn material_value_row(parent: &mut ChildSpawnerCommands, field: MaterialField) {
             })
             .insert((
                 bevy::ui_widgets::TextInput,
+                bevy::input_focus::tab_navigation::TabIndex(0),
                 EditableText {
                     visible_width: Some(14.0),
                     max_characters: Some(48),
@@ -480,6 +486,7 @@ pub(crate) fn material_numeric_input_system(
                     && (context_changed || text.0.is_empty())
                 {
                     let units = match model {
+                        Hyperelastic::NeoHooke { .. } => "Neo-Hookean C10 in stress units",
                         Hyperelastic::MooneyRivlin { .. } => "C10, C01 in stress units",
                         Hyperelastic::ArrudaBoyce { .. } => {
                             "mu in stress units, lambda_m dimensionless"

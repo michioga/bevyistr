@@ -120,3 +120,25 @@ pub(crate) fn active_list_row(world: &World) -> Option<Entity> {
     let list = world.resource::<bevy::input_focus::InputFocus>().get()?;
     world.get::<bevy::ui_widgets::ActiveDescendant>(list)?.0
 }
+
+/// Let Bevy resolve focus from a real pointer press. Setting InputFocus
+/// directly would hide missing TabIndex components on text inputs.
+pub(crate) fn focus_text_input(app: &mut App, entity: Entity) {
+    use bevy::input_focus::{InputFocus, InputFocusVisible, pointer_focus::PointerFocusPlugin};
+    if !app.is_plugin_added::<PointerFocusPlugin>() {
+        app.init_resource::<InputFocusVisible>()
+            .add_plugins(PointerFocusPlugin);
+        let world = app.world_mut();
+        if world
+            .query::<&bevy::window::PrimaryWindow>()
+            .iter(world)
+            .next()
+            .is_none()
+        {
+            world.spawn(bevy::window::PrimaryWindow);
+        }
+    }
+    app.world_mut().resource_mut::<InputFocus>().clear();
+    click(app.world_mut(), entity);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(entity));
+}

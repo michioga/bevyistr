@@ -295,7 +295,7 @@ fn validate_project_and_output_groups(
 
     validate_analysis_setup(model, setup, &mut report);
     let output_group_rewrites = validate_output_groups(model, &setup.output, &mut report);
-    validate_flow_mesh(model, setup, &mut report);
+    validate_dynamic_mesh(model, setup, &mut report);
     validate_contacts(model, setup, &mut report);
     for blocker in crate::cnt_writer::step_contact_blockers(setup, &model.contacts) {
         report.error("Step groups", blocker);
@@ -417,7 +417,7 @@ fn validate_output_groups(
     rewrites
 }
 
-fn validate_flow_mesh(
+fn validate_dynamic_mesh(
     model: &FemModel,
     setup: &AnalysisSetup,
     report: &mut FrontistrValidationReport,
@@ -427,6 +427,9 @@ fn validate_flow_mesh(
             .iter()
             .any(|element| element.element_type == ElementType::FluidTet4)
     });
+    if !setup.amplitudes.is_empty() && model.meshes.len() != 1 {
+        report.error("AMPLITUDE", "Named amplitudes require a single mesh");
+    }
     if setup.solver.analysis_type != AnalysisType::Dynamic {
         if has_fluid_elements {
             report.error(
@@ -438,9 +441,30 @@ fn validate_flow_mesh(
     }
 
     let [mesh] = model.meshes.as_slice() else {
-        report.error("Flow mesh", "Dynamic flow requires a single mesh");
+        report.error("Dynamic mesh", "Dynamic analysis requires a single mesh");
         return;
     };
+    if !has_fluid_elements && !setup.materials.iter().any(|m| m.mesh_fluid_placeholder) {
+        if !model.contacts.is_empty() {
+            report.error("Dynamic mesh", "Dynamic contact is not supported");
+        }
+        if let Some(d) = &setup.solver.dynamic {
+            let target = &d.monitor_node_or_group;
+            let found = match target.parse::<u32>() {
+                Ok(id) => mesh.node_position(fem_core::NodeId(id)).is_some(),
+                Err(_) => {
+                    target.eq_ignore_ascii_case("ALL")
+                        || mesh.node_sets.iter().any(|set| {
+                            set.name.eq_ignore_ascii_case(target) && !set.nodes.is_empty()
+                        })
+                }
+            };
+            if !found {
+                report.error("DYNAMIC", format!("Missing monitor node or group {target}"));
+            }
+        }
+        return;
+    }
     if !has_fluid_elements
         || mesh
             .elements
@@ -1197,6 +1221,7 @@ mod tests {
                 mesh_index: 0,
                 node,
                 ngrp_name: Some("LOADED".into()),
+                amplitude: None,
                 rotation_center: None,
                 dof: 1,
                 value: 3.0,
@@ -1353,6 +1378,7 @@ mod tests {
                 mesh_index: 1,
                 nodes: vec![NodeId(2)],
                 ngrp_name: None,
+                amplitude: None,
                 rotation_center: Some(RotationCenter::from_node(1, NodeId(4))),
                 dof_start: 1,
                 dof_end: 3,
@@ -1364,6 +1390,7 @@ mod tests {
                 mesh_index: 1,
                 node: NodeId(3),
                 ngrp_name: None,
+                amplitude: None,
                 rotation_center: Some(RotationCenter::from_node(1, NodeId(5))),
                 dof: 1,
                 value: 10.0,
@@ -1421,6 +1448,7 @@ mod tests {
                 mesh_index: 1,
                 nodes: vec![NodeId(0)],
                 ngrp_name: Some("FIX".into()),
+                amplitude: None,
                 rotation_center: Some(RotationCenter::from_group(1, "CENTER", Some(NodeId(0)))),
                 dof_start: 1,
                 dof_end: 3,
@@ -1432,6 +1460,7 @@ mod tests {
                 mesh_index: 1,
                 node: NodeId(0),
                 ngrp_name: Some("LOAD".into()),
+                amplitude: None,
                 rotation_center: None,
                 dof: 1,
                 value: 1.0,
@@ -1517,6 +1546,7 @@ mod tests {
             mesh_index: 0,
             nodes: vec![NodeId(999)],
             ngrp_name: None,
+            amplitude: None,
             rotation_center: None,
             dof_start: 0,
             dof_end: 7,
@@ -1815,6 +1845,7 @@ mod tests {
             mesh_index: 1,
             nodes: vec![NodeId(1)],
             ngrp_name: Some("FIX".into()),
+            amplitude: None,
             rotation_center: None,
             dof_start: 1,
             dof_end: 3,

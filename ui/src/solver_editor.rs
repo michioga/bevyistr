@@ -26,6 +26,10 @@ const TEXT_MUTED: Color = Color::srgb(0.58, 0.66, 0.70);
 #[path = "eigen_editor_tests.rs"]
 mod eigen_tests;
 
+#[cfg(test)]
+#[path = "dynamic_editor_tests.rs"]
+pub(crate) mod dynamic_tests;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolverField {
     Substeps,
@@ -50,6 +54,15 @@ pub(crate) enum SolverField {
     EigenTolerance,
     EigenMaxIterations,
     EigenShift,
+    DynamicStepIncrement,
+    DynamicStepDuration,
+    DynamicStepCount,
+    DynamicLog,
+    DynamicEnd,
+    TableNumber,
+    TableRow,
+    TableValue,
+    TableTime,
     DynamicSubsteps,
     DynamicIncrement,
     NewmarkGamma,
@@ -81,6 +94,15 @@ impl SolverField {
             Self::EigenTolerance => "Eigen tolerance",
             Self::EigenMaxIterations => "Eigen maximum iterations",
             Self::EigenShift => "Eigen shift",
+            Self::DynamicStepIncrement => "STEP increment (DTIME)",
+            Self::DynamicStepDuration => "STEP duration (ETIME)",
+            Self::DynamicStepCount => "STEP substeps",
+            Self::DynamicLog => "LOG frequency",
+            Self::DynamicEnd => "DYNAMIC end time",
+            Self::TableNumber => "Amplitude table",
+            Self::TableRow => "Amplitude point",
+            Self::TableValue => "Amplitude value",
+            Self::TableTime => "Amplitude time",
             Self::DynamicSubsteps => "Fallback substeps",
             Self::DynamicIncrement => "Time increment (t_delta)",
             Self::NewmarkGamma => "Newmark gamma",
@@ -114,7 +136,24 @@ impl SolverField {
             | Self::EigenTolerance
             | Self::EigenMaxIterations
             | Self::EigenShift => settings.analysis_type == AnalysisType::Eigen,
-            Self::DynamicSubsteps | Self::DynamicIncrement | Self::NewmarkGamma | Self::NewmarkBeta => {
+            Self::DynamicStepIncrement | Self::DynamicStepDuration | Self::DynamicStepCount => {
+                settings.analysis_type == AnalysisType::Dynamic && settings.dynamic_step.is_some()
+            }
+            Self::NewmarkGamma | Self::NewmarkBeta => {
+                settings.analysis_type == AnalysisType::Dynamic
+                    && settings
+                        .dynamic
+                        .as_ref()
+                        .is_some_and(|d| d.integration == fem_core::TimeIntegration::Newmark)
+            }
+            Self::DynamicSubsteps
+            | Self::DynamicIncrement
+            | Self::DynamicEnd
+            | Self::DynamicLog
+            | Self::TableNumber
+            | Self::TableRow
+            | Self::TableValue
+            | Self::TableTime => {
                 settings.analysis_type == AnalysisType::Dynamic && settings.dynamic.is_some()
             }
             Self::ContactAugmentationIterations => {
@@ -137,26 +176,59 @@ impl SolverField {
         }
     }
 
+    fn visible(self, setup: &fem_core::AnalysisSetup) -> bool {
+        self.active(&setup.solver)
+            && match self {
+                Self::TableNumber => setup.amplitudes.len() > 1,
+                Self::TableRow | Self::TableValue | Self::TableTime => !setup.amplitudes.is_empty(),
+                _ => true,
+            }
+    }
+
     fn optional(self) -> bool {
         matches!(
             self,
-            Self::MaxIterations | Self::ConvergenceTolerance | Self::PreconditionerIterations
-                | Self::GmresSubspaces | Self::OrderingColors | Self::PreconditionerReuse
-                | Self::DiagonalScale | Self::SsorRelaxation | Self::ContactAugmentationIterations
-                | Self::PreconditionerLogLevel | Self::ConditionEstimatePeriod
-                | Self::ResidualRecomputePeriod | Self::OptionInteger(..) | Self::OptionReal(..)
+            Self::DynamicLog
+                | Self::DynamicStepCount
+                | Self::MaxIterations
+                | Self::ConvergenceTolerance
+                | Self::PreconditionerIterations
+                | Self::GmresSubspaces
+                | Self::OrderingColors
+                | Self::PreconditionerReuse
+                | Self::DiagonalScale
+                | Self::SsorRelaxation
+                | Self::ContactAugmentationIterations
+                | Self::PreconditionerLogLevel
+                | Self::ConditionEstimatePeriod
+                | Self::ResidualRecomputePeriod
+                | Self::OptionInteger(..)
+                | Self::OptionReal(..)
         )
     }
 
     fn integer(self) -> bool {
         matches!(
             self,
-            Self::Substeps | Self::MaxIterations | Self::PreconditionerIterations
-                | Self::GmresSubspaces | Self::OrderingColors | Self::PreconditionerReuse
-                | Self::NonlinearMaxIterations | Self::EigenModes | Self::EigenMaxIterations
-                | Self::DynamicSubsteps | Self::ContactAugmentationIterations
-                | Self::PreconditionerLogLevel | Self::ConditionEstimatePeriod
-                | Self::ResidualRecomputePeriod | Self::OptionInteger(..)
+            Self::Substeps
+                | Self::MaxIterations
+                | Self::PreconditionerIterations
+                | Self::GmresSubspaces
+                | Self::OrderingColors
+                | Self::PreconditionerReuse
+                | Self::NonlinearMaxIterations
+                | Self::EigenModes
+                | Self::EigenMaxIterations
+                | Self::TableNumber
+                | Self::TableRow
+                | Self::DynamicStepCount
+                | Self::DynamicLog
+                | Self::DynamicSubsteps
+                | Self::ContactAugmentationIterations
+                | Self::PreconditionerLogLevel
+                | Self::ConditionEstimatePeriod
+                | Self::ResidualRecomputePeriod
+                | Self::OptionInteger(..)
         )
     }
 
@@ -175,6 +247,8 @@ pub(crate) enum SolverControlGroup {
     Eigen,
     Dynamic,
     DynamicStep,
+    DynamicInfo,
+    AmplitudeInfo,
     NonlinearSteps,
 }
 
@@ -188,6 +262,9 @@ pub(crate) struct SolverInputStatus;
 #[derive(Resource, Debug, Clone, Default)]
 pub(crate) struct SolverEditorState {
     error: Option<(SolverField, String)>,
+    version: u64,
+    table: usize,
+    row: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -326,10 +403,14 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         .insert(ChildOf(panel));
 
     commands
+        .spawn_scene(solver_hint("", 10.0))
+        .insert((ChildOf(panel), SolverControlGroup::DynamicInfo));
+    commands
         .spawn_scene(solver_group(
             SolverControlGroup::Dynamic,
-            "TIME INTEGRATION | !DYNAMIC (Newmark)",
+            "TIME INTEGRATION | !DYNAMIC",
             [
+                ("End time", DynamicEnd, "DynamicEndInput"),
                 ("Fallback substeps", DynamicSubsteps, "DynamicSubstepsInput"),
                 (
                     "Increment (t_delta)",
@@ -338,10 +419,36 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
                 ),
                 ("Newmark gamma", NewmarkGamma, "DynamicGammaInput"),
                 ("Newmark beta", NewmarkBeta, "DynamicBetaInput"),
+                (
+                    "STEP DTIME",
+                    DynamicStepIncrement,
+                    "DynamicStepIncrementInput",
+                ),
+                (
+                    "STEP ETIME",
+                    DynamicStepDuration,
+                    "DynamicStepDurationInput",
+                ),
+                ("STEP substeps", DynamicStepCount, "DynamicStepCountInput"),
+                ("LOG every (steps)", DynamicLog, "DynamicLogInput"),
             ],
             None,
         ))
         .insert(ChildOf(panel));
+
+    commands
+        .spawn_scene(solver_hint("", 10.0))
+        .insert((ChildOf(panel), SolverControlGroup::AmplitudeInfo));
+    for (label, field, name) in [
+        ("Table no.", TableNumber, "AmplitudeTableInput"),
+        ("Point no.", TableRow, "AmplitudeRowInput"),
+        ("Value", TableValue, "AmplitudeValueInput"),
+        ("Time", TableTime, "AmplitudeTimeInput"),
+    ] {
+        commands
+            .spawn_scene(solver_value_row(label, field, name))
+            .insert(ChildOf(panel));
+    }
 
     for group in [
         SolverControlGroup::DynamicStep,
@@ -483,6 +590,7 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
                 border_radius: BorderRadius::all(px(3.0)),
             }
             ~{TextInput}
+            ~{bevy::input_focus::tab_navigation::TabIndex(0)}
             ~{editable}
             ~{filter}
             ~{TextLayout { justify: Justify::End, ..TextLayout::no_wrap() }}
@@ -504,6 +612,7 @@ pub(crate) fn solver_numeric_input_system(
     mut keyboard_state: ResMut<UiKeyboardState>,
     mut setup: ResMut<fem_core::AnalysisSetup>,
     mut state: ResMut<SolverEditorState>,
+    version: Option<Res<fem_core::FemModelVersion>>,
     mut inputs: Query<(
         Entity,
         &SolverValueInput,
@@ -513,10 +622,94 @@ pub(crate) fn solver_numeric_input_system(
     mut statuses: Query<&mut Text, (With<SolverInputStatus>, Without<SolverControlGroup>)>,
     mut groups: Query<(&SolverControlGroup, &mut Node, Option<&mut Text>)>,
 ) {
+    let version = version.map_or(0, |v| v.value);
+    if state.version != version {
+        if input_focus.get().is_some_and(|e| inputs.contains(e)) {
+            input_focus.clear();
+        }
+        *state = SolverEditorState {
+            version,
+            ..default()
+        };
+    }
+    if state.table >= setup.amplitudes.len() && state.table != 0 {
+        state.table = 0;
+    }
+    if state.row != 0
+        && setup
+            .amplitudes
+            .get(state.table)
+            .is_none_or(|a| state.row >= a.points.len())
+    {
+        state.row = 0;
+    }
+    let focused_entity = input_focus.get();
+    if state.error.is_some() && !focused_entity.is_some_and(|entity| inputs.contains(entity)) {
+        state.error = None;
+    }
+
+    for (entity, field, mut input, mut border) in &mut inputs {
+        let active = field.0.visible(&setup)
+            && (!matches!(field.0, SolverField::TableValue | SolverField::TableTime)
+                || setup
+                    .amplitudes
+                    .get(state.table)
+                    .is_some_and(|a| !a.points.is_empty()));
+        if !active && focused_entity == Some(entity) {
+            input_focus.clear();
+            state.error = None;
+        }
+        let focused = active && focused_entity == Some(entity);
+        let current = editable_value(&input);
+
+        if focused {
+            if keys.just_pressed(KeyCode::Escape) {
+                let restored = state.value_text(&setup, field.0);
+                input.editor_mut().set_text(&restored);
+                input.queue_edit(bevy::text::TextEdit::TextEnd(false));
+                state.error = None;
+                input_focus.clear();
+                keyboard_state.text_editing = true;
+            } else {
+                match state.parse(&setup, field.0, &current) {
+                    Ok(value) => {
+                        state.error = None;
+                        if keys.just_pressed(KeyCode::Enter) && !input.is_composing() {
+                            state.apply(&mut setup, field.0, value);
+                            input_focus.clear();
+                            keyboard_state.text_editing = true;
+                        }
+                    }
+                    Err(message) => state.error = Some((field.0, message)),
+                }
+            }
+        } else {
+            let desired = state.value_text(&setup, field.0);
+            if current != desired {
+                input.editor_mut().set_text(&desired);
+                input.queue_edit(bevy::text::TextEdit::TextEnd(false));
+            }
+        }
+
+        let field_has_error = state
+            .error
+            .as_ref()
+            .is_some_and(|(error_field, _)| *error_field == field.0);
+        *border = BorderColor::all(if field_has_error {
+            INPUT_ERROR_BORDER
+        } else if focused {
+            INPUT_FOCUS_BORDER
+        } else {
+            INPUT_BORDER
+        });
+    }
+
+    // Read the change ticks after committing edits. This system won't see
+    // its own writes as new changes on the next frame.
     for (group, mut node, summary) in &mut groups {
         let visible = match group {
             SolverControlGroup::Linear => setup.solver.solver_method.is_iterative(),
-            SolverControlGroup::Field(field) => field.active(&setup.solver),
+            SolverControlGroup::Field(field) => field.visible(&setup),
             SolverControlGroup::Nonlinear => {
                 SolverField::NonlinearMaxIterations.active(&setup.solver)
             }
@@ -526,6 +719,45 @@ pub(crate) fn solver_numeric_input_system(
                 setup.solver.analysis_type == AnalysisType::Eigen
             }
             SolverControlGroup::Dynamic => SolverField::DynamicSubsteps.active(&setup.solver),
+            SolverControlGroup::DynamicInfo => {
+                let visible = SolverField::DynamicEnd.visible(&setup);
+                if visible
+                    && let Some(mut text) = summary
+                    && (setup.is_changed() || text.0.is_empty())
+                {
+                    let d = setup.solver.dynamic.as_ref().unwrap();
+                    let method = match d.integration {
+                        fem_core::TimeIntegration::CentralDifference => {
+                            "Explicit central difference (11, 1)"
+                        }
+                        fem_core::TimeIntegration::Newmark => "Implicit Newmark (1, 1)",
+                    };
+                    let kind = if d.nonlinear { "Nonlinear" } else { "Linear" };
+                    text.set_if_neq(Text::new(format!(
+                        "{kind} | {method}\nMonitor {} every {} steps",
+                        d.monitor_node_or_group, d.monitor_interval
+                    )));
+                }
+                visible
+            }
+            SolverControlGroup::AmplitudeInfo => {
+                let visible = SolverField::TableRow.visible(&setup);
+                if visible
+                    && let Some(mut text) = summary
+                    && (text.0.is_empty() || setup.is_changed() || state.is_changed())
+                {
+                    let table = &setup.amplitudes[state.table];
+                    text.set_if_neq(Text::new(format!(
+                        "MSH !AMPLITUDE | {} ({}/{})\nPoint {} / {} | Enter selects or applies",
+                        table.name,
+                        state.table + 1,
+                        setup.amplitudes.len(),
+                        state.row + 1,
+                        table.points.len()
+                    )));
+                }
+                visible
+            }
             SolverControlGroup::NonlinearSteps => {
                 let steps = &setup.solver.nonlinear_steps;
                 let inactive = !setup.solver.has_visco_step()
@@ -571,68 +803,100 @@ pub(crate) fn solver_numeric_input_system(
             node.display = display;
         }
     }
-    let focused_entity = input_focus.get();
-    if !focused_entity.is_some_and(|entity| inputs.contains(entity)) {
-        state.error = None;
-    }
-
-    for (entity, field, mut input, mut border) in &mut inputs {
-        let active = field.0.active(&setup.solver);
-        if !active && focused_entity == Some(entity) {
-            input_focus.clear();
-            state.error = None;
-        }
-        let focused = active && focused_entity == Some(entity);
-        let current = editable_value(&input);
-
-        if focused {
-            if keys.just_pressed(KeyCode::Escape) {
-                let restored = solver_value_text(&setup.solver, field.0);
-                input.editor_mut().set_text(&restored);
-                input.queue_edit(bevy::text::TextEdit::TextEnd(false));
-                state.error = None;
-                input_focus.clear();
-                keyboard_state.text_editing = true;
-            } else {
-                match parse_solver_value(field.0, &current) {
-                    Ok(value) => {
-                        state.error = None;
-                        if keys.just_pressed(KeyCode::Enter) && !input.is_composing() {
-                            apply_solver_value(&mut setup.solver, field.0, value);
-                            input_focus.clear();
-                            keyboard_state.text_editing = true;
-                        }
-                    }
-                    Err(message) => state.error = Some((field.0, message)),
-                }
-            }
-        } else {
-            let desired = solver_value_text(&setup.solver, field.0);
-            if current != desired {
-                input.editor_mut().set_text(&desired);
-                input.queue_edit(bevy::text::TextEdit::TextEnd(false));
-            }
-        }
-
-        let field_has_error = state
-            .error
-            .as_ref()
-            .is_some_and(|(error_field, _)| *error_field == field.0);
-        *border = BorderColor::all(if field_has_error {
-            INPUT_ERROR_BORDER
-        } else if focused {
-            INPUT_FOCUS_BORDER
-        } else {
-            INPUT_BORDER
-        });
-    }
-
     if let Ok(mut status) = statuses.single_mut() {
         **status = state
             .error
             .as_ref()
             .map(|(field, message)| format!("{}: {message}; Esc restores", field.label()))
             .unwrap_or_else(|| "Enter applies an exact value; Esc restores".to_string());
+    }
+}
+
+impl SolverEditorState {
+    fn value_text(&self, setup: &fem_core::AnalysisSetup, field: SolverField) -> String {
+        match field {
+            SolverField::DynamicLog => format_optional_count(setup.output.log_frequency),
+            SolverField::TableNumber => (self.table + 1).to_string(),
+            SolverField::TableRow => (self.row + 1).to_string(),
+            SolverField::TableValue | SolverField::TableTime => {
+                let point = setup
+                    .amplitudes
+                    .get(self.table)
+                    .and_then(|a| a.points.get(self.row));
+                format_optional_real(point.map(|p| {
+                    if field == SolverField::TableTime {
+                        p.1
+                    } else {
+                        p.0
+                    }
+                }))
+            }
+            _ => solver_value_text(&setup.solver, field),
+        }
+    }
+
+    fn parse(
+        &self,
+        setup: &fem_core::AnalysisSetup,
+        field: SolverField,
+        text: &str,
+    ) -> Result<ParsedSolverValue, String> {
+        let value = parse_solver_value(field, text)?;
+        match (field, value) {
+            (SolverField::TableNumber, ParsedSolverValue::Integer(n))
+                if n as usize > setup.amplitudes.len() =>
+            {
+                return Err("table number out of range".into());
+            }
+            (SolverField::TableRow, ParsedSolverValue::Integer(n))
+                if n as usize > setup.amplitudes[self.table].points.len() =>
+            {
+                return Err("point number out of range".into());
+            }
+            (SolverField::TableTime, ParsedSolverValue::Double(time)) => {
+                let points = &setup.amplitudes[self.table].points;
+                if (self.row > 0 && points[self.row - 1].1 >= time)
+                    || points.get(self.row + 1).is_some_and(|p| p.1 <= time)
+                {
+                    return Err("time must stay between adjacent points".into());
+                }
+            }
+            (SolverField::DynamicEnd, ParsedSolverValue::Double(t))
+                if t <= setup.solver.dynamic.as_ref().unwrap().start_time =>
+            {
+                return Err("end must follow start".into());
+            }
+            _ => {}
+        }
+        Ok(value)
+    }
+
+    fn apply(
+        &mut self,
+        setup: &mut ResMut<fem_core::AnalysisSetup>,
+        field: SolverField,
+        value: ParsedSolverValue,
+    ) {
+        match (field, value) {
+            (SolverField::DynamicLog, ParsedSolverValue::OptionalInteger(n)) => {
+                setup.output.log_frequency = n
+            }
+            (SolverField::TableNumber, ParsedSolverValue::Integer(n)) => {
+                self.table = n as usize - 1;
+                self.row = 0;
+            }
+            (SolverField::TableRow, ParsedSolverValue::Integer(n)) => self.row = n as usize - 1,
+            (SolverField::TableTime | SolverField::TableValue, ParsedSolverValue::Double(v)) => {
+                let point = &mut std::sync::Arc::make_mut(&mut setup.amplitudes[self.table].points)
+                    [self.row];
+                if field == SolverField::TableTime {
+                    point.1 = v;
+                } else {
+                    point.0 = v;
+                }
+            }
+            _ => apply_solver_value(&mut setup.solver, field, value),
+        }
     }
 }
 
@@ -678,9 +942,32 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::EigenMaxIterations => settings.eigen.max_iterations.to_string(),
         SolverField::EigenTolerance => format!("{:.16e}", settings.eigen.tolerance),
         SolverField::EigenShift => format!("{:.16e}", settings.eigen.shift),
-        SolverField::DynamicSubsteps => format_optional_count(settings.dynamic.as_ref().map(|d| d.fallback_substeps)),
-        SolverField::DynamicIncrement => format_optional_real(settings.dynamic.as_ref().map(|d| d.fallback_increment)),
-        SolverField::NewmarkGamma => format_optional_real(settings.dynamic.as_ref().map(|d| d.gamma)),
+        SolverField::DynamicLog
+        | SolverField::TableNumber
+        | SolverField::TableRow
+        | SolverField::TableValue
+        | SolverField::TableTime => unreachable!("project field"),
+        SolverField::DynamicStepCount => {
+            format_optional_count(settings.dynamic_step.as_ref().and_then(|s| s.substeps))
+        }
+        SolverField::DynamicStepIncrement => {
+            format_optional_real(settings.dynamic_step.as_ref().map(|s| s.increment))
+        }
+        SolverField::DynamicStepDuration => {
+            format_optional_real(settings.dynamic_step.as_ref().map(|s| s.duration))
+        }
+        SolverField::DynamicEnd => {
+            format_optional_real(settings.dynamic.as_ref().map(|d| d.end_time))
+        }
+        SolverField::DynamicSubsteps => {
+            format_optional_count(settings.dynamic.as_ref().map(|d| d.fallback_substeps))
+        }
+        SolverField::DynamicIncrement => {
+            format_optional_real(settings.dynamic.as_ref().map(|d| d.fallback_increment))
+        }
+        SolverField::NewmarkGamma => {
+            format_optional_real(settings.dynamic.as_ref().map(|d| d.gamma))
+        }
         SolverField::NewmarkBeta => format_optional_real(settings.dynamic.as_ref().map(|d| d.beta)),
     }
 }
@@ -832,6 +1119,8 @@ fn parse_solver_value(field: SolverField, text: &str) -> Result<ParsedSolverValu
     if matches!(
         field,
         SolverField::DynamicIncrement
+            | SolverField::DynamicStepIncrement
+            | SolverField::DynamicStepDuration
             | SolverField::NewmarkBeta
             | SolverField::StepIncrement
             | SolverField::StepDuration
@@ -936,6 +1225,18 @@ fn apply_solver_value(
             settings.eigen.tolerance = value
         }
         (SolverField::EigenShift, ParsedSolverValue::Double(value)) => settings.eigen.shift = value,
+        (SolverField::DynamicStepCount, ParsedSolverValue::OptionalInteger(n)) => {
+            settings.dynamic_step.as_mut().unwrap().substeps = n
+        }
+        (SolverField::DynamicStepIncrement, ParsedSolverValue::Double(v)) => {
+            settings.dynamic_step.as_mut().unwrap().increment = v
+        }
+        (SolverField::DynamicStepDuration, ParsedSolverValue::Double(v)) => {
+            settings.dynamic_step.as_mut().unwrap().duration = v
+        }
+        (SolverField::DynamicEnd, ParsedSolverValue::Double(v)) => {
+            settings.dynamic.as_mut().unwrap().end_time = v
+        }
         (SolverField::DynamicSubsteps, ParsedSolverValue::Integer(value)) => {
             settings.dynamic.as_mut().unwrap().fallback_substeps = value;
         }

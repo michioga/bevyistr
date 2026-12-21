@@ -35,6 +35,76 @@ fn shortcut(app: &mut App, key: KeyCode) {
     app.update();
 }
 
+#[test]
+fn fast_history_shortcuts_use_modifiers_at_the_key_press() {
+    use KeyCode::*;
+    use bevy::input::{
+        ButtonState::{Pressed, Released},
+        InputPlugin,
+        keyboard::{Key, KeyboardInput},
+    };
+    let mut app = history_app();
+    app.add_plugins(InputPlugin);
+    app.update();
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .add_constraint(0, vec![NodeId(0)], 1, 3, 0.0);
+    app.update();
+    let mut frame = |events: &[_], expected: usize| {
+        for &(key_code, state) in events {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: match key_code {
+                    ControlLeft => Key::Control,
+                    ShiftLeft => Key::Shift,
+                    _ => Key::Character("z".into()),
+                },
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<AnalysisSetup>()
+                .boundary_conditions
+                .len(),
+            expected
+        );
+    };
+    frame(
+        &[
+            (ControlLeft, Pressed),
+            (ControlLeft, Released),
+            (KeyZ, Pressed),
+            (KeyZ, Released),
+        ],
+        1,
+    );
+    frame(
+        &[
+            (ControlLeft, Pressed),
+            (KeyZ, Pressed),
+            (KeyZ, Released),
+            (ControlLeft, Released),
+        ],
+        0,
+    );
+    frame(
+        &[
+            (ControlLeft, Pressed),
+            (ShiftLeft, Pressed),
+            (KeyZ, Pressed),
+            (KeyZ, Released),
+            (ShiftLeft, Released),
+            (ControlLeft, Released),
+        ],
+        1,
+    );
+}
+
 fn edited_model() -> App {
     let mut app = history_app();
     app.insert_resource(FemModel::demo_hex8())

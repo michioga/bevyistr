@@ -447,6 +447,7 @@ pub(crate) fn mesh_load_system(
                 sections,
                 contacts: contact_pairs,
                 mut equations,
+                amplitudes,
                 import_issues,
             }) => {
                 let mesh_index = if import { model.meshes.len() } else { 0 };
@@ -470,7 +471,8 @@ pub(crate) fn mesh_load_system(
                     );
                 }
 
-                let mut changed = false;
+                let mut changed = !amplitudes.is_empty();
+                setup.amplitudes.extend(amplitudes);
                 for material in materials {
                     if setup.material_by_name(&material.name).is_none() {
                         setup.materials.push(material);

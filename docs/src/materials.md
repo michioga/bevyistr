@@ -19,10 +19,10 @@
 
 ## 超弾性材料
 
-非線形静解析（`NLSTATIC`）で、CNTに定義されたMooney-RivlinとArruda-Boyceの定数を編集できます。
+非線形静解析と非線形Newmark時刻歴解析で、CNTに定義されたMooney-Rivlin、Arruda-Boyce、Neo-Hookeanの定数を編集できます。
 
-1. **Model → Open Project** で例題03または04の `hecmw_ctrl.dat` を開きます。MSHだけを開くと、CNTの超弾性モデルを読み込めません。
-2. **Setup → Materials** のプロジェクト材料一覧で `MAT1` を選びます。見出しに材料モデル名が表示されます。
+1. **Model → Open Project** で例題03、04、13のいずれかの `hecmw_ctrl.dat` を開きます。MSHだけを開くと、CNTの超弾性モデルを読み込めません。
+2. **Setup → Materials** のプロジェクト材料一覧で `MAT1`（例題13は `M1`）を選びます。見出しに材料モデル名が表示されます。
 3. 変更したい係数を入力して **Enter** で確定します。編集中に **Esc** を押すと元の値に戻ります。変更は同じ材料を使うすべての断面に適用されます。
 4. **Solve → Run FrontISTR** で別の出力フォルダを選択します。編集値を反映した解析を実行し、結果を読み込みます。出力した `hecmw_ctrl.dat` を再度開くと、保存した定数を確認できます。
 
@@ -30,6 +30,9 @@
 |---|---|---|---|---|
 | 03 円柱 | `MOONEY-RIVLIN` | C10 = 0.1486 | C01 = 0.4849 | D = 0.0789 |
 | 04 ばね | `ARRUDA-BOYCE` | mu = 0.71 | lambda_m = 1.7029 | D = 0.1408 |
+| 13 はり | `NEOHOOKE` | C10 = 1000 | D = 0.00005 | なし |
+
+例題13では **Density rho** にCNTの密度 `1e-8` が表示されます。MSH側の同名材料にある弾性定数と密度 `1e-9` も独立に保持します。Neo-HookeanのC10とDはどちらも正の値を指定します。
 
 C10、C01、muは応力の単位、lambda_mは無次元、Dは応力の逆数です。単位変換は行いません。C10とC01は和が正になるように指定し、mu、lambda_m、Dには正の値を入力します。係数は倍精度で保持します。例題04の `PRECOND=5` にはML対応のFrontISTRが必要です。
 

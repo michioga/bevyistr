@@ -6,10 +6,15 @@ pub(crate) fn audit(
     path: &Path,
     mesh: &FemMesh,
     sections: &[Section],
-) -> (Vec<SetupImportIssue>, HashSet<String>) {
+) -> (
+    Vec<SetupImportIssue>,
+    HashSet<String>,
+    Vec<fem_core::Amplitude>,
+) {
     let mut issues = Vec::new();
     let mut contacts = HashSet::new();
     let mut material_names = HashSet::new();
+    let mut amplitudes = Vec::<fem_core::Amplitude>::new();
     let mut fluid_placeholders = HashSet::new();
     let mut lines = source.lines().map(str::trim).enumerate().peekable();
     while let Some((index, header)) = lines.next() {
@@ -36,7 +41,21 @@ pub(crate) fn audit(
                 check_contact_pair(header, &data_rows(&mut lines), mesh, &mut contacts)
             }
             "!CONTACTPAIR" => Some("Expected !CONTACT PAIR with a space"),
-            "!SYSTEM" | "!AMPLITUDE" | "!EMBEDPAIR" | "!EMBED PAIR" | "!ZERO" | "!INCLUDE" => {
+            "!AMPLITUDE" => match parse_amplitude(header, &data_rows(&mut lines)) {
+                Ok(table)
+                    if amplitudes
+                        .iter()
+                        .any(|a| a.name.eq_ignore_ascii_case(&table.name)) =>
+                {
+                    Some("Duplicate AMPLITUDE name")
+                }
+                Ok(table) => {
+                    amplitudes.push(table);
+                    None
+                }
+                Err(reason) => Some(reason),
+            },
+            "!SYSTEM" | "!EMBEDPAIR" | "!EMBED PAIR" | "!ZERO" | "!INCLUDE" => {
                 Some("This mesh setting is not preserved")
             }
             "!MATERIAL" => {
@@ -126,7 +145,7 @@ pub(crate) fn audit(
             });
         }
     }
-    (issues, fluid_placeholders)
+    (issues, fluid_placeholders, amplitudes)
 }
 
 fn is_fluid_solid_material(name: &str, mesh: &FemMesh, sections: &[Section]) -> bool {
@@ -162,6 +181,37 @@ fn is_fluid_solid_material(name: &str, mesh: &FemMesh, sections: &[Section]) -> 
                 && set.elements.iter().all(|id| fluid_ids.contains(id))
         })
     })
+}
+
+fn parse_amplitude(header: &str, rows: &[&str]) -> Result<fem_core::Amplitude, &'static str> {
+    if !known_parameters(header, &["NAME"]) {
+        return Err("Only default tabular AMPLITUDE with NAME is supported");
+    }
+    let name = super::keyword_parameter(header, "NAME").ok_or("Missing AMPLITUDE name")?;
+    let mut points = Vec::new();
+    let real = |s: &str| {
+        s.trim()
+            .replace(['d', 'D'], "e")
+            .parse::<f64>()
+            .map_err(|_| "Invalid AMPLITUDE value or time")
+    };
+    for row in rows {
+        let row = row.strip_suffix(',').unwrap_or(row);
+        if row.split(',').count() > 8 {
+            return Err("AMPLITUDE allows up to four value/time pairs per row");
+        }
+        let mut fields = row.split(',');
+        while let Some(value) = fields.next() {
+            let time = fields.next().ok_or("Expected AMPLITUDE value, time")?;
+            points.push((real(value)?, real(time)?));
+        }
+    }
+    let table = fem_core::Amplitude {
+        name,
+        points: points.into(),
+    };
+    table.validate()?;
+    Ok(table)
 }
 
 fn known_parameters(header: &str, allowed: &[&str]) -> bool {
@@ -392,7 +442,7 @@ mod tests {
             let (_, sections) = crate::parse_msh_setup(input, 0);
             audit(input, Path::new("project.msh"), &mesh, &sections)
         };
-        let (issues, placeholders) = check(source);
+        let (issues, placeholders, _) = check(source);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(placeholders, HashSet::from(["F1".into()]));
         for (from, to) in [
@@ -417,7 +467,7 @@ mod tests {
                 "!ITEM=3\n0.0\n!ELASTIC\n2000,0.3\n!END",
             ),
         ] {
-            let (issues, placeholders) = check(&source.replace(from, to));
+            let (issues, placeholders, _) = check(&source.replace(from, to));
             assert!(placeholders.is_empty(), "{to}");
             assert!(
                 issues

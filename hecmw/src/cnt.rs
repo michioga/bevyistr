@@ -201,10 +201,26 @@ fn parse_hyperelastic(
 ) -> Result<fem_core::Hyperelastic, &'static str> {
     use fem_core::Hyperelastic;
     let kind = header.params.get("TYPE").map(|s| s.to_ascii_uppercase());
+    if kind.as_deref() == Some("NEOHOOKE") {
+        let [row] = rows else {
+            return Err("NEOHOOKE requires one data row");
+        };
+        let (c10, d) = row.split_once(',').ok_or("Expected NEOHOOKE C10, D")?;
+        let law = Hyperelastic::NeoHooke {
+            c10: material_double(c10)?,
+            d: material_double(d)?,
+        };
+        law.validate()?;
+        return Ok(law);
+    }
     let make_law: fn(f64, f64, f64) -> Hyperelastic = match kind.as_deref() {
         Some("MOONEY-RIVLIN") => |c10, c01, d| Hyperelastic::MooneyRivlin { c10, c01, d },
         Some("ARRUDA-BOYCE") => |mu, lambda_m, d| Hyperelastic::ArrudaBoyce { mu, lambda_m, d },
-        _ => return Err("Unsupported HYPERELASTIC type (expected MOONEY-RIVLIN or ARRUDA-BOYCE)"),
+        _ => {
+            return Err(
+                "Unsupported HYPERELASTIC type (expected MOONEY-RIVLIN, ARRUDA-BOYCE or NEOHOOKE)",
+            );
+        }
     };
     let [row] = rows else {
         return Err("HYPERELASTIC requires exactly one data row");
@@ -350,6 +366,12 @@ impl CntData {
                 .find(|existing| existing.name == material.name)
             {
                 material.mesh_fluid_placeholder = existing.mesh_fluid_placeholder;
+                if material.hyperelastic.is_some() {
+                    material.mesh_elastic = existing.mesh_elastic.or_else(|| {
+                        let young = existing.young_modulus?;
+                        (young > 0.0).then_some((young, existing.poisson_ratio?, existing.density))
+                    });
+                }
                 *existing = material;
             } else {
                 setup.materials.push(material);
@@ -628,7 +650,10 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
 
         match header.name.as_str() {
             "WRITE" => {
-                if let Ok((res, vis, frequency)) = write_settings::parse(&header) {
+                if let Ok((res, vis, log, frequency)) = write_settings::parse(&header) {
+                    if log {
+                        data.output.log_frequency = Some(frequency);
+                    }
                     for (present, target) in [
                         (res, fem_core::OutputTarget::Res),
                         (vis, fem_core::OutputTarget::Vis),
@@ -880,6 +905,7 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                         mesh_index,
                         nodes,
                         ngrp_name: ngrp,
+                        amplitude: header.params.get("AMP").cloned(),
                         rotation_center: rotation_center.clone(),
                         dof_start,
                         dof_end,
@@ -932,6 +958,7 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                             mesh_index,
                             node,
                             ngrp_name: ngrp.clone(),
+                            amplitude: header.params.get("AMP").cloned(),
                             rotation_center: rotation_center.clone(),
                             dof,
                             value,

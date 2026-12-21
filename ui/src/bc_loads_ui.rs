@@ -500,6 +500,11 @@ pub(crate) fn rebuild_boundary_loads_list(
         }
     }
 
+    let amp_suffix = |amp: &Option<String>| {
+        amp.as_ref()
+            .map(|name| format!(" AMP={name}"))
+            .unwrap_or_default()
+    };
     commands.entity(container).with_children(|list| {
         for (index, bc) in setup.boundary_conditions.iter().enumerate() {
             let center_label = bc
@@ -515,13 +520,14 @@ pub(crate) fn rebuild_boundary_loads_list(
                 })
                 .unwrap_or_default();
             let label = format!(
-                "[BC] {}  {}{}  ({} nodes)  val={:.4}{}",
+                "[BC] {}  {}{}  ({} nodes)  val={:.4}{}{}",
                 bc.name,
                 bc.dof_label(),
                 center_label,
                 bc.nodes.len(),
                 bc.value,
-                group_suffix(bc.group_id)
+                group_suffix(bc.group_id),
+                amp_suffix(&bc.amplitude)
             );
             setup_entry_row(
                 list,
@@ -534,13 +540,21 @@ pub(crate) fn rebuild_boundary_loads_list(
         // A target name can occur in separate FrontISTR load groups.
         let mut seen_load_groups = BTreeSet::new();
         for (index, load) in setup.nodal_loads.iter().enumerate() {
-            if !seen_load_groups.insert((load.name.as_str(), load.group_id)) {
+            if !seen_load_groups.insert((
+                load.name.as_str(),
+                load.group_id,
+                load.amplitude.as_deref(),
+            )) {
                 continue;
             }
             let group: Vec<_> = setup
                 .nodal_loads
                 .iter()
-                .filter(|l| l.name == load.name && l.group_id == load.group_id)
+                .filter(|l| {
+                    l.name == load.name
+                        && l.group_id == load.group_id
+                        && l.amplitude == load.amplitude
+                })
                 .collect();
             let components: BTreeSet<_> = group.iter().map(|load| load.dof_label()).collect();
             let nodes: BTreeSet<_> = group
@@ -560,12 +574,13 @@ pub(crate) fn rebuild_boundary_loads_list(
                 })
                 .unwrap_or_default();
             let label = format!(
-                "[Load] {}  {}{}  ({} nodes){}",
+                "[Load] {}  {}{}  ({} nodes){}{}",
                 load.name,
                 components.into_iter().collect::<Vec<_>>().join("/"),
                 center_label,
                 nodes.len(),
-                group_suffix(load.group_id)
+                group_suffix(load.group_id),
+                amp_suffix(&load.amplitude)
             );
             setup_entry_row(
                 list,
@@ -904,6 +919,7 @@ pub(crate) fn apply_load_button_system(
                             mesh_index,
                             node,
                             ngrp_name: None,
+                            amplitude: None,
                             rotation_center: rotation_center.clone(),
                             dof,
                             value,
