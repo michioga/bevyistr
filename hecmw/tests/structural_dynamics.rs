@@ -187,3 +187,63 @@ fn dynamic_export_rechecks_references_and_method_after_edits() {
     blocked(|s| s.nodal_loads.clear());
     blocked(|s| s.output.log_frequency = Some(0));
 }
+
+fn impact_control() -> String {
+    CONTROL.replace("TYPE=LINEAR\n11,1", "TYPE=NONLINEAR\n1,1")
+        .replace("!STEP,", "!VELOCITY, TYPE=INITIAL, GRPID=7\nCL1,3,3,-4427\n!CONTACT_ALGO, TYPE=SLAGRANGE\n!CONTACT, GRPID=2, INTERACTION=FSLID\nCP1,0,1e5\n!STEP,")
+        .replace("LOAD,1\n!END", "LOAD,1\nBOUNDARY,7\nCONTACT,2\n!MATERIAL,NAME=M1\n!ELASTIC\n4000,0.3\n!PLASTIC\n70,0\n!END")
+}
+
+#[test]
+fn dynamic_contact_keeps_initial_velocity_mass_and_step_references() {
+    use fem_core::{ContactPair, ContactType, NodeSetRef, SurfaceSetRef};
+    let (model, mut setup) = project(MESH, &impact_control());
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    assert_eq!(setup.materials[0].density, Some(1e-9));
+    let velocity = setup.solver.initial_velocity.as_mut().unwrap();
+    assert_eq!(velocity.value, -4427.);
+    velocity.value = 0.;
+    let mut pair = ContactPair::new_node_surface(
+        "CP1",
+        SurfaceSetRef::new(0, 0),
+        NodeSetRef::new(0, 1),
+        ContactType::FiniteSliding,
+    )
+    .with_contact_parameters(0., Some(1e5));
+    pair.group_id = Some(2);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("impact.cnt");
+    assert!(hecmw::write_cnt_file(&path, &setup).is_err());
+    let write = |setup: &AnalysisSetup| {
+        hecmw::write_cnt_file_with_contacts(&path, setup, std::slice::from_ref(&pair))
+    };
+    write(&setup).unwrap();
+    let data = load_cnt_file(&path, &model.meshes[0], 0).unwrap();
+    assert!(data.import_issues.is_empty(), "{:?}", data.import_issues);
+    let solver = data.solver.unwrap();
+    assert_eq!(solver.initial_velocity, setup.solver.initial_velocity);
+    assert_eq!(solver.dynamic_step, setup.solver.dynamic_step);
+    assert_eq!(data.contact_settings[0].group_id, 2);
+    setup.solver.dynamic_step.as_mut().unwrap().groups.pop();
+    assert!(write(&setup).is_err());
+}
+
+#[test]
+fn unsupported_initial_velocities_cannot_be_silently_exported() {
+    for bad in [
+        "MISSING,3,3,1",
+        "CL1,3,3,NaN",
+        "CL1,1,3,1",
+        "CL1,3,3,0\nCL1,2,2,1",
+        "CL1,4,4,1",
+    ] {
+        let (_, setup) = project(MESH, &impact_control().replace("CL1,3,3,-4427", bad));
+        assert!(
+            setup
+                .import_issues
+                .iter()
+                .any(|issue| issue.keyword.starts_with("!VELOCITY")),
+            "{bad}"
+        );
+    }
+}

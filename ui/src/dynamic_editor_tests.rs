@@ -73,6 +73,27 @@ pub(crate) fn edit_dynamic_project(app: &mut App, steps: u32) {
     assert_eq!(setup.amplitudes[0].points[..2], [(0.5, 0.0), (0.75, 9e-6)]);
 }
 
+pub(crate) fn edit_dynamic_contact(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (InitialVelocity, "-4200"),
+        (DynamicMaxIterations, "90"),
+        (DynamicTolerance, "2e-5"),
+        (DynamicStepCount, "10"),
+        (DynamicSubsteps, "10"),
+        (DynamicStepDuration, "1e-7"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<InputFocus>().get().is_none(),
+            "{field:?}"
+        );
+    }
+    app.update();
+}
+
 fn attach(app: &mut App) {
     if !app.is_plugin_added::<AssetPlugin>() {
         crate::widget_test_input::enable_bsn(app);

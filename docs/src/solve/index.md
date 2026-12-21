@@ -74,7 +74,15 @@ ML AMG、SA-AMG、DIRECTmf を選択すると、それぞれの数値欄が表�
 
 **MSH !AMPLITUDE** で表名と点数を確認します。複数の表がある場合は **Table no.**、次に **Point no.** に1から始まる番号を入力し、各欄で **Enter** を押します。**Value** と **Time** はそれぞれ **Enter** で確定、**Esc** で取り消します。時刻は隣の点と重ならない昇順にします。両例題の `AMP1` は501点あり、`FIX` の拘束と `CL1` の集中荷重が同じ表を参照します。表の変更は両方に適用されます。
 
-構造の時刻歴解析は単一メッシュ、正の密度、固定増分の `!STEP` 1件が対象です。陽解法は線形・集中質量、超弾性材料は非線形Newmarkに対応します。振幅表は標準の相対値・ステップ時間（値、時刻の順）を読み込み、`!BOUNDARY` と `!CLOAD` の `AMP` を保持します。動的接触、MPC、HHT、周波数応答は対象外です。[FrontISTRの `!DYNAMIC` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dynamic.html) · [`!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
+構造の時刻歴解析は単一メッシュ、正の密度、固定増分の `!STEP` 1件が対象です。陽解法は線形・集中質量、超弾性材料は非線形Newmarkに対応します。振幅表は標準の相対値・ステップ時間（値、時刻の順）を読み込み、`!BOUNDARY` と `!CLOAD` の `AMP` を保持します。MPC、HHT、周波数応答は対象外です。[FrontISTRの `!DYNAMIC` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dynamic.html) · [`!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
+
+### 14_dynamic_plate_contact の動的接触解析
+
+1. **Open Project** で例題14の `hecmw_ctrl.dat` を開きます。**Setup → Contact** で `CP1` のスレーブ節点群 `slave`、マスター面群 `master`、摩擦係数とペナルティを確認できます。
+2. **Solve → TIME INTEGRATION** の **Initial velocity** で `plate` の第3自由度の初速度（元の値は `-4427`）を編集し、Enterで確定します。**STEP max iterations** と **STEP convergence** は非線形反復の上限と収束判定値です。元の設定はそれぞれ `100` と `1e-5` です。
+3. **IMPORTED !STEP** で `BOUNDARY` と `CONTACT` がともにグループ1で、接触アルゴリズムが `SLAGRANGE` であることを確認します。MUMPSを有効にしたFrontISTRを選び、**Direct → Run FrontISTR** で別の出力先に書き出します。元の条件では200ステップ、初期状態を含めて21フレームです。
+
+対象は非線形Newmark法、`SLAGRANGE` と `FSLID` の組み合わせです。初速度はMSHの名前付き節点群に対する並進1成分の `!VELOCITY, TYPE=INITIAL, GRPID=...` 1行に対応します。初速度の対象、自由度、接触グループは読み込んだ指定を保持します。CNTの二直線近似の塑性材料に密度の指定がない場合はMSHの密度を引き継ぎます。参照先の欠落や未対応の指定がある場合は書き出しを止めます。
 
 ### 18_cavity_flow をMPIで書き出し・実行する
 
@@ -129,7 +137,7 @@ Solveの最下部には元ファイル名・行番号・
 | `!SOLVER` | 上記の解法・前処理、標準の2データ行、ML AMG・SA-AMG・DIRECTmf の数値オプション、対応するヘッダー設定を保持します。 | 未対応の解法・前処理や、対応範囲を超えるデータ行・列 |
 | 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の構造・流体の時刻歴解析 | 動解析の複数ステップ、熱解析、自動増分、時間行がない `TYPE=VISCO` |
 | 材料 | 等方弾性・密度。[Mooney-Rivlin・Arruda-Boyce・Neo-Hookean](../materials.md#超弾性材料)、[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)、[Drucker-Pragerの二直線硬化](../materials.md#drucker-pragerの弾塑性)、[粘弾性とNortonクリープ](../materials.md#粘弾性とクリープ)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性・超弾性モデル |
-| 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |
+| 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。動的接触は例題14の範囲に対応します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |
 | 保存間隔・出力項目 | 基本の`!WRITE`。`!OUTPUT_RES`／`!OUTPUT_VIS`のGROUP／ACTIONなどの拡張カードを保持し、複数部品の統合出力では一意の節点グループ参照を出力名に変換します。 | `!WRITE`の追加オプション、欠落・重複する名前付き出力GROUPの参照 |
 
 FrontISTRの仕様を確認する際は、設定項目ごとのページを参照してください。 [拘束 `!BOUNDARY`](https://source-docs.frontistr.com/keyword_reference/cnt/boundary.html) · [集中荷重 `!CLOAD`](https://source-docs.frontistr.com/keyword_reference/cnt/cload.html) · [分布荷重 `!DLOAD`](https://source-docs.frontistr.com/keyword_reference/cnt/dload.html) · [線形ソルバー `!SOLVER`](https://source-docs.frontistr.com/keyword_reference/cnt/solver.html) · [ステップ `!STEP`](https://source-docs.frontistr.com/keyword_reference/cnt/step.html) · [固有値 `!EIGEN`](https://source-docs.frontistr.com/keyword_reference/cnt/eigen.html) · [弾性 `!ELASTIC`](https://source-docs.frontistr.com/keyword_reference/cnt/elastic.html) · [接触 `!CONTACT`](https://source-docs.frontistr.com/keyword_reference/cnt/contact.html)

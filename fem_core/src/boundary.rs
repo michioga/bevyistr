@@ -691,6 +691,29 @@ pub struct DynamicStep {
     pub groups: Vec<StepGroup>,
 }
 
+/// One translational !VELOCITY, TYPE=INITIAL row targeting an MSH node group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InitialVelocity {
+    pub node_group: String,
+    pub group_id: u32,
+    pub dof: u8,
+    pub value: f64,
+}
+
+impl InitialVelocity {
+    pub fn valid(&self) -> bool {
+        (1..=i32::MAX as u32).contains(&self.group_id)
+            && (1..=3).contains(&self.dof)
+            && self.value.is_finite()
+            && !self.node_group.is_empty()
+            && self.node_group.parse::<u32>().is_err()
+            && self
+                .node_group
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
+}
+
 /// FrontISTR's contact algorithm, shared by all contact pairs in the analysis.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ContactAlgorithm {
@@ -724,6 +747,7 @@ pub struct SolverSettings {
     /// Complete supported time-history `!DYNAMIC` card, when imported.
     pub dynamic: Option<DynamicSettings>,
     pub dynamic_step: Option<DynamicStep>,
+    pub initial_velocity: Option<InitialVelocity>,
     /// Explicit nonlinear static steps in input order. Empty uses the editor's single-step setup.
     pub nonlinear_steps: Vec<NonlinearStep>,
     /// STEP type for the automatically grouped single step only.
@@ -781,6 +805,7 @@ impl Default for SolverSettings {
             eigen: EigenSettings::default(),
             dynamic: None,
             dynamic_step: None,
+            initial_velocity: None,
             nonlinear_steps: Vec::new(),
             generated_step_visco: false,
             contact_algorithm: ContactAlgorithm::default(),
@@ -817,6 +842,14 @@ impl Default for SolverSettings {
 }
 
 impl SolverSettings {
+    pub fn nonlinear_newmark(&self) -> bool {
+        self.analysis_type == AnalysisType::Dynamic
+            && self
+                .dynamic
+                .as_ref()
+                .is_some_and(|d| d.nonlinear && d.integration == TimeIntegration::Newmark)
+    }
+
     pub fn has_visco_step(&self) -> bool {
         match self.nonlinear_steps.as_slice() {
             [] => self.generated_step_visco,

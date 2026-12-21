@@ -366,6 +366,17 @@ impl CntData {
                 .find(|existing| existing.name == material.name)
             {
                 material.mesh_fluid_placeholder = existing.mesh_fluid_placeholder;
+                // Dynamic CNT plasticity augments MSH elasticity. The mass can
+                // be specified only in MSH ITEM=2 (tutorial 14).
+                if self
+                    .solver
+                    .as_ref()
+                    .is_some_and(SolverSettings::nonlinear_newmark)
+                    && material.plasticity.is_some()
+                    && material.density.is_none()
+                {
+                    material.density = existing.density;
+                }
                 if material.hyperelastic.is_some() {
                     material.mesh_elastic = existing.mesh_elastic.or_else(|| {
                         let young = existing.young_modulus?;
@@ -592,6 +603,34 @@ fn card_rows<'a>(lines: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
+fn parse_initial_velocity(
+    header: &KeywordHeader,
+    rows: &[&str],
+    mesh: &FemMesh,
+    inline: &HashMap<String, Vec<NodeId>>,
+) -> Option<fem_core::InitialVelocity> {
+    let [row] = rows else { return None };
+    let fields: Vec<_> = row.split(',').map(str::trim).collect();
+    let [name, first, last, value] = fields.as_slice() else {
+        return None;
+    };
+    if first != last || inline.keys().any(|n| n.eq_ignore_ascii_case(name)) {
+        return None;
+    }
+    let velocity = fem_core::InitialVelocity {
+        node_group: name.to_string(),
+        group_id: positive_group_id(header.params.get("GRPID")?)?,
+        dof: first.parse().ok()?,
+        value: value.replace(['d', 'D'], "e").parse().ok()?,
+    };
+    (velocity.valid()
+        && mesh
+            .node_sets
+            .iter()
+            .any(|set| set.name.eq_ignore_ascii_case(name) && !set.nodes.is_empty()))
+    .then_some(velocity)
+}
+
 fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
     let mut ngroups: HashMap<String, Vec<NodeId>> = HashMap::new();
     let mut data = CntData::default();
@@ -728,6 +767,15 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
             }
 
+            "VELOCITY" => {
+                let rows = card_rows(&lines[i + 1..]);
+                if let Some(velocity) = parse_initial_velocity(&header, &rows, mesh, &ngroups) {
+                    data.solver
+                        .get_or_insert_with(SolverSettings::default)
+                        .initial_velocity = Some(velocity);
+                }
+                i += 1;
+            }
             "CONTACT_ALGO" => {
                 if let Ok((algorithm, iterations)) = parse_contact_algorithm(&header) {
                     let solver = data.solver.get_or_insert_with(SolverSettings::default);

@@ -32,9 +32,6 @@ pub fn write_cnt_file_with_contacts(
 ) -> io::Result<(usize, usize, usize, usize, usize)> {
     let mut blockers = export_blockers(setup);
     blockers.extend(step_contact_blockers(setup, contacts));
-    if setup.solver.analysis_type == AnalysisType::Dynamic && !contacts.is_empty() {
-        blockers.push("Dynamic setup does not support contact pairs".into());
-    }
     if !blockers.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -68,6 +65,22 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     {
         blockers.push("WRITE LOG requires a positive FrontISTR frequency".into());
     }
+    if let Some(v) = &setup.solver.initial_velocity {
+        if !setup.solver.nonlinear_newmark()
+            || !v.valid()
+            || setup
+                .materials
+                .iter()
+                .any(|m| m.is_fluid() || m.mesh_fluid_placeholder)
+            || setup
+                .solver
+                .dynamic_step
+                .as_ref()
+                .is_none_or(|step| !step.groups.contains(&StepGroup::Boundary(v.group_id)))
+        {
+            blockers.push("Initial VELOCITY requires nonlinear Newmark structural dynamics, one finite translational component and an active BOUNDARY group".into());
+        }
+    }
     for material in &setup.materials {
         if let Some(law) = material.hyperelastic {
             let name = &material.name;
@@ -84,10 +97,7 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                 ));
             }
             if setup.solver.analysis_type != AnalysisType::NlStatic
-                && !(setup.solver.analysis_type == AnalysisType::Dynamic
-                    && setup.solver.dynamic.as_ref().is_some_and(|d| {
-                        d.nonlinear && d.integration == fem_core::TimeIntegration::Newmark
-                    }))
+                && !setup.solver.nonlinear_newmark()
             {
                 blockers.push(format!(
                     "Material {name}: hyperelastic export requires nonlinear static analysis or nonlinear Newmark dynamics"
@@ -118,9 +128,11 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                     "Material {name}: {kind} requires valid isotropic elastic properties"
                 ));
             }
-            if setup.solver.analysis_type != AnalysisType::NlStatic {
+            let dynamic_plastic = setup.solver.nonlinear_newmark()
+                && matches!(material.plasticity, Some(Plasticity::Bilinear { .. }));
+            if setup.solver.analysis_type != AnalysisType::NlStatic && !dynamic_plastic {
                 blockers.push(format!(
-                    "Material {name}: {kind} requires nonlinear static analysis"
+                    "Material {name}: {kind} requires nonlinear static analysis or supported nonlinear dynamics"
                 ));
             }
         }
@@ -212,6 +224,13 @@ fn condition_groups(setup: &AnalysisSetup) -> impl Iterator<Item = StepGroup> + 
         .map(|bc| StepGroup::Boundary(bc.group_id))
         .chain(
             setup
+                .solver
+                .initial_velocity
+                .iter()
+                .map(|v| StepGroup::Boundary(v.group_id)),
+        )
+        .chain(
+            setup
                 .nodal_loads
                 .iter()
                 .map(|load| StepGroup::Load(load.group_id)),
@@ -274,6 +293,43 @@ pub(crate) fn step_contact_blockers(
             .is_some_and(|id| !(1..=i32::MAX as u32).contains(&id))
     }) {
         blockers.push("Contact GRPID must be a positive FrontISTR integer".into());
+    }
+    if setup.solver.analysis_type == AnalysisType::Dynamic {
+        let active: HashSet<_> = setup
+            .solver
+            .dynamic_step
+            .iter()
+            .flat_map(|step| &step.groups)
+            .filter_map(|group| match group {
+                StepGroup::Contact(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let defined: HashSet<_> = contacts.iter().filter_map(|pair| pair.group_id).collect();
+        if active != defined || contacts.iter().any(|pair| pair.group_id.is_none()) {
+            blockers
+                .push("Dynamic STEP CONTACT groups must match the defined contact pairs".into());
+        }
+        if !contacts.is_empty()
+            && (!setup.solver.nonlinear_newmark()
+                || setup.solver.contact_algorithm
+                    != fem_core::ContactAlgorithm::LagrangeMultipliers
+                || setup.solver.contact_augmentation_iterations.is_some()
+                || setup
+                    .materials
+                    .iter()
+                    .any(|m| m.is_fluid() || m.mesh_fluid_placeholder)
+                || contacts.iter().any(|pair| {
+                    pair.contact_type != ContactType::FiniteSliding
+                        || !pair.friction_coefficient.is_finite()
+                        || pair.friction_coefficient < 0.0
+                        || pair
+                            .penalty_factor
+                            .is_some_and(|p| !p.is_finite() || p <= 0.0)
+                }))
+        {
+            blockers.push("Dynamic contact requires nonlinear Newmark structural analysis, SLAGRANGE and valid FSLID pairs".into());
+        }
     }
     if setup.solver.analysis_type == AnalysisType::NlStatic
         && !setup.solver.nonlinear_steps.is_empty()
@@ -360,6 +416,17 @@ fn validate_dynamic_controls(setup: &AnalysisSetup) -> Result<(), &'static str> 
         {
             return Err("Central difference requires a linear model and lumped mass.");
         }
+        if step
+            .max_iterations
+            .into_iter()
+            .chain(step.substeps)
+            .any(|n| !(1..=i32::MAX as u32).contains(&n))
+            || step.convergence.is_some_and(|v| !v.is_finite() || v <= 0.0)
+        {
+            return Err(
+                "Dynamic STEP requires positive iteration counts and convergence tolerance.",
+            );
+        }
         if [
             step.increment,
             step.duration,
@@ -379,10 +446,9 @@ fn validate_dynamic_controls(setup: &AnalysisSetup) -> Result<(), &'static str> 
         if groups
             .iter()
             .any(|g| !(1..=i32::MAX as u32).contains(&group_id(*g)))
-            || step
-                .groups
-                .iter()
-                .any(|g| !groups.contains(g) || !seen.insert(*g))
+            || step.groups.iter().any(|g| {
+                (!matches!(g, StepGroup::Contact(_)) && !groups.contains(g)) || !seen.insert(*g)
+            })
         {
             return Err("Dynamic STEP requires distinct, defined boundary and load groups.");
         }
@@ -505,6 +571,14 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         AnalysisType::Dynamic => {
             if let Some(dynamic) = &s.dynamic {
                 write_dynamic(&mut o, dynamic);
+            }
+            if let Some(v) = &s.initial_velocity {
+                writeln!(
+                    o,
+                    "!VELOCITY, TYPE=INITIAL, GRPID={}\n {}, {}, {}, {:e}",
+                    v.group_id, v.node_group, v.dof, v.dof, v.value
+                )
+                .unwrap();
             }
             if let Some(step) = &s.dynamic_step {
                 write_dynamic_step(&mut o, step);

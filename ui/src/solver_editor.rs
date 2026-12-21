@@ -56,6 +56,9 @@ pub(crate) enum SolverField {
     EigenShift,
     DynamicStepIncrement,
     DynamicStepDuration,
+    InitialVelocity,
+    DynamicMaxIterations,
+    DynamicTolerance,
     DynamicStepCount,
     DynamicLog,
     DynamicEnd,
@@ -96,6 +99,9 @@ impl SolverField {
             Self::EigenShift => "Eigen shift",
             Self::DynamicStepIncrement => "STEP increment (DTIME)",
             Self::DynamicStepDuration => "STEP duration (ETIME)",
+            Self::InitialVelocity => "Initial velocity",
+            Self::DynamicMaxIterations => "STEP max iterations",
+            Self::DynamicTolerance => "STEP convergence",
             Self::DynamicStepCount => "STEP substeps",
             Self::DynamicLog => "LOG frequency",
             Self::DynamicEnd => "DYNAMIC end time",
@@ -136,6 +142,12 @@ impl SolverField {
             | Self::EigenTolerance
             | Self::EigenMaxIterations
             | Self::EigenShift => settings.analysis_type == AnalysisType::Eigen,
+            Self::InitialVelocity => {
+                settings.nonlinear_newmark() && settings.initial_velocity.is_some()
+            }
+            Self::DynamicMaxIterations | Self::DynamicTolerance => {
+                settings.nonlinear_newmark() && settings.dynamic_step.is_some()
+            }
             Self::DynamicStepIncrement | Self::DynamicStepDuration | Self::DynamicStepCount => {
                 settings.analysis_type == AnalysisType::Dynamic && settings.dynamic_step.is_some()
             }
@@ -189,6 +201,8 @@ impl SolverField {
         matches!(
             self,
             Self::DynamicLog
+                | Self::DynamicMaxIterations
+                | Self::DynamicTolerance
                 | Self::DynamicStepCount
                 | Self::MaxIterations
                 | Self::ConvergenceTolerance
@@ -221,6 +235,7 @@ impl SolverField {
                 | Self::EigenMaxIterations
                 | Self::TableNumber
                 | Self::TableRow
+                | Self::DynamicMaxIterations
                 | Self::DynamicStepCount
                 | Self::DynamicLog
                 | Self::DynamicSubsteps
@@ -430,6 +445,17 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
                     "DynamicStepDurationInput",
                 ),
                 ("STEP substeps", DynamicStepCount, "DynamicStepCountInput"),
+                (
+                    "STEP max iterations",
+                    DynamicMaxIterations,
+                    "DynamicMaxIterationsInput",
+                ),
+                (
+                    "STEP convergence",
+                    DynamicTolerance,
+                    "DynamicToleranceInput",
+                ),
+                ("Initial velocity", InitialVelocity, "InitialVelocityInput"),
                 ("LOG every (steps)", DynamicLog, "DynamicLogInput"),
             ],
             None,
@@ -733,8 +759,19 @@ pub(crate) fn solver_numeric_input_system(
                         fem_core::TimeIntegration::Newmark => "Implicit Newmark (1, 1)",
                     };
                     let kind = if d.nonlinear { "Nonlinear" } else { "Linear" };
+                    let velocity =
+                        setup
+                            .solver
+                            .initial_velocity
+                            .as_ref()
+                            .map_or_else(String::new, |v| {
+                                format!(
+                                    "\nInitial velocity | {} | DOF {} | GRPID {}",
+                                    v.node_group, v.dof, v.group_id
+                                )
+                            });
                     text.set_if_neq(Text::new(format!(
-                        "{kind} | {method}\nMonitor {} every {} steps",
+                        "{kind} | {method}\nMonitor {} every {} steps{velocity}",
                         d.monitor_node_or_group, d.monitor_interval
                     )));
                 }
@@ -787,7 +824,15 @@ pub(crate) fn solver_numeric_input_system(
                     if let Some(mut text) = summary
                         && (setup.is_changed() || text.0.is_empty())
                     {
-                        let value = dynamic_step_summary(step);
+                        let mut value = dynamic_step_summary(step);
+                        if step
+                            .groups
+                            .iter()
+                            .any(|g| matches!(g, StepGroup::Contact(_)))
+                        {
+                            value.push_str("\nContact algorithm: ");
+                            value.push_str(setup.solver.contact_algorithm.frontistr_value());
+                        }
                         if text.0 != value {
                             text.0 = value;
                         }
@@ -947,6 +992,18 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         | SolverField::TableRow
         | SolverField::TableValue
         | SolverField::TableTime => unreachable!("project field"),
+        SolverField::InitialVelocity => {
+            format_optional_real(settings.initial_velocity.as_ref().map(|v| v.value))
+        }
+        SolverField::DynamicMaxIterations => format_optional_count(
+            settings
+                .dynamic_step
+                .as_ref()
+                .and_then(|s| s.max_iterations),
+        ),
+        SolverField::DynamicTolerance => {
+            format_optional_real(settings.dynamic_step.as_ref().and_then(|s| s.convergence))
+        }
         SolverField::DynamicStepCount => {
             format_optional_count(settings.dynamic_step.as_ref().and_then(|s| s.substeps))
         }
@@ -999,6 +1056,14 @@ fn dynamic_step_summary(step: &DynamicStep) -> String {
             StepGroup::Load(id) => Some(id.to_string()),
         })
         .collect::<Vec<_>>();
+    let contacts = step
+        .groups
+        .iter()
+        .filter_map(|group| match group {
+            StepGroup::Contact(id) => Some(id.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     let group_list = |ids: Vec<String>| {
         if ids.is_empty() {
             "none listed".to_owned()
@@ -1007,7 +1072,7 @@ fn dynamic_step_summary(step: &DynamicStep) -> String {
         }
     };
     format!(
-        "IMPORTED !STEP | fixed increment\nDTIME {:e} | ETIME {:e}\nSUBSTEPS {} | MAXITER {}\nCONVERG {}\nBOUNDARY groups: {}\nLOAD groups: {}",
+        "IMPORTED !STEP | fixed increment\nDTIME {:e} | ETIME {:e}\nSUBSTEPS {} | MAXITER {}\nCONVERG {}\nBOUNDARY groups: {}\nLOAD groups: {}{}",
         step.increment,
         step.duration,
         default(substeps),
@@ -1015,6 +1080,11 @@ fn dynamic_step_summary(step: &DynamicStep) -> String {
         default(convergence),
         group_list(boundary),
         group_list(load),
+        if contacts.is_empty() {
+            String::new()
+        } else {
+            format!("\nCONTACT groups: {}", contacts.join(", "))
+        },
     )
 }
 
@@ -1111,7 +1181,9 @@ fn parse_solver_value(field: SolverField, text: &str) -> Result<ParsedSolverValu
     }
     if matches!(
         field,
-        SolverField::EigenTolerance | SolverField::ConvergenceTolerance
+        SolverField::EigenTolerance
+            | SolverField::ConvergenceTolerance
+            | SolverField::DynamicTolerance
     ) && value <= 0.0
     {
         return Err("tolerance must be finite and positive".into());
@@ -1225,6 +1297,15 @@ fn apply_solver_value(
             settings.eigen.tolerance = value
         }
         (SolverField::EigenShift, ParsedSolverValue::Double(value)) => settings.eigen.shift = value,
+        (SolverField::InitialVelocity, ParsedSolverValue::Double(v)) => {
+            settings.initial_velocity.as_mut().unwrap().value = v
+        }
+        (SolverField::DynamicMaxIterations, ParsedSolverValue::OptionalInteger(n)) => {
+            settings.dynamic_step.as_mut().unwrap().max_iterations = n
+        }
+        (SolverField::DynamicTolerance, ParsedSolverValue::OptionalDouble(v)) => {
+            settings.dynamic_step.as_mut().unwrap().convergence = v
+        }
         (SolverField::DynamicStepCount, ParsedSolverValue::OptionalInteger(n)) => {
             settings.dynamic_step.as_mut().unwrap().substeps = n
         }

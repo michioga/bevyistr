@@ -90,6 +90,7 @@ pub(super) fn audit(
                 | "VISCOELASTIC"
                 | "CREEP"
                 | "DYNAMIC"
+                | "VELOCITY"
                 | "BOUNDARY"
                 | "CLOAD"
                 | "DLOAD"
@@ -110,7 +111,14 @@ pub(super) fn audit(
             Some("Multiple STEP cards are supported only for nonlinear static analysis".into())
         } else if matches!(
             name,
-            "SOLUTION" | "SOLVER" | "STATIC" | "EIGEN" | "VERSION" | "CONTACT_ALGO" | "DYNAMIC"
+            "SOLUTION"
+                | "SOLVER"
+                | "STATIC"
+                | "EIGEN"
+                | "VERSION"
+                | "CONTACT_ALGO"
+                | "DYNAMIC"
+                | "VELOCITY"
         ) && !seen.insert(header.name.clone())
         {
             Some("Repeated control cards cannot be preserved".to_string())
@@ -232,6 +240,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         ],
         "BOUNDARY" | "CLOAD" => &["GRPID", "ROT_CENTER", "AMP"],
         "DLOAD" => &["GRPID"],
+        "VELOCITY" => &["TYPE", "GRPID"],
         "CONTACT" => &["GRPID", "INTERACTION"],
         "CONTACT_ALGO" => &["TYPE", "AUGITER"],
         "MATERIAL" => &["NAME"],
@@ -436,14 +445,32 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         {
             Some("Distributed load row is incomplete or its target cannot be resolved")
         }
+        "VELOCITY" => {
+            if !is("TYPE", "INITIAL")
+                || data
+                    .solver
+                    .as_ref()
+                    .is_none_or(|s| !s.nonlinear_newmark() || s.initial_velocity.is_none())
+            {
+                Some(
+                    "VELOCITY requires nonlinear Newmark dynamics, TYPE=INITIAL, positive GRPID and one named MSH node group with one translational DOF and a finite value",
+                )
+            } else {
+                None
+            }
+        }
         "CONTACT" => check_contact(h, body, data),
         "CONTACT_ALGO" => {
             if !body.is_empty() {
                 Some("Unexpected CONTACT_ALGO data rows")
             } else if data.contact_settings.is_empty()
-                || data.solver.as_ref().is_none_or(|s| s.analysis_type != AnalysisType::NlStatic)
+                || data.solver.as_ref().is_none_or(|s| {
+                    s.analysis_type != AnalysisType::NlStatic && !s.nonlinear_newmark()
+                })
             {
-                Some("CONTACT_ALGO requires nonlinear static analysis with contact pairs")
+                Some(
+                    "CONTACT_ALGO requires nonlinear static or nonlinear Newmark analysis with contact pairs",
+                )
             } else {
                 super::parse_contact_algorithm(h).err()
             }
@@ -587,6 +614,12 @@ fn check_step(h: &KeywordHeader, body: &[&str], data: &CntData) -> Option<&'stat
         .iter()
         .map(|bc| StepGroup::Boundary(bc.group_id))
         .chain(
+            data.solver
+                .iter()
+                .filter_map(|s| s.initial_velocity.as_ref())
+                .map(|v| StepGroup::Boundary(v.group_id)),
+        )
+        .chain(
             data.nodal_loads
                 .iter()
                 .map(|load| StepGroup::Load(load.group_id)),
@@ -618,7 +651,7 @@ fn check_contact(h: &KeywordHeader, body: &[&str], data: &CntData) -> Option<&'s
     let nonlinear = data
         .solver
         .as_ref()
-        .is_some_and(|s| s.analysis_type == AnalysisType::NlStatic);
+        .is_some_and(|s| s.analysis_type == AnalysisType::NlStatic || s.nonlinear_newmark());
     if !nonlinear
         || !valid_group
         || !matches!(
@@ -627,7 +660,7 @@ fn check_contact(h: &KeywordHeader, body: &[&str], data: &CntData) -> Option<&'s
         )
     {
         Some(
-            "Contact requires nonlinear static analysis, a positive GRPID and SSLID, FSLID or TIED",
+            "Contact requires nonlinear static or nonlinear Newmark analysis, a positive GRPID and SSLID, FSLID or TIED",
         )
     } else if body.is_empty()
         || body.iter().any(|row| {

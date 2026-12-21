@@ -1881,25 +1881,7 @@ fn installed_edited_dynamic_12_and_13() {
 
 fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit: bool) {
     let stem = "beam";
-    let input = PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join(case);
-    let temp = tempfile::tempdir().unwrap();
-    let output = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT").map_or_else(
-        || temp.path().to_owned(),
-        |root| {
-            tempfile::Builder::new()
-                .prefix(&format!("{}{case}", if edit { "edited-" } else { "" }))
-                .tempdir_in(root)
-                .unwrap()
-                .keep()
-        },
-    );
-    println!("Normal Run FrontISTR: {}", output.display());
-    let (mut app, button, _) = load_workflow_project(
-        &input,
-        &output,
-        stem,
-        installed_run(SolverLaunchMode::Direct),
-    );
+    let (mut app, button, output) = dynamic_project(case, stem, edit);
     let setup = app.world().resource::<AnalysisSetup>();
     assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
     assert_eq!(setup.amplitudes.len(), 1);
@@ -1980,7 +1962,48 @@ fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit:
         after.boundary_conditions[0].amplitude,
         setup.boundary_conditions[0].amplitude
     );
-    wait_until(&mut app, 7200, |world| {
+    check_dynamic_frames(
+        &mut app,
+        case,
+        stride,
+        count,
+        end_time,
+        project.mesh.nodes.len(),
+    );
+}
+
+fn dynamic_project(case: &str, stem: &str, edit: bool) -> (App, Entity, PathBuf) {
+    let input = PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join(case);
+    let temp = tempfile::tempdir().unwrap();
+    let output = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT").map_or_else(
+        || temp.path().to_owned(),
+        |root| {
+            tempfile::Builder::new()
+                .prefix(&format!("{}{case}", if edit { "edited-" } else { "" }))
+                .tempdir_in(root)
+                .unwrap()
+                .keep()
+        },
+    );
+    println!("Normal Run FrontISTR: {}", output.display());
+    let (app, button, _) = load_workflow_project(
+        &input,
+        &output,
+        stem,
+        installed_run(SolverLaunchMode::Direct),
+    );
+    (app, button, output)
+}
+
+fn check_dynamic_frames(
+    app: &mut App,
+    case: &str,
+    stride: u32,
+    count: usize,
+    end_time: f32,
+    node_count: usize,
+) {
+    wait_until(app, 7200, |world| {
         let run = world.resource::<FrontistrRunState>();
         let status = &world.resource::<SolveResultsState>().status;
         assert!(
@@ -2002,7 +2025,7 @@ fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit:
         else {
             panic!("No displacement for frame {i}")
         };
-        assert_eq!(values.len(), project.mesh.nodes.len());
+        assert_eq!(values.len(), node_count);
         assert!(values.iter().all(|v| v.is_finite()));
         if i + 1 == count {
             println!(
@@ -2012,4 +2035,86 @@ fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit:
         }
     }
     assert!((frames.last().unwrap().time - end_time).abs() < 1e-9);
+}
+
+#[test]
+#[ignore = "Requires tutorial 14 and fistr1 with MUMPS"]
+fn installed_normal_dynamic_contact_14() {
+    check_dynamic_contact(false);
+}
+
+#[test]
+#[ignore = "Requires tutorial 14 and fistr1 with MUMPS"]
+fn installed_edited_dynamic_contact_14() {
+    check_dynamic_contact(true);
+}
+
+fn check_dynamic_contact(edit: bool) {
+    let case = "14_dynamic_plate_contact";
+    let stem = "plateToGround";
+    let (mut app, button, output) = dynamic_project(case, stem, edit);
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    assert_eq!(
+        setup.solver.initial_velocity.as_ref().unwrap().value,
+        -4427.
+    );
+    assert_eq!(setup.materials.len(), 2);
+    assert!(
+        setup
+            .materials
+            .iter()
+            .all(|m| m.density == Some(8e-9) && m.plasticity.is_some())
+    );
+    if edit {
+        crate::solver_editor::dynamic_tests::edit_dynamic_contact(&mut app);
+    }
+    let setup = app.world().resource::<AnalysisSetup>().clone();
+    let velocity = setup.solver.initial_velocity.as_ref().unwrap();
+    assert_eq!(velocity.value, if edit { -4200. } else { -4427. });
+    let step = setup.solver.dynamic_step.as_ref().unwrap();
+    assert_eq!(step.max_iterations, Some(if edit { 90 } else { 100 }));
+    assert_eq!(step.convergence, Some(if edit { 2e-5 } else { 1e-5 }));
+    assert!(step.groups.contains(&fem_core::StepGroup::Contact(1)));
+    click(&mut app, button);
+    let run = app.world().resource::<FrontistrRunState>();
+    assert!(
+        run.is_running(),
+        "{} {}",
+        run.status_label(),
+        run.log_label()
+    );
+    assert!(run.original_directory.is_none());
+    let project = hecmw::load_mesh_project(output.join("plateToGround.msh")).unwrap();
+    assert!(
+        project.import_issues.is_empty(),
+        "{:?}",
+        project.import_issues
+    );
+    assert_eq!(project.contacts.len(), 1);
+    let reloaded =
+        hecmw::load_cnt_file(output.join("plateToGround.cnt"), &project.mesh, 0).unwrap();
+    assert!(
+        reloaded.import_issues.is_empty(),
+        "{:?}",
+        reloaded.import_issues
+    );
+    assert_eq!(reloaded.contact_settings.len(), 1);
+    let pair = &reloaded.contact_settings[0];
+    assert_eq!(pair.pair_name, "CP1");
+    assert_eq!(pair.contact_type, fem_core::ContactType::FiniteSliding);
+    assert_eq!(pair.penalty_factor, Some(1e5));
+    let mut after = AnalysisSetup::default();
+    after.materials = project.materials;
+    reloaded.merge_into(&mut after);
+    assert_eq!(after.solver.initial_velocity, setup.solver.initial_velocity);
+    assert_eq!(after.solver.dynamic, setup.solver.dynamic);
+    assert_eq!(after.solver.dynamic_step, setup.solver.dynamic_step);
+    assert_eq!(
+        after.solver.contact_algorithm,
+        fem_core::ContactAlgorithm::LagrangeMultipliers
+    );
+    assert_eq!(after.materials, setup.materials);
+    let (count, time) = if edit { (2, 1e-7) } else { (21, 2e-6) };
+    check_dynamic_frames(&mut app, case, 10, count, time, project.mesh.nodes.len());
 }

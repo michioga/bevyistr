@@ -38,7 +38,7 @@ pub(super) fn parse(header: &KeywordHeader, rows: &[&str]) -> Result<DynamicStep
         })
         .transpose()?;
 
-    let groups = parse_groups(&rows[1..], false)?;
+    let groups = parse_groups(&rows[1..])?;
     Ok(DynamicStep {
         increment,
         duration,
@@ -102,7 +102,7 @@ pub(super) fn parse_nonlinear(
     if visco && time.is_none() && substeps.is_none() {
         return Err("VISCO STEP needs SUBSTEPS or a DTIME, ETIME row");
     }
-    let groups = parse_groups(remaining, true)?;
+    let groups = parse_groups(remaining)?;
     Ok(NonlinearStep {
         visco,
         time,
@@ -113,7 +113,7 @@ pub(super) fn parse_nonlinear(
     })
 }
 
-fn parse_groups(rows: &[&str], allow_contact: bool) -> Result<Vec<StepGroup>, &'static str> {
+fn parse_groups(rows: &[&str]) -> Result<Vec<StepGroup>, &'static str> {
     let mut groups = Vec::new();
     let mut seen = HashSet::new();
     for row in rows {
@@ -124,7 +124,7 @@ fn parse_groups(rows: &[&str], allow_contact: bool) -> Result<Vec<StepGroup>, &'
             StepGroup::Boundary(id)
         } else if keyword.eq_ignore_ascii_case("LOAD") {
             StepGroup::Load(id)
-        } else if allow_contact && keyword.eq_ignore_ascii_case("CONTACT") {
+        } else if keyword.eq_ignore_ascii_case("CONTACT") {
             StepGroup::Contact(id)
         } else {
             return Err("Unsupported STEP activation keyword");

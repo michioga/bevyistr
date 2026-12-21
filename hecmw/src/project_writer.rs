@@ -445,8 +445,20 @@ fn validate_dynamic_mesh(
         return;
     };
     if !has_fluid_elements && !setup.materials.iter().any(|m| m.mesh_fluid_placeholder) {
-        if !model.contacts.is_empty() {
-            report.error("Dynamic mesh", "Dynamic contact is not supported");
+        if let Some(v) = &setup.solver.initial_velocity {
+            let mut targets = mesh
+                .node_sets
+                .iter()
+                .filter(|s| s.name.eq_ignore_ascii_case(&v.node_group));
+            if targets.next().is_none_or(|s| {
+                s.nodes.is_empty() || s.nodes.iter().any(|&id| mesh.node_position(id).is_none())
+            }) || targets.next().is_some()
+            {
+                report.error(
+                    "VELOCITY",
+                    format!("Missing, ambiguous or invalid node group {}", v.node_group),
+                );
+            }
         }
         if let Some(d) = &setup.solver.dynamic {
             let target = &d.monitor_node_or_group;
@@ -938,10 +950,13 @@ fn validate_contacts(
             }
         }
     }
-    if !model.contacts.is_empty() && setup.solver.analysis_type != AnalysisType::NlStatic {
+    if !model.contacts.is_empty()
+        && setup.solver.analysis_type != AnalysisType::NlStatic
+        && !setup.solver.nonlinear_newmark()
+    {
         report.error(
             "Solver",
-            "contact definitions require Nonlinear static analysis",
+            "contact definitions require Nonlinear static analysis or nonlinear Newmark dynamics",
         );
     }
 }
