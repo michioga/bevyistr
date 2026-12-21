@@ -1881,7 +1881,7 @@ fn installed_edited_dynamic_12_and_13() {
 
 fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit: bool) {
     let stem = "beam";
-    let (mut app, button, output) = dynamic_project(case, stem, edit);
+    let (mut app, button, output) = tutorial_project(case, stem, edit);
     let setup = app.world().resource::<AnalysisSetup>();
     assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
     assert_eq!(setup.amplitudes.len(), 1);
@@ -1972,7 +1972,7 @@ fn check_dynamic_run(case: &str, stride: u32, count: usize, end_time: f32, edit:
     );
 }
 
-fn dynamic_project(case: &str, stem: &str, edit: bool) -> (App, Entity, PathBuf) {
+fn tutorial_project(case: &str, stem: &str, edit: bool) -> (App, Entity, PathBuf) {
     let input = PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join(case);
     let temp = tempfile::tempdir().unwrap();
     let output = std::env::var_os("BEVYISTR_TUTORIAL_OUTPUT").map_or_else(
@@ -2052,7 +2052,7 @@ fn installed_edited_dynamic_contact_14() {
 fn check_dynamic_contact(edit: bool) {
     let case = "14_dynamic_plate_contact";
     let stem = "plateToGround";
-    let (mut app, button, output) = dynamic_project(case, stem, edit);
+    let (mut app, button, output) = tutorial_project(case, stem, edit);
     let setup = app.world().resource::<AnalysisSetup>();
     assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
     assert_eq!(
@@ -2117,4 +2117,78 @@ fn check_dynamic_contact(edit: bool) {
     assert_eq!(after.materials, setup.materials);
     let (count, time) = if edit { (2, 1e-7) } else { (21, 2e-6) };
     check_dynamic_frames(&mut app, case, 10, count, time, project.mesh.nodes.len());
+}
+
+#[test]
+#[ignore = "Requires tutorial 16 and fistr1"]
+fn installed_heat_16() {
+    for edit in [false, true] {
+        let (mut app, button, output) = tutorial_project("16_heat_block", "block", edit);
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        assert_eq!(setup.solver.analysis_type, fem_core::AnalysisType::Heat);
+        assert_eq!(setup.solver.fixed_temperatures.len(), 5);
+        assert_eq!(setup.solver.fixed_temperatures[0].node_group, "FTMPC");
+        assert_eq!(
+            setup.materials[0].thermal.as_ref().unwrap().tables[2][1],
+            (230., 100.)
+        );
+        if edit {
+            crate::solver_editor::dynamic_tests::edit_heat_project(&mut app);
+        }
+        let before = app.world().resource::<AnalysisSetup>().clone();
+        let hot = if edit { 90. } else { 100. };
+        assert_eq!(before.solver.fixed_temperatures[0].temperature, hot);
+        if edit {
+            assert_eq!(
+                before.materials[0].thermal.as_ref().unwrap().tables[2][1],
+                (225., 110.)
+            );
+        }
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(
+            run.is_running(),
+            "{} {}",
+            run.status_label(),
+            run.log_label()
+        );
+        assert!(run.original_directory.is_none());
+        let msh = hecmw::load_mesh_project(output.join("block.msh")).unwrap();
+        assert!(msh.import_issues.is_empty(), "{:?}", msh.import_issues);
+        assert_eq!(msh.materials, before.materials);
+        let cnt = hecmw::load_cnt_file(output.join("block.cnt"), &msh.mesh, 0).unwrap();
+        assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
+        let solver = cnt.solver.unwrap();
+        assert_eq!(solver.analysis_type, fem_core::AnalysisType::Heat);
+        assert_eq!(solver.fixed_temperatures, before.solver.fixed_temperatures);
+        wait_until(&mut app, 120, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            let status = &world.resource::<SolveResultsState>().status;
+            assert!(
+                run.is_running()
+                    || (run.completed_results().is_some() && !status.starts_with("Could not")),
+                "{} {status} {}",
+                run.status_label(),
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.len(), 1);
+        let Some(ResultField::NodeScalar {
+            values,
+            min,
+            max,
+            name,
+        }) = frames[0].fields.first()
+        else {
+            panic!("missing temperature")
+        };
+        println!("{} nodes: {name} {min}..{max}", values.len());
+        assert!(name.eq_ignore_ascii_case("Temperature"));
+        assert_eq!(values.len(), 37386);
+        assert!(values.iter().all(|v| v.is_finite()));
+        assert!((*max - hot as f32).abs() < 1e-3 && (*min - 20.).abs() < 1e-3);
+    }
 }

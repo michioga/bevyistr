@@ -546,6 +546,30 @@ fn validate_analysis_setup(
     for blocker in crate::cnt_writer::export_blockers(setup) {
         report.error("Setup compatibility", blocker);
     }
+    if setup.solver.analysis_type == AnalysisType::Heat {
+        if let [mesh] = model.meshes.as_slice() {
+            for bc in &setup.solver.fixed_temperatures {
+                let mut sets = mesh
+                    .node_sets
+                    .iter()
+                    .filter(|g| g.name.eq_ignore_ascii_case(&bc.node_group));
+                if sets.next().is_none_or(|s| {
+                    s.nodes.is_empty() || s.nodes.iter().any(|&n| mesh.node_position(n).is_none())
+                }) || sets.next().is_some()
+                {
+                    report.error(
+                        "FIXTEMP",
+                        format!("Missing, ambiguous or invalid node group {}", bc.node_group),
+                    );
+                }
+            }
+        } else {
+            report.error("HEAT", "Fixed temperatures require a single mesh");
+        }
+        if setup.sections.is_empty() {
+            report.error("HEAT", "Missing thermal section");
+        }
+    }
     for (index, condition) in setup.boundary_conditions.iter().enumerate() {
         let location = format!("BC[{}] {}", index + 1, condition.name);
         let Some(mesh) = model.meshes.get(condition.mesh_index) else {
@@ -703,7 +727,7 @@ fn validate_analysis_setup(
         } else if !material_names.insert(material.name.as_str()) {
             report.error(&location, "material name is duplicated");
         }
-        if material.is_fluid() {
+        if material.thermal.is_some() || material.is_fluid() {
             // Fluid properties and the analysis type are checked by CNT export validation.
             continue;
         }
@@ -837,7 +861,7 @@ fn validate_analysis_setup(
         }
     }
 
-    if setup.boundary_conditions.is_empty() {
+    if setup.boundary_conditions.is_empty() && setup.solver.fixed_temperatures.is_empty() {
         report.warning("Setup", "no boundary conditions are defined");
     }
     if setup.materials.is_empty() {

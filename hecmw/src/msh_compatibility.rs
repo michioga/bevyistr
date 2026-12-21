@@ -10,7 +10,9 @@ pub(crate) fn audit(
     Vec<SetupImportIssue>,
     HashSet<String>,
     Vec<fem_core::Amplitude>,
+    std::collections::HashMap<String, fem_core::ThermalProperties>,
 ) {
+    let mut thermal = std::collections::HashMap::new();
     let mut issues = Vec::new();
     let mut contacts = HashSet::new();
     let mut material_names = HashSet::new();
@@ -75,6 +77,18 @@ pub(crate) fn audit(
                             } else {
                                 Some(
                                     "Fluid MSH material requires exactly three zero-valued placeholder items",
+                                )
+                            }
+                        }
+                        Some("3")
+                            if !name.is_empty() && known_parameters(header, &["NAME", "ITEM"]) =>
+                        {
+                            if let Some(properties) = thermal_items(&mut lines) {
+                                thermal.insert(name, properties);
+                                None
+                            } else {
+                                Some(
+                                    "HEAT requires density, specific heat and conductivity tables with positive values and increasing temperatures",
                                 )
                             }
                         }
@@ -145,7 +159,7 @@ pub(crate) fn audit(
             });
         }
     }
-    (issues, fluid_placeholders, amplitudes)
+    (issues, fluid_placeholders, amplitudes, thermal)
 }
 
 fn is_fluid_solid_material(name: &str, mesh: &FemMesh, sections: &[Section]) -> bool {
@@ -227,6 +241,50 @@ fn known_parameters(header: &str, allowed: &[&str]) -> bool {
                 allowed.contains(&key.as_str()) && fields.insert(key)
             })
         })
+}
+
+fn thermal_items<'a>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>,
+) -> Option<fem_core::ThermalProperties> {
+    if !data_rows(lines).is_empty() {
+        return None;
+    }
+    let mut props = fem_core::ThermalProperties::default();
+    for (i, table) in props.tables.iter_mut().enumerate() {
+        let &(_, header) = lines.peek()?;
+        if !header
+            .split_once('=')?
+            .0
+            .trim()
+            .eq_ignore_ascii_case("!ITEM")
+            || super::keyword_assignment_value(header)?
+                .parse::<usize>()
+                .ok()?
+                != i + 1
+            || !known_parameters(header, &["SUBITEM"])
+            || super::keyword_parameter(header, "SUBITEM").as_deref() != Some("1")
+        {
+            return None;
+        }
+        lines.next();
+        for row in data_rows(lines) {
+            let (v, t) = row.split('#').next()?.split_once(',')?;
+            let number = |x: &str| x.trim().replace(['d', 'D'], "e").parse::<f64>().ok();
+            table.push((number(v)?, number(t)?));
+        }
+    }
+    if lines.peek().is_some_and(|(_, header)| {
+        let key = header
+            .split([',', '='])
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_uppercase();
+        matches!(key.as_str(), "!ITEM" | "!ELASTIC" | "!DENSITY")
+    }) {
+        return None;
+    }
+    props.valid().then_some(props)
 }
 
 fn fluid_placeholder_items<'a>(
@@ -442,7 +500,7 @@ mod tests {
             let (_, sections) = crate::parse_msh_setup(input, 0);
             audit(input, Path::new("project.msh"), &mesh, &sections)
         };
-        let (issues, placeholders, _) = check(source);
+        let (issues, placeholders, _, _) = check(source);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(placeholders, HashSet::from(["F1".into()]));
         for (from, to) in [
@@ -467,7 +525,7 @@ mod tests {
                 "!ITEM=3\n0.0\n!ELASTIC\n2000,0.3\n!END",
             ),
         ] {
-            let (issues, placeholders, _) = check(&source.replace(from, to));
+            let (issues, placeholders, _, _) = check(&source.replace(from, to));
             assert!(placeholders.is_empty(), "{to}");
             assert!(
                 issues

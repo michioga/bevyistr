@@ -673,6 +673,16 @@ fn generate_ranges(ids: &[u32]) -> Vec<GenerateRange> {
 /// elastic properties here also keeps a standalone `.msh` useful.
 fn write_mesh_materials(out: &mut String, materials: &[FemMaterial]) {
     for material in materials {
+        if let Some(props) = &material.thermal {
+            writeln!(out, "!MATERIAL,NAME={},ITEM=3", material.name).unwrap();
+            for (index, table) in props.tables.iter().enumerate() {
+                writeln!(out, "!ITEM={},SUBITEM=1", index + 1).unwrap();
+                for (value, temp) in table {
+                    writeln!(out, " {value:e}, {temp:e}").unwrap();
+                }
+            }
+            continue;
+        }
         if material.mesh_fluid_placeholder {
             writeln!(out, "!MATERIAL,NAME={},ITEM=3", material.name).unwrap();
             writeln!(

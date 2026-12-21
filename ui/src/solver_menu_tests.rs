@@ -100,6 +100,11 @@ fn assert_export(app: &App, choice: Choice) {
     let path = dir.path().join("model.cnt");
     let setup = app.world().resource::<AnalysisSetup>();
     let result = hecmw::cnt_writer::write_cnt_file(&path, setup);
+    if setup.solver.analysis_type == AnalysisType::Heat {
+        assert!(result.unwrap_err().to_string().contains("FIXTEMP"));
+        assert!(!path.exists(), "must not emit header-only heat input");
+        return;
+    }
     if setup.solver.analysis_type == fem_core::AnalysisType::Dynamic {
         assert!(result.unwrap_err().to_string().contains("Dynamic setup is incomplete"));
         assert!(!path.exists(), "must not emit header-only dynamic input");
@@ -452,7 +457,7 @@ fn focus_loss_page_change_and_external_settings_change_close_without_applying() 
 #[test]
 fn all_menu_choices_keep_existing_cnt_mapping() {
     let mut app = app();
-    for kind in [Kind::Analysis, Kind::Method] {
+    for kind in [Kind::Method, Kind::Analysis] {
         for choice in kind.choices() {
             open(&mut app, kind);
             click_choice(&mut app, choice);

@@ -119,6 +119,7 @@ impl Kind {
                 AnalysisType::NlStatic,
                 AnalysisType::Dynamic,
                 AnalysisType::Eigen,
+                AnalysisType::Heat,
             ]
             .map(Choice::Analysis)
             .to_vec(),

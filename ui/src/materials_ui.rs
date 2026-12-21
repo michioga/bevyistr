@@ -543,6 +543,9 @@ fn format_material_line(material: &fem_core::FemMaterial) -> String {
             .to_owned(),
         );
     }
+    if material.thermal.is_some() {
+        parts.push("Thermal tables: edit in Solve".to_string());
+    }
     if let Some(young) = material.young_modulus {
         parts.push(format!("E={young:.3e}"));
     }

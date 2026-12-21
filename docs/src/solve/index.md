@@ -84,6 +84,15 @@ ML AMG、SA-AMG、DIRECTmf を選択すると、それぞれの数値欄が表�
 
 対象は非線形Newmark法、`SLAGRANGE` と `FSLID` の組み合わせです。初速度はMSHの名前付き節点群に対する並進1成分の `!VELOCITY, TYPE=INITIAL, GRPID=...` 1行に対応します。初速度の対象、自由度、接触グループは読み込んだ指定を保持します。CNTの二直線近似の塑性材料に密度の指定がない場合はMSHの密度を引き継ぎます。参照先の欠落や未対応の指定がある場合は書き出しを止めます。
 
+### 16_heat_block の定常熱伝導解析
+
+1. **Open Project** で例題16の `hecmw_ctrl.dat` を開き、**Solve → STEADY HEAT** を確認します。
+2. **Group no.** に番号を入力し、Enterで対象を切り替えます。表示された節点群名を確認し、**Fixed temperature** で温度を変更します。元の `FTMPC` は100、`FTMPS1` ～ `FTMPS4` は20です。
+3. **Property no.** で密度（1）、比熱（2）、熱伝導率（3）を選び、**Point no.** で表の行を指定します。**Temperature** は表の温度、**Property value** はその温度での物性値です。各欄はEnterで確定します。温度は昇順、物性値は正の値を入力してください。
+4. **Direct → Run FrontISTR** で別の出力先を選びます。再出力したMSHには3つの温度依存表、CNTには `!HEAT` と `!FIXTEMP` が保存されます。解析後は **Results** で節点温度を確認できます。
+
+単一メッシュの定常解析（`!HEAT` の時間増分が0）で、MSHの名前付き節点群を指定した1枚の `!FIXTEMP` に対応します。温度別の物性表は `ITEM=1,2,3` の順に各 `SUBITEM=1` で記述します。既存の行を編集できます。非定常解析や熱流束・熱伝達境界条件を含む入力の再出力には対応していません。
+
 ### 18_cavity_flow をMPIで書き出し・実行する
 
 **Solve → TIME INTEGRATION** で **Fallback substeps**、**Increment (t_delta)**、**Newmark gamma**、**Newmark beta** を確認します。例題の値は順に `10000`、`10`、`0.5`、`0.25` です。`!STEP` の DTIME は `10`、ETIME は `100000`、BOUNDARY はグループ1と2です。
@@ -135,7 +144,7 @@ Solveの最下部には元ファイル名・行番号・
 | 面グループ圧力 | [`!DLOAD` の `S`](../boundary-loads.md#面グループの圧力) は `!SGROUP` を参照します。圧力と `GRPID` を保持します。 | 参照先が不明、同名の面グループが複数ある、対象面が変わった場合 |
 | 拘束・荷重の`GRPID` | 基本の静解析・固有値では`GRPID=1`。省略時は1。非線形静解析および対応する動解析の明示的な`!STEP`では、複数の`GRPID`と`BOUNDARY`／`LOAD`参照を保持します。 | 未定義グループの参照、明示的な`!STEP`がない場合のグループ1以外の指定 |
 | `!SOLVER` | 上記の解法・前処理、標準の2データ行、ML AMG・SA-AMG・DIRECTmf の数値オプション、対応するヘッダー設定を保持します。 | 未対応の解法・前処理や、対応範囲を超えるデータ行・列 |
-| 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の構造・流体の時刻歴解析 | 動解析の複数ステップ、熱解析、自動増分、時間行がない `TYPE=VISCO` |
+| 解析方式と`!STEP` | 基本の静解析、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の構造・流体の時刻歴解析、例題16の定常熱伝導 | 動解析の複数ステップ、非定常熱解析、自動増分、時間行がない `TYPE=VISCO` |
 | 材料 | 等方弾性・密度。[Mooney-Rivlin・Arruda-Boyce・Neo-Hookean](../materials.md#超弾性材料)、[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)、[Drucker-Pragerの二直線硬化](../materials.md#drucker-pragerの弾塑性)、[粘弾性とNortonクリープ](../materials.md#粘弾性とクリープ)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性・超弾性モデル |
 | 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。動的接触は例題14の範囲に対応します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |
 | 保存間隔・出力項目 | 基本の`!WRITE`。`!OUTPUT_RES`／`!OUTPUT_VIS`のGROUP／ACTIONなどの拡張カードを保持し、複数部品の統合出力では一意の節点グループ参照を出力名に変換します。 | `!WRITE`の追加オプション、欠落・重複する名前付き出力GROUPの参照 |

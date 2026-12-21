@@ -167,3 +167,45 @@ fn selecting_points_updates_the_heading_and_time_edits_respect_neighbors() {
     assert_eq!(table.points[1], (2., 9.5e-6));
     assert_eq!(original.points[1], (2., 1e-5));
 }
+
+pub(crate) fn edit_heat_project(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (FixedGroup, "1"),
+        (FixedValue, "90"),
+        (HeatTable, "3"),
+        (HeatPoint, "2"),
+        (HeatTemperature, "110"),
+        (HeatValue, "225"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        app.update();
+        assert!(app.world().resource::<SolverEditorState>().error.is_none());
+    }
+}
+
+#[test]
+fn heat_edits_target_the_selected_row_and_reject_unordered_temperatures() {
+    let mut setup = AnalysisSetup::default();
+    setup.solver.analysis_type = AnalysisType::Heat;
+    setup.solver.fixed_temperatures.push(fem_core::FixedTemperature {
+        node_group: "HOT".into(),
+        temperature: 100.,
+    });
+    let mut material = fem_core::FemMaterial::new("AL");
+    material.thermal = Some(fem_core::ThermalProperties {
+        tables: [vec![(2690., 0.)], vec![(0.88, 0.)], vec![(236., 0.), (230., 100.)]],
+    });
+    setup.materials.push(material);
+    let mut app = App::new();
+    app.insert_resource(setup);
+    edit_heat_project(&mut app);
+    type_value(&mut app, SolverField::HeatTemperature, "0");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.world().resource::<SolverEditorState>().error.is_some());
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert_eq!(setup.solver.fixed_temperatures[0].temperature, 90.);
+    assert_eq!(setup.materials[0].thermal.as_ref().unwrap().tables[2], [(236., 0.), (225., 110.)]);
+}

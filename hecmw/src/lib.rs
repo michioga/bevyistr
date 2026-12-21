@@ -191,10 +191,15 @@ pub fn load_mesh_project(path: impl AsRef<Path>) -> Result<HecmwMeshProject, Hec
     let source = fs::read_to_string(path)?;
     let mesh = parse_mesh_str(&source).map_err(HecmwLoadError::from)?;
     let (mut materials, mut sections) = parse_msh_setup(&source, 0);
-    let (import_issues, fluid_placeholders, amplitudes) =
+    let (import_issues, fluid_placeholders, amplitudes, mut thermal) =
         msh_compatibility::audit(&source, path, &mesh, &sections);
     for material in &mut materials {
-        if fluid_placeholders.contains(&material.name) {
+        if let Some(properties) = thermal.remove(&material.name) {
+            *material = fem_core::FemMaterial {
+                thermal: Some(properties),
+                ..fem_core::FemMaterial::new(std::mem::take(&mut material.name))
+            };
+        } else if fluid_placeholders.contains(&material.name) {
             *material = fem_core::FemMaterial {
                 mesh_fluid_placeholder: true,
                 ..fem_core::FemMaterial::new(std::mem::take(&mut material.name))

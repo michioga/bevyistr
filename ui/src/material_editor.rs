@@ -384,7 +384,8 @@ pub(crate) fn material_numeric_input_system(
             selected.0 = None;
         }
     }
-    let index = unique_material_index(&setup, selected.0.as_deref());
+    let index = unique_material_index(&setup, selected.0.as_deref())
+        .filter(|&i| setup.materials[i].thermal.is_none());
     let fingerprint = index.map(|index| MaterialFingerprint::from(&setup.materials[index]));
     let context = (version.value, fingerprint);
     let context_changed = state.context.as_ref() != Some(&context);

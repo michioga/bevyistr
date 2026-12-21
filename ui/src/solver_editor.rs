@@ -56,6 +56,12 @@ pub(crate) enum SolverField {
     EigenShift,
     DynamicStepIncrement,
     DynamicStepDuration,
+    FixedGroup,
+    FixedValue,
+    HeatTable,
+    HeatPoint,
+    HeatTemperature,
+    HeatValue,
     InitialVelocity,
     DynamicMaxIterations,
     DynamicTolerance,
@@ -99,6 +105,12 @@ impl SolverField {
             Self::EigenShift => "Eigen shift",
             Self::DynamicStepIncrement => "STEP increment (DTIME)",
             Self::DynamicStepDuration => "STEP duration (ETIME)",
+            Self::FixedGroup => "FIXTEMP group",
+            Self::FixedValue => "Fixed temperature",
+            Self::HeatTable => "Thermal table",
+            Self::HeatPoint => "Thermal point",
+            Self::HeatTemperature => "Table temperature",
+            Self::HeatValue => "Thermal property",
             Self::InitialVelocity => "Initial velocity",
             Self::DynamicMaxIterations => "STEP max iterations",
             Self::DynamicTolerance => "STEP convergence",
@@ -142,6 +154,13 @@ impl SolverField {
             | Self::EigenTolerance
             | Self::EigenMaxIterations
             | Self::EigenShift => settings.analysis_type == AnalysisType::Eigen,
+            Self::FixedGroup | Self::FixedValue => {
+                settings.analysis_type == AnalysisType::Heat
+                    && !settings.fixed_temperatures.is_empty()
+            }
+            Self::HeatTable | Self::HeatPoint | Self::HeatTemperature | Self::HeatValue => {
+                settings.analysis_type == AnalysisType::Heat
+            }
             Self::InitialVelocity => {
                 settings.nonlinear_newmark() && settings.initial_velocity.is_some()
             }
@@ -191,6 +210,14 @@ impl SolverField {
     fn visible(self, setup: &fem_core::AnalysisSetup) -> bool {
         self.active(&setup.solver)
             && match self {
+                Self::HeatTable | Self::HeatPoint | Self::HeatTemperature | Self::HeatValue => {
+                    !setup.materials.is_empty()
+                        && setup.materials.iter().all(|m| {
+                            m.thermal
+                                .as_ref()
+                                .is_some_and(|p| p.tables.iter().all(|t| !t.is_empty()))
+                        })
+                }
                 Self::TableNumber => setup.amplitudes.len() > 1,
                 Self::TableRow | Self::TableValue | Self::TableTime => !setup.amplitudes.is_empty(),
                 _ => true,
@@ -233,6 +260,9 @@ impl SolverField {
                 | Self::NonlinearMaxIterations
                 | Self::EigenModes
                 | Self::EigenMaxIterations
+                | Self::FixedGroup
+                | Self::HeatTable
+                | Self::HeatPoint
                 | Self::TableNumber
                 | Self::TableRow
                 | Self::DynamicMaxIterations
@@ -263,6 +293,7 @@ pub(crate) enum SolverControlGroup {
     Dynamic,
     DynamicStep,
     DynamicInfo,
+    HeatInfo,
     AmplitudeInfo,
     NonlinearSteps,
 }
@@ -278,6 +309,9 @@ pub(crate) struct SolverInputStatus;
 pub(crate) struct SolverEditorState {
     error: Option<(SolverField, String)>,
     version: u64,
+    fixed: usize,
+    heat_table: usize,
+    heat_point: usize,
     table: usize,
     row: usize,
 }
@@ -462,6 +496,21 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ))
         .insert(ChildOf(panel));
 
+    commands
+        .spawn_scene(solver_hint("", 10.0))
+        .insert((ChildOf(panel), SolverControlGroup::HeatInfo));
+    for (label, field, name) in [
+        ("Group no.", FixedGroup, "FixedGroupInput"),
+        ("Fixed temperature", FixedValue, "FixedValueInput"),
+        ("Property no.", HeatTable, "HeatTableInput"),
+        ("Point no.", HeatPoint, "HeatPointInput"),
+        ("Temperature", HeatTemperature, "HeatTemperatureInput"),
+        ("Property value", HeatValue, "HeatValueInput"),
+    ] {
+        commands
+            .spawn_scene(solver_value_row(label, field, name))
+            .insert(ChildOf(panel));
+    }
     commands
         .spawn_scene(solver_hint("", 10.0))
         .insert((ChildOf(panel), SolverControlGroup::AmplitudeInfo));
@@ -658,6 +707,15 @@ pub(crate) fn solver_numeric_input_system(
             ..default()
         };
     }
+    if state.fixed != 0 && state.fixed >= setup.solver.fixed_temperatures.len() {
+        state.fixed = 0;
+    }
+    if state.heat_table != 0 && state.heat_table >= setup.materials.len() * 3 {
+        state.heat_table = 0;
+    }
+    if state.heat_point != 0 && state.heat_point >= state.thermal_points(&setup).len() {
+        state.heat_point = 0;
+    }
     if state.table >= setup.amplitudes.len() && state.table != 0 {
         state.table = 0;
     }
@@ -777,6 +835,37 @@ pub(crate) fn solver_numeric_input_system(
                 }
                 visible
             }
+            SolverControlGroup::HeatInfo => {
+                let visible = setup.solver.analysis_type == AnalysisType::Heat;
+                if visible
+                    && let Some(mut text) = summary
+                    && (text.0.is_empty() || setup.is_changed() || state.is_changed())
+                {
+                    let mut label = String::from("STEADY HEAT | Enter selects or applies");
+                    let fixed = &setup.solver.fixed_temperatures;
+                    if let Some(bc) = fixed.get(state.fixed) {
+                        label.push_str(&format!(
+                            "\nFIXTEMP {}/{} | {}",
+                            state.fixed + 1,
+                            fixed.len(),
+                            bc.node_group
+                        ));
+                    }
+                    if SolverField::HeatTable.visible(&setup) {
+                        label.push_str(&format!(
+                            "\n{} | {} ({}/{}) | point {}/{}",
+                            setup.materials[state.heat_table / 3].name,
+                            fem_core::ThermalProperties::NAMES[state.heat_table % 3],
+                            state.heat_table + 1,
+                            setup.materials.len() * 3,
+                            state.heat_point + 1,
+                            state.thermal_points(&setup).len()
+                        ));
+                    }
+                    text.set_if_neq(Text::new(label));
+                }
+                visible
+            }
             SolverControlGroup::AmplitudeInfo => {
                 let visible = SolverField::TableRow.visible(&setup);
                 if visible
@@ -858,8 +947,34 @@ pub(crate) fn solver_numeric_input_system(
 }
 
 impl SolverEditorState {
+    fn thermal_points<'a>(&self, setup: &'a fem_core::AnalysisSetup) -> &'a [(f64, f64)] {
+        setup
+            .materials
+            .get(self.heat_table / 3)
+            .and_then(|m| m.thermal.as_ref())
+            .map_or(&[], |p| p.tables[self.heat_table % 3].as_slice())
+    }
     fn value_text(&self, setup: &fem_core::AnalysisSetup, field: SolverField) -> String {
         match field {
+            SolverField::FixedGroup => (self.fixed + 1).to_string(),
+            SolverField::FixedValue => format_optional_real(
+                setup
+                    .solver
+                    .fixed_temperatures
+                    .get(self.fixed)
+                    .map(|bc| bc.temperature),
+            ),
+            SolverField::HeatTable => (self.heat_table + 1).to_string(),
+            SolverField::HeatPoint => (self.heat_point + 1).to_string(),
+            SolverField::HeatTemperature | SolverField::HeatValue => {
+                format_optional_real(self.thermal_points(setup).get(self.heat_point).map(|p| {
+                    if field == SolverField::HeatTemperature {
+                        p.1
+                    } else {
+                        p.0
+                    }
+                }))
+            }
             SolverField::DynamicLog => format_optional_count(setup.output.log_frequency),
             SolverField::TableNumber => (self.table + 1).to_string(),
             SolverField::TableRow => (self.row + 1).to_string(),
@@ -888,6 +1003,32 @@ impl SolverEditorState {
     ) -> Result<ParsedSolverValue, String> {
         let value = parse_solver_value(field, text)?;
         match (field, value) {
+            (SolverField::FixedGroup, ParsedSolverValue::Integer(n))
+                if n as usize > setup.solver.fixed_temperatures.len() =>
+            {
+                return Err("group out of range".into());
+            }
+            (SolverField::HeatTable, ParsedSolverValue::Integer(n))
+                if n as usize > setup.materials.len() * 3 =>
+            {
+                return Err("property out of range".into());
+            }
+            (SolverField::HeatPoint, ParsedSolverValue::Integer(n))
+                if n as usize > self.thermal_points(setup).len() =>
+            {
+                return Err("point out of range".into());
+            }
+            (SolverField::HeatValue, ParsedSolverValue::Double(v)) if v <= 0. => {
+                return Err("enter a positive property".into());
+            }
+            (SolverField::HeatTemperature, ParsedSolverValue::Double(v)) => {
+                let t = self.thermal_points(setup);
+                if (self.heat_point > 0 && t[self.heat_point - 1].1 >= v)
+                    || t.get(self.heat_point + 1).is_some_and(|p| p.1 <= v)
+                {
+                    return Err("temperatures must increase".into());
+                }
+            }
             (SolverField::TableNumber, ParsedSolverValue::Integer(n))
                 if n as usize > setup.amplitudes.len() =>
             {
@@ -923,6 +1064,32 @@ impl SolverEditorState {
         value: ParsedSolverValue,
     ) {
         match (field, value) {
+            (SolverField::FixedGroup, ParsedSolverValue::Integer(n)) => self.fixed = n as usize - 1,
+            (SolverField::FixedValue, ParsedSolverValue::Double(v)) => {
+                setup.solver.fixed_temperatures[self.fixed].temperature = v
+            }
+            (SolverField::HeatTable, ParsedSolverValue::Integer(n)) => {
+                self.heat_table = n as usize - 1;
+                self.heat_point = 0;
+            }
+            (SolverField::HeatPoint, ParsedSolverValue::Integer(n)) => {
+                self.heat_point = n as usize - 1
+            }
+            (
+                SolverField::HeatTemperature | SolverField::HeatValue,
+                ParsedSolverValue::Double(v),
+            ) => {
+                let point = &mut setup.materials[self.heat_table / 3]
+                    .thermal
+                    .as_mut()
+                    .unwrap()
+                    .tables[self.heat_table % 3][self.heat_point];
+                if field == SolverField::HeatTemperature {
+                    point.1 = v;
+                } else {
+                    point.0 = v;
+                }
+            }
             (SolverField::DynamicLog, ParsedSolverValue::OptionalInteger(n)) => {
                 setup.output.log_frequency = n
             }
@@ -987,7 +1154,13 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::EigenMaxIterations => settings.eigen.max_iterations.to_string(),
         SolverField::EigenTolerance => format!("{:.16e}", settings.eigen.tolerance),
         SolverField::EigenShift => format!("{:.16e}", settings.eigen.shift),
-        SolverField::DynamicLog
+        SolverField::FixedGroup
+        | SolverField::FixedValue
+        | SolverField::HeatTable
+        | SolverField::HeatPoint
+        | SolverField::HeatTemperature
+        | SolverField::HeatValue
+        | SolverField::DynamicLog
         | SolverField::TableNumber
         | SolverField::TableRow
         | SolverField::TableValue

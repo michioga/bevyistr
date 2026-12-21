@@ -135,7 +135,7 @@ pub(crate) fn spawn_solve_ui(parent: &mut ChildSpawnerCommands) {
             solver
                 .commands()
                 .spawn_scene(bsn! {
-                    Text::new("Settings written to !SOLUTION / !SOLVER in .cnt")
+                    Text::new("Solver controls: CNT | Material tables: MSH")
                     TextFont { font_size: FontSize::Px(10.0) }
                     TextColor(Color::srgba(0.45, 0.54, 0.60, 0.80))
                 })
@@ -190,7 +190,14 @@ pub(crate) fn update_analysis_setup_stats_text(
     }
 
     if let Ok(mut text) = query.single_mut() {
-        let summary = if setup.is_empty() {
+        let summary = if setup.solver.analysis_type == fem_core::AnalysisType::Heat {
+            format!(
+                "Setup: FIXTEMP {}  Materials {}  Sections {}",
+                setup.solver.fixed_temperatures.len(),
+                setup.materials.len(),
+                setup.sections.len()
+            )
+        } else if setup.is_empty() {
             "Setup: none loaded".to_string()
         } else {
             let constrained_nodes: usize = setup.boundary_conditions.iter()

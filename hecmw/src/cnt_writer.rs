@@ -31,6 +31,9 @@ pub fn write_cnt_file_with_contacts(
     contacts: &[ContactPair],
 ) -> io::Result<(usize, usize, usize, usize, usize)> {
     let mut blockers = export_blockers(setup);
+    if setup.solver.analysis_type == AnalysisType::Heat && !contacts.is_empty() {
+        blockers.push("HEAT cannot include structural contacts".into());
+    }
     blockers.extend(step_contact_blockers(setup, contacts));
     if !blockers.is_empty() {
         return Err(io::Error::new(
@@ -41,7 +44,7 @@ pub fn write_cnt_file_with_contacts(
     std::fs::write(path, build_cnt(setup, contacts).as_bytes())?;
     let loads = setup.nodal_loads.len() + setup.distributed_loads.len();
     Ok((
-        setup.boundary_conditions.len(),
+        setup.boundary_conditions.len() + setup.solver.fixed_temperatures.len(),
         loads,
         setup.materials.len(),
         setup.sections.len(),
@@ -55,6 +58,45 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         .iter()
         .map(ToString::to_string)
         .collect();
+    let fixed = &setup.solver.fixed_temperatures;
+    if setup.solver.analysis_type == AnalysisType::Heat {
+        let mut names = std::collections::HashSet::new();
+        if fixed.is_empty()
+            || fixed.iter().any(|bc| {
+                !bc.temperature.is_finite()
+                    || bc.node_group.trim().is_empty()
+                    || bc.node_group.contains([',', '\n', '\r', '#', '!'])
+                    || bc.node_group.parse::<i64>().is_ok()
+                    || !names.insert(bc.node_group.to_ascii_uppercase())
+            })
+        {
+            blockers.push("FIXTEMP needs distinct named groups and finite temperatures".into());
+        }
+        if !setup.boundary_conditions.is_empty()
+            || !setup.nodal_loads.is_empty()
+            || !setup.distributed_loads.is_empty()
+            || !setup.mpc_equations.is_empty()
+            || !setup.amplitudes.is_empty()
+        {
+            blockers.push("Structural conditions cannot be exported with HEAT".into());
+        }
+        if setup.materials.is_empty()
+            || setup.materials.iter().any(|m| {
+                m.thermal.as_ref().is_none_or(|p| !p.valid())
+                    || m.young_modulus.is_some()
+                    || m.poisson_ratio.is_some()
+                    || m.density.is_some()
+                    || m.is_fluid()
+                    || m.hyperelastic.is_some()
+                    || m.plasticity.is_some()
+                    || m.time_dependent.is_some()
+            })
+        {
+            blockers.push("HEAT requires only thermal MSH materials with positive density, specific heat and conductivity and increasing temperatures".into());
+        }
+    } else if !fixed.is_empty() || setup.materials.iter().any(|m| m.thermal.is_some()) {
+        blockers.push("Thermal properties and FIXTEMP require SOLUTION TYPE=HEAT".into());
+    }
     if let Err(reason) = crate::msh_writer::validate_amplitudes(setup) {
         blockers.push(reason);
     }
@@ -554,6 +596,12 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
 
     // ── STATIC / NLSTATIC ──
     match s.analysis_type {
+        AnalysisType::Heat => {
+            writeln!(o, "!HEAT\n 0.0\n!FIXTEMP").unwrap();
+            for bc in &s.fixed_temperatures {
+                writeln!(o, " {}, {:e}", bc.node_group, bc.temperature).unwrap();
+            }
+        }
         AnalysisType::Static | AnalysisType::NlStatic => {
             writeln!(o, "!STATIC").unwrap();
             writeln!(o, "1, 1").unwrap();
@@ -589,7 +637,9 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     writeln!(o).unwrap();
 
     for mat in &setup.materials {
-        write_material(&mut o, mat);
+        if mat.thermal.is_none() {
+            write_material(&mut o, mat);
+        }
     }
 
     // BOUNDARY — retain each condition's analysis group and rotation center.

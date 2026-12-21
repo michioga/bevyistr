@@ -128,6 +128,7 @@ pub(crate) fn update(
     model: Option<Res<FemModel>>,
     version: Res<FemModelVersion>,
     setup: Res<AnalysisSetup>,
+    mut buttons: Query<(&ChecklistItem, &mut SidebarPageButton)>,
     mut labels: Query<(&ChecklistStatus, &mut Text, &mut TextColor)>,
 ) {
     if !setup.is_changed()
@@ -139,10 +140,28 @@ pub(crate) fn update(
     }
 
     let materials = material_status(model.as_deref(), &setup);
-    let constraints = setup.boundary_conditions.len();
+    let heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat;
+    for (item, mut button) in &mut buttons {
+        if *item == ChecklistItem::BoundaryConditions {
+            *button = SidebarPageButton::Page(if heat {
+                SidebarPage::Solve
+            } else {
+                item.page()
+            });
+        }
+    }
+    let constraints = if heat {
+        setup.solver.fixed_temperatures.len()
+    } else {
+        setup.boundary_conditions.len()
+    };
     let nodal = setup.nodal_loads.len();
     let distributed = setup.distributed_loads.len();
-    let boundary_status = format!("{constraints} defined");
+    let boundary_status = if heat {
+        format!("{constraints} fixed temp.")
+    } else {
+        format!("{constraints} defined")
+    };
     let load_status = format!("{nodal} nodal · {distributed} distributed");
     let (contact_status, contact_color) = match model.as_deref() {
         None => ("No model".into(), TEXT_MUTED),
@@ -160,6 +179,7 @@ pub(crate) fn update(
                 (boundary_status.as_str(), DEFINED)
             }
             ChecklistItem::Loads if nodal + distributed > 0 => (load_status.as_str(), DEFINED),
+            ChecklistItem::Loads if heat => ("Not required", TEXT_MUTED),
             ChecklistItem::Loads | ChecklistItem::BoundaryConditions => ("None defined", REVIEW),
             ChecklistItem::Contact => (contact_status.as_str(), contact_color),
         };

@@ -359,9 +359,34 @@ pub enum DistributedLoadKind {
 
 // ─── materials ───────────────────────────────────────────────────────────────
 
-/// Temperature-independent material properties from the FrontISTR material cards.
+/// MSH ITEM=1..3 in HEAT order. Each point is (value, temperature).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ThermalProperties {
+    pub tables: [Vec<(f64, f64)>; 3],
+}
+
+impl ThermalProperties {
+    pub const NAMES: [&'static str; 3] = ["Density", "Specific heat", "Conductivity"];
+    pub fn valid(&self) -> bool {
+        self.tables.iter().all(|t| {
+            !t.is_empty()
+                && t.iter()
+                    .all(|&(v, temp)| v.is_finite() && v > 0. && temp.is_finite())
+                && t.windows(2).all(|w| w[0].1 < w[1].1)
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FixedTemperature {
+    pub node_group: String,
+    pub temperature: f64,
+}
+
+/// Material properties from the FrontISTR material cards.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FemMaterial {
+    pub thermal: Option<ThermalProperties>,
     pub name: String,
 
     pub young_modulus: Option<f32>,
@@ -742,6 +767,7 @@ impl ContactAlgorithm {
 /// `!SOLVER` / `!EIGEN` keywords in the `.cnt` file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolverSettings {
+    pub fixed_temperatures: Vec<FixedTemperature>,
     /// Lanczos eigenvalue controls, independent of linear/nonlinear iterations.
     pub eigen: EigenSettings,
     /// Complete supported time-history `!DYNAMIC` card, when imported.
@@ -806,6 +832,7 @@ impl Default for SolverSettings {
             dynamic: None,
             dynamic_step: None,
             initial_velocity: None,
+            fixed_temperatures: Vec::new(),
             nonlinear_steps: Vec::new(),
             generated_step_visco: false,
             contact_algorithm: ContactAlgorithm::default(),
@@ -1111,6 +1138,7 @@ impl EigenSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisType {
+    Heat,
     Static,
     NlStatic,
     Dynamic,
@@ -1120,6 +1148,7 @@ pub enum AnalysisType {
 impl AnalysisType {
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Heat => "Steady heat",
             Self::Static => "Static",
             Self::NlStatic => "Nonlinear",
             Self::Dynamic => "Dynamic",
@@ -1129,6 +1158,7 @@ impl AnalysisType {
     /// FrontISTR `!SOLUTION,TYPE=` keyword value.
     pub const fn frontistr_type(self) -> &'static str {
         match self {
+            Self::Heat => "HEAT",
             Self::Static => "STATIC",
             Self::NlStatic => "NLSTATIC",
             Self::Dynamic => "DYNAMIC",

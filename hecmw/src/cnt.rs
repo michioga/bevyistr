@@ -594,6 +594,31 @@ fn condition_group_id(header: &KeywordHeader) -> u32 {
         .unwrap_or(1)
 }
 
+fn fixed_temperatures(rows: &[&str]) -> Option<Vec<fem_core::FixedTemperature>> {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut names = std::collections::HashSet::new();
+    rows.iter()
+        .map(|line| {
+            let (name, value) = line.split_once(',')?;
+            let name = name.trim();
+            let temperature = value.trim().replace(['D', 'd'], "e").parse::<f64>().ok()?;
+            if name.is_empty()
+                || name.parse::<i64>().is_ok()
+                || !names.insert(name.to_ascii_uppercase())
+                || !temperature.is_finite()
+            {
+                return None;
+            }
+            Some(fem_core::FixedTemperature {
+                node_group: name.to_owned(),
+                temperature,
+            })
+        })
+        .collect()
+}
+
 fn card_rows<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     lines
         .iter()
@@ -736,6 +761,7 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                             AnalysisType::NlStatic
                         }
                         "NLSTATIC" => AnalysisType::NlStatic,
+                        "HEAT" => AnalysisType::Heat,
                         "DYNAMIC" => AnalysisType::Dynamic,
                         "EIGEN" | "EIGENVALUE" => AnalysisType::Eigen,
                         _ => AnalysisType::Static,
@@ -744,6 +770,14 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
             }
 
+            "FIXTEMP" => {
+                if let Some(groups) = fixed_temperatures(&card_rows(&lines[i + 1..])) {
+                    data.solver
+                        .get_or_insert_with(SolverSettings::default)
+                        .fixed_temperatures = groups;
+                }
+                i += 1;
+            }
             "EIGEN" => {
                 let rows: Vec<_> = lines[i + 1..]
                     .iter()

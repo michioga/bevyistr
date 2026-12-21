@@ -1,0 +1,126 @@
+use fem_core::{AnalysisSetup, AnalysisType, FemModel};
+use hecmw::{
+    load_cnt_file, load_mesh_project, validate_frontistr_project, write_frontistr_project,
+};
+use std::{fs, path::Path};
+
+const MESH: &str = "!NODE
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+!ELEMENT,TYPE=341,EGRP=EALL
+1,1,2,3,4
+!MATERIAL,NAME=AL,ITEM=3
+!ITEM=1,SUBITEM=1
+2690,0
+2690,100
+!ITEM=2,SUBITEM=1
+0.88,0
+0.86,100
+!ITEM=3,SUBITEM=1
+236,0
+230,100
+!SECTION,TYPE=SOLID,EGRP=EALL,MATERIAL=AL
+!NGROUP,NGRP=HOT
+1
+!NGROUP,NGRP=COLD
+2,3,4
+!END
+";
+const CNT: &str = "!SOLUTION,TYPE=HEAT
+!HEAT
+0.0
+!FIXTEMP
+HOT,100
+COLD,0
+!WRITE,RESULT
+!SOLVER,METHOD=CG,PRECOND=1
+100,1
+1e-8,1,1
+!END
+";
+fn read(dir: &Path) -> (FemModel, AnalysisSetup) {
+    let input = load_mesh_project(dir.join("block.msh")).unwrap();
+    let mut setup = AnalysisSetup {
+        materials: input.materials,
+        sections: input.sections,
+        import_issues: input.import_issues,
+        ..Default::default()
+    };
+    load_cnt_file(dir.join("block.cnt"), &input.mesh, 0)
+        .unwrap()
+        .merge_into(&mut setup);
+    (
+        FemModel {
+            meshes: vec![input.mesh],
+            ..Default::default()
+        },
+        setup,
+    )
+}
+fn project(mesh: &str, control: &str) -> (FemModel, AnalysisSetup) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("block.msh"), mesh).unwrap();
+    fs::write(dir.path().join("block.cnt"), control).unwrap();
+    read(dir.path())
+}
+#[test]
+fn heat_roundtrip_retains_all_tables_and_zero_temperature() {
+    let (model, mut setup) = project(MESH, CNT);
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    assert_eq!(setup.solver.analysis_type, AnalysisType::Heat);
+    assert_eq!(setup.solver.fixed_temperatures[1].temperature, 0.);
+    assert!(setup.materials[0].young_modulus.is_none());
+    let thermal = setup.materials[0].thermal.as_mut().unwrap();
+    assert_eq!(thermal.tables[1], [(0.88, 0.), (0.86, 100.)]);
+    thermal.tables[2][1] = (201.125, 120.);
+    setup.solver.fixed_temperatures[0].temperature = -1.5;
+    let dir = tempfile::tempdir().unwrap();
+    write_frontistr_project(dir.path(), "block", &model, &setup).unwrap();
+    let (after, reloaded) = read(dir.path());
+    assert!(!validate_frontistr_project(&after, &reloaded).has_errors());
+    assert_eq!(reloaded.materials, setup.materials);
+    assert_eq!(
+        reloaded.solver.fixed_temperatures,
+        setup.solver.fixed_temperatures
+    );
+    assert!(
+        !fs::read_to_string(dir.path().join("block.cnt"))
+            .unwrap()
+            .contains("!ELASTIC")
+    );
+}
+#[test]
+fn transient_or_invalid_temperature_inputs_block_export() {
+    for (from, to) in [
+        ("0.0", "0.1"),
+        ("0.0", "0.0,1"),
+        ("!FIXTEMP", "!FIXTEMP,AMP=A"),
+        ("COLD,0", "MISSING,0"),
+        ("COLD,0", "HOT,0"),
+        ("COLD,0", "COLD,NaN"),
+        ("COLD,0", "COLD,0,5"),
+        ("!END", "!HEAT\n0\n!END"),
+        ("!END", "!FILM\nX,1,2\n!END"),
+    ] {
+        let (m, s) = project(MESH, &CNT.replace(from, to));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
+    }
+}
+#[test]
+fn invalid_thermal_materials_or_changed_analysis_block_export() {
+    for row in [
+        "-1,100",
+        "230,0",
+        "NaN,100",
+        "230,1,100",
+        "230,100\n!ITEM=2\n1",
+    ] {
+        let (m, s) = project(&MESH.replace("230,100", row), CNT);
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{row}");
+    }
+    let (m, mut s) = project(MESH, CNT);
+    s.solver.analysis_type = AnalysisType::Static;
+    assert!(validate_frontistr_project(&m, &s).has_errors());
+}

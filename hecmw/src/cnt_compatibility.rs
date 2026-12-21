@@ -80,6 +80,7 @@ pub(super) fn audit(
         let reason = if matches!(
             name,
             "WRITE"
+                | "SOLUTION"
                 | "CONTACT"
                 | "CONTACT_ALGO"
                 | "STEP"
@@ -113,6 +114,8 @@ pub(super) fn audit(
             name,
             "SOLUTION"
                 | "SOLVER"
+                | "HEAT"
+                | "FIXTEMP"
                 | "STATIC"
                 | "EIGEN"
                 | "VERSION"
@@ -203,6 +206,25 @@ pub(super) fn audit(
     if data
         .solver
         .as_ref()
+        .is_some_and(|s| s.analysis_type == AnalysisType::Heat)
+        && (!seen.contains("HEAT") || !seen.contains("FIXTEMP"))
+    {
+        let (index, line) = lines
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, l)| l.trim().to_ascii_uppercase().starts_with("!SOLUTION"))
+            .unwrap_or((0, "!SOLUTION, TYPE=HEAT"));
+        issues.push(SetupImportIssue {
+            source: "CNT".into(),
+            line: index + 1,
+            keyword: line.trim().into(),
+            message: "Steady HEAT requires !HEAT with zero increment and !FIXTEMP groups".into(),
+        });
+    }
+    if data
+        .solver
+        .as_ref()
         .is_some_and(|s| s.analysis_type == AnalysisType::Eigen)
         && !seen.contains("EIGEN")
     {
@@ -228,6 +250,26 @@ pub(super) fn audit(
 
 fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) -> Option<String> {
     let name = h.name.as_str();
+    let heat = data
+        .solver
+        .as_ref()
+        .is_some_and(|s| s.analysis_type == AnalysisType::Heat);
+    if heat
+        && !matches!(
+            name,
+            "VERSION"
+                | "SOLUTION"
+                | "HEAT"
+                | "FIXTEMP"
+                | "SOLVER"
+                | "WRITE"
+                | "END"
+                | "OUTPUT_RES"
+                | "OUTPUT_VIS"
+        )
+    {
+        return Some("Unsupported card for steady heat conduction".into());
+    }
     // These cards are stored verbatim by the reader, including extension items.
     if matches!(name, "OUTPUT_RES" | "OUTPUT_VIS") {
         return None;
@@ -250,7 +292,8 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         "VISCOELASTIC" => &["DEPENDENCIES"],
         "FLUID" | "CREEP" => &["TYPE", "DEPENDENCIES"],
         "PLASTIC" => &["YIELD", "HARDEN", "DEPENDENCIES"],
-        "VERSION" | "END" | "STATIC" | "EIGEN" | "DENSITY" | "ITEM=1" | "ITEM=2" => &[],
+        "HEAT" | "FIXTEMP" | "VERSION" | "END" | "STATIC" | "EIGEN" | "DENSITY" | "ITEM=1"
+        | "ITEM=2" => &[],
         "STEP" => &["TYPE", "INC_TYPE", "SUBSTEPS", "MAXITER", "CONVERG"],
         "DYNAMIC" => &["TYPE"],
         "SECTION" => {
@@ -294,7 +337,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         "SOLUTION" => {
             if !matches!(
                 value("TYPE").as_deref(),
-                Some("STATIC" | "NLSTATIC" | "DYNAMIC" | "EIGEN" | "EIGENVALUE")
+                Some("HEAT" | "STATIC" | "NLSTATIC" | "DYNAMIC" | "EIGEN" | "EIGENVALUE")
             ) {
                 Some(
                     "Unsupported or missing analysis TYPE; displayed solver defaults are not the imported analysis",
@@ -310,6 +353,11 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
+        "HEAT" => (!heat || !matches!(body,[v] if v.trim().parse::<f64>()==Ok(0.0)))
+            .then(|| "Only steady !HEAT with zero increment is supported".into()),
+        "FIXTEMP" => (!heat || super::fixed_temperatures(body).is_none()).then(|| {
+            "FIXTEMP requires HEAT, distinct named node groups and finite temperatures".into()
+        }),
         "DYNAMIC" => {
             if data.solver.as_ref().is_none_or(|solver| solver.analysis_type != AnalysisType::Dynamic) {
                 Some("DYNAMIC controls require SOLUTION, TYPE=DYNAMIC")
