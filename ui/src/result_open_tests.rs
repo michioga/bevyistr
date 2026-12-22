@@ -72,6 +72,7 @@ fn check_transactional_open(piece_count: usize) {
         model: FemModel::single_mesh("Result", result_mesh),
         steps: vec![vec![fem_core::StepResult {
             step: 5,
+            frequency_hz: None,
             eigenvalue: None,
             time: 1.,
             fields: vec![fem_core::ResultField::NodeScalar {

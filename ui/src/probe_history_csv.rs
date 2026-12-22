@@ -57,9 +57,14 @@ impl Snapshot {
     }
 
     fn write(&self, out: &mut impl Write) -> std::io::Result<()> {
-        out.write_all(b"part,target_kind,target_id,field,quantity,frame,step,time_or_load_factor,time_status,value,value_status,units,frame_kind,mode,eigenvalue\r\n")?;
+        let frequency = self.samples.iter().any(|s| s.frequency_hz.is_some());
+        out.write_all(b"part,target_kind,target_id,field,quantity,frame,step,time_or_load_factor,time_status,value,value_status,units,frame_kind,mode,eigenvalue")?;
+        if frequency {
+            out.write_all(b",frequency_hz")?;
+        }
+        out.write_all(b"\r\n")?;
         for (frame, sample) in self.samples.iter().enumerate() {
-            let fields = [
+            let mut fields = vec![
                 self.part.to_string(),
                 self.kind.into(),
                 self.id.clone(),
@@ -68,7 +73,9 @@ impl Snapshot {
                 (frame + 1).to_string(),
                 sample.step.to_string(),
                 sample.time.map_or_else(String::new, |v| v.to_string()),
-                if sample.eigenvalue.is_some() {
+                if sample.frequency_hz.is_some() {
+                    "not_applicable_for_frequency"
+                } else if sample.eigenvalue.is_some() {
                     "not_applicable_for_mode"
                 } else if sample.time.is_some() {
                     "recorded_or_default"
@@ -84,7 +91,9 @@ impl Snapshot {
                 }
                 .into(),
                 "result/model units".into(),
-                if sample.eigenvalue.is_some() {
+                if sample.frequency_hz.is_some() {
+                    "frequency"
+                } else if sample.eigenvalue.is_some() {
                     "mode"
                 } else {
                     "step"
@@ -98,6 +107,14 @@ impl Snapshot {
                     .filter(|v| v.is_finite())
                     .map_or_else(String::new, |v| v.to_string()),
             ];
+            if frequency {
+                fields.push(
+                    sample
+                        .frequency_hz
+                        .map(|hz| hz.to_string())
+                        .unwrap_or_default(),
+                );
+            }
             for (i, field) in fields.iter().enumerate() {
                 if i != 0 {
                     out.write_all(b",")?;
@@ -347,6 +364,7 @@ mod tests {
     }
     fn step(step: u32, time: f32, field: &str, value: f32) -> StepResult {
         StepResult {
+            frequency_hz: None,
             eigenvalue: None,
             step,
             time,
@@ -423,6 +441,21 @@ mod tests {
         assert!(text.contains("\"1\",\"7\",\"2\""));
         assert!(text.contains("\"2\",\"1\",\"-1\""));
         assert!(text.contains("\"3\",\"9\",\"\",\"unavailable\",\"\",\"unavailable\""));
+    }
+
+    #[test]
+    fn frequency_csv_uses_hz_without_fake_time() {
+        let mut results = results();
+        results.by_mesh[1][0].frequency_hz = Some(14100.);
+        let text = csv(&Snapshot::capture(&results, 1, target(), "P").unwrap());
+        assert!(text.lines().next().unwrap().ends_with(",frequency_hz"));
+        assert!(
+            text.lines()
+                .nth(1)
+                .unwrap()
+                .ends_with("\"frequency\",\"\",\"\",\"14100\"")
+        );
+        assert!(text.contains("not_applicable_for_frequency"));
     }
 
     #[test]

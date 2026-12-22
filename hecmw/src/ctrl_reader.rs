@@ -35,10 +35,84 @@ pub fn load_hecmw_ctrl(path: impl AsRef<Path>) -> io::Result<HecmwCtrlContent> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)?;
     let mut control = parse_ctrl(&text);
+    if control
+        .cnt_path
+        .as_deref()
+        .is_some_and(|s| s.ends_with("_freq.cnt"))
+        && text.lines().any(|s| {
+            s.to_ascii_uppercase().contains("RESULT-IN")
+                || s.to_ascii_uppercase().contains("FSTRDYNA")
+        })
+    {
+        match paired_controls(path, &text, &control) {
+            Ok(checked) => control = checked,
+            Err(reason) => control.import_issues.push(SetupImportIssue {
+                source: String::new(),
+                line: 1,
+                keyword: "!RESULT".into(),
+                message: reason.into(),
+            }),
+        }
+    }
     for issue in &mut control.import_issues {
         issue.source = path.display().to_string();
     }
     Ok(control)
+}
+
+// Only consume the two extra RESULT roles when both stages agree.
+fn paired_controls(
+    path: &Path,
+    text: &str,
+    ctrl: &HecmwCtrlContent,
+) -> Result<HecmwCtrlContent, &'static str> {
+    let cnt = ctrl.cnt_path.as_deref().unwrap();
+    let base = cnt.strip_suffix("_freq.cnt").unwrap();
+    let result = ctrl.result_path.as_deref().ok_or("Missing fstrRES")?;
+    let history = format!(
+        "{}_dyna.res",
+        result.strip_suffix(".res").ok_or("Expected .res header")?
+    );
+    let modes = format!("eig_{result}");
+    let mut roles = [
+        ("!RESULT,NAME=FSTRDYNA,IO=OUT", history, false),
+        ("!RESULT,NAME=RESULT-IN,IO=IN", modes.clone(), false),
+    ];
+    let mut filtered = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let key = line.replace([' ', '\t'], "").to_ascii_uppercase();
+        if let Some((_, value, seen)) = roles.iter_mut().find(|r| r.0 == key) {
+            if *seen || lines.next().map(str::trim) != Some(value.as_str()) {
+                return Err("Unexpected frequency RESULT link");
+            }
+            *seen = true;
+        } else {
+            filtered.push_str(line);
+            filtered.push('\n');
+        }
+    }
+    if !roles.iter().all(|r| r.2) {
+        return Err("Missing frequency history or mode input");
+    }
+    let eigen = parse_ctrl(
+        &std::fs::read_to_string(path.with_file_name("hecmw_ctrl_eigen.dat"))
+            .map_err(|_| "Missing hecmw_ctrl_eigen.dat")?,
+    );
+    let mut expected = ctrl.settings.clone();
+    expected.result_header = Some(modes);
+    if eigen.mesh_path != ctrl.mesh_path
+        || eigen.cnt_path != Some(format!("{base}_eigen.cnt"))
+        || eigen.settings != expected
+        || !eigen.import_issues.is_empty()
+        || eigen.distributed_mesh_path.is_some()
+        || ctrl.distributed_mesh_path.is_some()
+    {
+        return Err(
+            "Eigen and frequency controls must share a direct mesh and matching result links",
+        );
+    }
+    Ok(parse_ctrl(&filtered))
 }
 
 /// Resolves the relative paths in `content` against the directory containing

@@ -5,6 +5,7 @@ use fem_core::{ResultField, StepResult};
 #[derive(Clone, Debug)]
 pub(crate) struct Sample {
     pub step: u32,
+    pub frequency_hz: Option<f64>,
     pub time: Option<f32>,
     pub eigenvalue: Option<f64>,
     pub value: Option<f32>,
@@ -18,9 +19,13 @@ pub(crate) fn samples(steps: &[StepResult], target: Target, field: &str) -> Vec<
             let field = step.field_by_name(field);
             Sample {
                 step: step.step,
+                frequency_hz: step.frequency_hz,
                 // The reader uses zero for missing time. Preserve that zero,
                 // without claiming that it is a measured time in seconds.
-                time: (step.eigenvalue.is_none() && step.time.is_finite()).then_some(step.time),
+                time: (step.frequency_hz.is_none()
+                    && step.eigenvalue.is_none()
+                    && step.time.is_finite())
+                .then_some(step.time),
                 eigenvalue: step.eigenvalue,
                 value: target.value(field),
                 quantity: match field {

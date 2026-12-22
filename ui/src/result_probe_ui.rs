@@ -414,6 +414,7 @@ mod tests {
         app.world_mut().resource_mut::<UiPointerState>().over_ui = true;
         app.world_mut().resource_mut::<PlaybackState>().playing = true;
         app.world_mut().resource_mut::<FemResultSet>().by_mesh[0].push(StepResult {
+            frequency_hz: None,
             eigenvalue: None,
             step: 1,
             time: 0.25,

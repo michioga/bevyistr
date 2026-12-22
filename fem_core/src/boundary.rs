@@ -767,6 +767,7 @@ impl ContactAlgorithm {
 /// `!SOLVER` / `!EIGEN` keywords in the `.cnt` file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolverSettings {
+    pub frequency: Option<FrequencyResponse>,
     pub fixed_temperatures: Vec<FixedTemperature>,
     /// Lanczos eigenvalue controls, independent of linear/nonlinear iterations.
     pub eigen: EigenSettings,
@@ -832,6 +833,7 @@ impl Default for SolverSettings {
             dynamic: None,
             dynamic_step: None,
             initial_velocity: None,
+            frequency: None,
             fixed_temperatures: Vec::new(),
             nonlinear_steps: Vec::new(),
             generated_step_visco: false,
@@ -1138,6 +1140,7 @@ impl EigenSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisType {
+    Frequency,
     Heat,
     Static,
     NlStatic,
@@ -1148,6 +1151,7 @@ pub enum AnalysisType {
 impl AnalysisType {
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Frequency => "Frequency response",
             Self::Heat => "Steady heat",
             Self::Static => "Static",
             Self::NlStatic => "Nonlinear",
@@ -1158,6 +1162,7 @@ impl AnalysisType {
     /// FrontISTR `!SOLUTION,TYPE=` keyword value.
     pub const fn frontistr_type(self) -> &'static str {
         match self {
+            Self::Frequency => "DYNAMIC",
             Self::Heat => "HEAT",
             Self::Static => "STATIC",
             Self::NlStatic => "NLSTATIC",
@@ -1699,5 +1704,68 @@ impl AnalysisSetup {
         }
 
         map
+    }
+}
+
+/// FrontISTR modal response, DYNAMIC (11,2), with a companion eigen solve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrequencyResponse {
+    pub start_hz: f64,
+    pub end_hz: f64,
+    pub samples: u32,
+    pub excitation_hz: f64,
+    pub start_time: f64,
+    pub end_time: f64,
+    pub alpha: f64,
+    pub beta: f64,
+    pub history_samples: u32,
+    pub monitor: u32,
+    pub first_mode: u32,
+    pub last_mode: u32,
+    pub loads: Vec<FrequencyLoad>,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrequencyLoad {
+    pub group: String,
+    pub case: u8,
+    pub dof: u8,
+    pub amplitude: f64,
+}
+impl FrequencyResponse {
+    pub fn valid(&self, modes: u32) -> bool {
+        [
+            self.start_hz,
+            self.end_hz,
+            self.excitation_hz,
+            self.start_time,
+            self.end_time,
+            self.alpha,
+            self.beta,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+            && self.start_hz >= 0.
+            && self.end_hz > self.start_hz
+            && self.excitation_hz > 0.
+            && self.end_time > self.start_time
+            && [
+                self.samples,
+                self.history_samples,
+                self.monitor,
+                self.first_mode,
+                self.last_mode,
+            ]
+            .iter()
+            .all(|v| (1..=i32::MAX as u32).contains(v))
+            && self.first_mode <= self.last_mode
+            && self.last_mode <= modes
+            && !self.loads.is_empty()
+            && self.loads.iter().all(|l| {
+                (1..=2).contains(&l.case)
+                    && (1..=3).contains(&l.dof)
+                    && l.amplitude.is_finite()
+                    && !l.group.is_empty()
+                    && !l.group.contains([',', '#', '!', '\n', '\r'])
+            })
     }
 }

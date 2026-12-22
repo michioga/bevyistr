@@ -38,6 +38,8 @@ mod dynamic_settings;
 mod dynamic_step;
 #[path = "eigen_settings.rs"]
 mod eigen_settings;
+#[path = "frequency.rs"]
+mod frequency;
 #[cfg(test)]
 #[path = "solver_settings_tests.rs"]
 mod solver_settings_tests;
@@ -496,6 +498,16 @@ pub fn load_cnt_file(
     let text = std::fs::read_to_string(path.as_ref())?;
 
     let mut data = parse_cnt(&text, mesh, mesh_index);
+    if data.solver.as_ref().is_some_and(|s| s.frequency.is_some()) {
+        if let Err(reason) = frequency::attach_eigen(path.as_ref(), mesh, mesh_index, &mut data) {
+            data.import_issues.push(fem_core::SetupImportIssue {
+                source: String::new(),
+                line: 1,
+                keyword: "!EIGENREAD".into(),
+                message: reason,
+            });
+        }
+    }
     for issue in &mut data.import_issues {
         issue.source = path.as_ref().display().to_string();
     }
@@ -1371,6 +1383,13 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 .map_or(defaults.nonlinear_convergence_tol, |value| value as f32);
         }
         solver.nonlinear_steps = nonlinear_steps;
+    }
+    if let Some(solver) = data.solver.as_mut()
+        && solver.analysis_type == AnalysisType::Dynamic
+        && let Some(freq) = frequency::parse(&lines)
+    {
+        solver.analysis_type = AnalysisType::Frequency;
+        solver.frequency = Some(freq);
     }
     (data.import_issues, data.output.visual) = compatibility::audit(text, &data);
     if let Some(solver) = &mut data.solver {

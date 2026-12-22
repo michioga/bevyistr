@@ -142,7 +142,13 @@ pub(crate) fn update(
     let materials = material_status(model.as_deref(), &setup);
     let heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat;
     for (item, mut button) in &mut buttons {
-        if *item == ChecklistItem::BoundaryConditions {
+        if *item == ChecklistItem::Loads {
+            *button = SidebarPageButton::Page(if setup.solver.frequency.is_some() {
+                SidebarPage::Solve
+            } else {
+                item.page()
+            });
+        } else if *item == ChecklistItem::BoundaryConditions {
             *button = SidebarPageButton::Page(if heat {
                 SidebarPage::Solve
             } else {
@@ -155,6 +161,11 @@ pub(crate) fn update(
     } else {
         setup.boundary_conditions.len()
     };
+    let harmonic = setup
+        .solver
+        .frequency
+        .as_ref()
+        .map(|f| format!("{} harmonic", f.loads.len()));
     let nodal = setup.nodal_loads.len();
     let distributed = setup.distributed_loads.len();
     let boundary_status = if heat {
@@ -178,6 +189,7 @@ pub(crate) fn update(
             ChecklistItem::BoundaryConditions if constraints > 0 => {
                 (boundary_status.as_str(), DEFINED)
             }
+            ChecklistItem::Loads if harmonic.is_some() => (harmonic.as_deref().unwrap(), DEFINED),
             ChecklistItem::Loads if nodal + distributed > 0 => (load_status.as_str(), DEFINED),
             ChecklistItem::Loads if heat => ("Not required", TEXT_MUTED),
             ChecklistItem::Loads | ChecklistItem::BoundaryConditions => ("None defined", REVIEW),

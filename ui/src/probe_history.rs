@@ -23,6 +23,7 @@ mod playback_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Axis {
+    Frequency,
     Time,
     Frame,
     Mode,
@@ -380,7 +381,14 @@ impl History {
             && steps.len() > 1
             && steps.iter().all(|s| s.time.is_finite())
             && steps.windows(2).all(|s| s[1].time > s[0].time);
-        let axis = if modal {
+        let frequency = !steps.is_empty()
+            && steps.iter().all(|s| s.frequency_hz.is_some())
+            && steps
+                .windows(2)
+                .all(|w| w[0].frequency_hz < w[1].frequency_hz);
+        let axis = if frequency {
+            Axis::Frequency
+        } else if modal {
             Axis::Mode
         } else if timed {
             Axis::Time
@@ -390,7 +398,15 @@ impl History {
         let x = steps
             .iter()
             .enumerate()
-            .map(|(i, s)| if timed { s.time as f64 } else { (i + 1) as f64 })
+            .map(|(i, s)| {
+                if frequency {
+                    s.frequency_hz.unwrap()
+                } else if timed {
+                    s.time as f64
+                } else {
+                    (i + 1) as f64
+                }
+            })
             .collect();
         let values: Vec<_> = crate::probe_history_data::samples(steps, target, field)
             .into_iter()
@@ -717,6 +733,9 @@ pub(crate) fn update(
                     match history.axis {
                         Axis::Mode => format!(
                             "Mode/frame sequence: {lo:.0} to {hi:.0} (not time)\nYellow: current frame | gaps: unavailable"
+                        ),
+                        Axis::Frequency => format!(
+                            "Frequency: {lo} to {hi} Hz\nYellow: current frame | gaps: unavailable"
                         ),
                         Axis::Time => format!(
                             "Time / load factor: {lo:.4e} to {hi:.4e}\nYellow: current frame | gaps: unavailable"

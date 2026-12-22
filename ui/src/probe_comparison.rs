@@ -420,6 +420,7 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, time)| StepResult {
+                frequency_hz: None,
                 eigenvalue: None,
                 step: i as u32,
                 time,

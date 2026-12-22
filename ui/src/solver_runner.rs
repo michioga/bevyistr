@@ -387,6 +387,11 @@ impl FrontistrRunState {
         let dump_only = setup.solver.exit_after_matrix_dump
             && setup.solver.matrix_dump_format != fem_core::MatrixDumpFormat::None;
         let mut config = self.process_config(target, dump_only);
+        config.frequency_modes = setup
+            .solver
+            .frequency
+            .as_ref()
+            .map(|_| setup.solver.eigen.mode_count);
         config.prepared_partition_prefix = self.prepared_partition_prefix.take();
         self.start_config(model_version, config, setup.output.write_res.enabled)
     }
@@ -397,6 +402,7 @@ impl FrontistrRunState {
         dump_only: bool,
     ) -> SolverProcessConfig {
         SolverProcessConfig {
+            frequency_modes: None,
             dump_only,
             executable: self.executable.clone(),
             project_stem: target.stem.clone(),

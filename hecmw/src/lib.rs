@@ -5,6 +5,7 @@ pub mod partition_control;
 pub mod ctrl_writer;
 pub mod frd;
 pub mod inp;
+mod keywords;
 pub mod msh_writer;
 pub mod original_project;
 pub mod project_writer;
@@ -533,7 +534,7 @@ fn parse_msh_contact_pairs(source: &str) -> Vec<HecmwContactPairDefinition> {
 
     while index < lines.len() {
         let line = lines[index].trim();
-        if !line.to_ascii_uppercase().starts_with("!CONTACT PAIR") {
+        if !line.starts_with('!') || keywords::mesh_keyword(line) != "!CONTACT PAIR" {
             index += 1;
             continue;
         }

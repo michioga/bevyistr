@@ -184,6 +184,7 @@ mod tests {
         assert!(app.world().get::<InteractionDisabled>(button).is_some());
         app.world_mut().resource_mut::<FemResultSet>().by_mesh = vec![vec![fem_core::StepResult {
             step: 7,
+            frequency_hz: None,
             eigenvalue: None,
             time: 1.5,
             fields: vec![
@@ -315,6 +316,7 @@ mod tests {
         results.by_mesh = vec![vec![
             fem_core::StepResult {
                 step: 0,
+                frequency_hz: None,
                 eigenvalue: None,
                 time: 0.0,
                 fields: vec![
@@ -325,6 +327,7 @@ mod tests {
             },
             fem_core::StepResult {
                 step: 1,
+                frequency_hz: None,
                 eigenvalue: None,
                 time: 1.0,
                 fields: vec![scalar("Temperature")],
@@ -378,6 +381,7 @@ mod tests {
         let mut results = FemResultSet::default();
         results.by_mesh = vec![vec![fem_core::StepResult {
             step: 0,
+            frequency_hz: None,
             eigenvalue: None,
             time: 0.0,
             fields: vec![

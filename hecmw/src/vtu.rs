@@ -442,6 +442,7 @@ pub(crate) fn parse_vtu_piece(piece: &VtuPiece, nodes: &[NodeId]) -> Result<Step
     Ok(StepResult {
         step: 1,
         time,
+        frequency_hz: None,
         eigenvalue: eigenvalue(source)?,
         fields,
     })

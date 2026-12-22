@@ -365,6 +365,7 @@ mod tests {
     #[test]
     fn same_local_id_in_other_piece_is_never_sampled_and_frames_follow() {
         let scalar = |value| fem_core::StepResult {
+            frequency_hz: None,
             eigenvalue: None,
             step: value as u32,
             time: value,

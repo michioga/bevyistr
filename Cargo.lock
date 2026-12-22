@@ -2169,6 +2169,7 @@ dependencies = [
  "bevy",
  "bevyistr-fem-core",
  "tempfile",
+ "toml_edit",
 ]
 
 [[package]]

@@ -26,6 +26,7 @@ struct Block {
 #[derive(Clone, Debug)]
 pub struct NativeResult {
     time: Option<f32>,
+    frequency_hz: Option<f64>,
     eigenvalue: Option<f64>,
     nodes: Block,
     elements: Block,
@@ -119,6 +120,7 @@ impl NativeResult {
             );
         }
         let mut time = None;
+        let mut frequency_hz = None;
         let mut eigenvalue = None;
         let data = if header.split_whitespace().nth(1).is_some() {
             if header.split_whitespace().nth(1) != Some("2.0") {
@@ -136,6 +138,14 @@ impl NativeResult {
             let count = tokens.count()?;
             let layout = tokens.layout(count)?;
             for (name, width) in layout {
+                if name.eq_ignore_ascii_case("frequency") {
+                    let hz: f64 =
+                        parse_result_number(tokens.next()?).map_err(|_| "Invalid frequency")?;
+                    if width != 1 || !hz.is_finite() || frequency_hz.replace(hz).is_some() {
+                        return Err("Expected one finite frequency".into());
+                    }
+                    continue;
+                }
                 if name.eq_ignore_ascii_case("EIGENVALUE") {
                     if width != 1 || eigenvalue.is_some() {
                         return Err("EIGENVALUE must be a unique scalar".into());
@@ -176,6 +186,7 @@ impl NativeResult {
         }
         Ok(Self {
             time,
+            frequency_hz,
             eigenvalue,
             nodes,
             elements,
@@ -183,9 +194,20 @@ impl NativeResult {
     }
 
     pub fn merge(&mut self, other: Self) -> Result<(), String> {
-        let a = StepResult { eigenvalue: self.eigenvalue, ..Default::default() };
-        let b = StepResult { eigenvalue: other.eigenvalue, ..Default::default() };
-        if !a.same_eigenmode(&b) { return Err("MPI result eigenvalues disagree".into()); }
+        if self.frequency_hz != other.frequency_hz {
+            return Err("MPI frequencies disagree".into());
+        }
+        let a = StepResult {
+            eigenvalue: self.eigenvalue,
+            ..Default::default()
+        };
+        let b = StepResult {
+            eigenvalue: other.eigenvalue,
+            ..Default::default()
+        };
+        if !a.same_eigenmode(&b) {
+            return Err("MPI result eigenvalues disagree".into());
+        }
         fn close(a: f32, b: f32) -> bool {
             (a - b).abs() <= 1e-7 + 1e-5 * a.abs().max(b.abs())
         }
@@ -442,6 +464,7 @@ impl NativeResult {
         Ok(StepResult {
             step,
             time: self.time.unwrap_or(0.0),
+            frequency_hz: self.frequency_hz,
             eigenvalue: self.eigenvalue,
             fields,
         })

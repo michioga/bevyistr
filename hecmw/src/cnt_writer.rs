@@ -221,7 +221,43 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     {
         blockers.push(format!("Contact algorithm: {reason}"));
     }
-    if setup.solver.analysis_type == AnalysisType::Eigen {
+    if setup.solver.analysis_type == AnalysisType::Frequency {
+        if setup.materials.iter().any(|m| {
+            m.plasticity.is_some()
+                || m.hyperelastic.is_some()
+                || m.time_dependent.is_some()
+                || m.is_fluid()
+        }) || !setup.amplitudes.is_empty()
+            || !setup.output.res.cards.is_empty()
+            || !setup.output.vis.cards.is_empty()
+        {
+            blockers.push("Frequency response requires linear elastic mesh materials and the default output fields".into());
+        }
+        if setup
+            .solver
+            .frequency
+            .as_ref()
+            .is_none_or(|f| !f.valid(setup.solver.eigen.mode_count))
+            || !setup.output.write_res.enabled
+            || setup.output.write_res.frequency != 1
+            || setup.solver.exit_after_matrix_dump
+            || !setup.nodal_loads.is_empty()
+            || !setup.distributed_loads.is_empty()
+            || setup.materials.is_empty()
+            || setup
+                .materials
+                .iter()
+                .any(|m| m.density.is_none_or(|rho| rho <= 0. || !rho.is_finite()))
+        {
+            blockers.push("Frequency response requires valid sweep, modes, FLOAD, mass density and RES every step".into());
+        }
+    } else if setup.solver.frequency.is_some() {
+        blockers.push("FLOAD and EIGENREAD require frequency response".into());
+    }
+    if matches!(
+        setup.solver.analysis_type,
+        AnalysisType::Eigen | AnalysisType::Frequency
+    ) {
         if let Err(reason) = setup.solver.eigen.validate() {
             blockers.push(reason.into());
         }
@@ -606,6 +642,24 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
             writeln!(o, "!STATIC").unwrap();
             writeln!(o, "1, 1").unwrap();
         }
+        AnalysisType::Frequency => {
+            let f = s.frequency.as_ref().expect("validated frequency setup");
+            writeln!(o,"!DYNAMIC\n 11, 2\n {}, {}, {}, {}\n {}, {}\n 1, 1, {}, {}\n {}, 2, {}\n 1, 1, 1, 1, 1, 1",f.start_hz,f.end_hz,f.samples,f.excitation_hz,f.start_time,f.end_time,f.alpha,f.beta,f.history_samples,f.monitor).unwrap();
+            writeln!(
+                o,
+                "!EIGENREAD\n eigen_0.log\n {}, {}",
+                f.first_mode, f.last_mode
+            )
+            .unwrap();
+            for l in &f.loads {
+                writeln!(
+                    o,
+                    "!FLOAD, LOAD CASE={}\n {}, {}, {}",
+                    l.case, l.group, l.dof, l.amplitude
+                )
+                .unwrap();
+            }
+        }
         AnalysisType::Eigen => {
             writeln!(o, "!EIGEN").unwrap();
             let e = &s.eigen;
@@ -637,7 +691,7 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     writeln!(o).unwrap();
 
     for mat in &setup.materials {
-        if mat.thermal.is_none() {
+        if mat.thermal.is_none() && s.frequency.is_none() {
             write_material(&mut o, mat);
         }
     }

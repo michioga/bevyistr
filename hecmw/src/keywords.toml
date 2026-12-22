@@ -1,0 +1,19 @@
+# MSH spelling and diagnostic registry. Adding a name never enables export.
+# The parser, validator, writer and round-trip tests define support.
+[msh.aliases]
+"CONTACTPAIR" = "CONTACT PAIR"
+"EMBEDPAIR" = "EMBED PAIR"
+"INITIALCONDITION" = "INITIAL CONDITION"
+
+[msh.blocked]
+NGEN = "Generated nodes cannot be regenerated"
+EGEN = "Generated elements cannot be regenerated"
+NCOPY = "Copied nodes cannot be regenerated"
+ECOPY = "Copied elements cannot be regenerated"
+NFILL = "Interpolated nodes cannot be regenerated"
+CONNECTIVITY = "Generated connectivity cannot be regenerated"
+"INITIAL CONDITION" = "Initial conditions cannot be regenerated"
+"EMBED PAIR" = "Embedded pairs cannot be regenerated"
+SYSTEM = "Coordinate systems cannot be regenerated"
+ZERO = "The temperature reference cannot be regenerated"
+INCLUDE = "External mesh includes cannot be regenerated"

@@ -2192,3 +2192,65 @@ fn installed_heat_16() {
         assert!((*max - hot as f32).abs() < 1e-3 && (*min - 20.).abs() < 1e-3);
     }
 }
+
+#[test]
+#[ignore = "Requires tutorial 17 and FrontISTR"]
+fn installed_frequency_17() {
+    for edit in [false, true] {
+        let (mut app, button, output) = tutorial_project("17_freq_beam", "beam", edit);
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        assert_eq!(setup.solver.eigen.mode_count, 10);
+        assert_eq!(setup.solver.frequency.as_ref().unwrap().loads.len(), 2);
+        if edit {
+            crate::solver_editor::dynamic_tests::edit_frequency(&mut app);
+        }
+        let before = app.world().resource::<AnalysisSetup>().clone();
+        let count = if edit { 10 } else { 20 };
+        assert_eq!(before.solver.frequency.as_ref().unwrap().samples, count);
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(
+            run.is_running(),
+            "{} {}",
+            run.status_label(),
+            run.log_label()
+        );
+        assert!(run.original_directory.is_none());
+        let ctrl = hecmw::load_hecmw_ctrl(output.join("hecmw_ctrl.dat")).unwrap();
+        assert!(ctrl.import_issues.is_empty(), "{:?}", ctrl.import_issues);
+        let msh = hecmw::load_mesh_project(output.join("beam.msh")).unwrap();
+        assert!(msh.import_issues.is_empty(), "{:?}", msh.import_issues);
+        assert_eq!(msh.materials, before.materials);
+        let cnt = hecmw::load_cnt_file(output.join("beam_freq.cnt"), &msh.mesh, 0).unwrap();
+        assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
+        let solver = cnt.solver.unwrap();
+        assert_eq!(solver.frequency, before.solver.frequency);
+        assert_eq!(solver.eigen, before.solver.eigen);
+        wait_until(&mut app, 120, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            let status = &world.resource::<SolveResultsState>().status;
+            assert!(
+                run.is_running()
+                    || (run.completed_results().is_some() && !status.starts_with("Could not")),
+                "{} {status} {}",
+                run.status_label(),
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.len(), count as usize);
+        for frame in frames {
+            assert_eq!(
+                frame.frequency_hz,
+                Some(14000. + 2000. * frame.step as f64 / count as f64)
+            );
+            assert!(frame.field_by_name("DISPLACEMENT_real[1]").is_some());
+            assert!(frame.field_by_name("DISPLACEMENT_imag[1]").is_some());
+        }
+        for name in ["eig_beam.res.0.10", "eigen_0.log", "beam_dyna.res.0.10"] {
+            assert!(output.join(name).is_file(), "{name}");
+        }
+    }
+}

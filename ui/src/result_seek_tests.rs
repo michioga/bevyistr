@@ -10,6 +10,7 @@ fn setup(count: usize, modal: bool, scale: f32) -> (App, Entity, Entity) {
             .map(|i| StepResult {
                 step: if modal { [1, 3, 7][i] } else { i as u32 * 5000 },
                 time: i as f32 * 0.25,
+                frequency_hz: None,
                 eigenvalue: modal.then_some(100. + i as f64),
                 fields: vec![ResultField::NodeScalar {
                     name: "P".into(),

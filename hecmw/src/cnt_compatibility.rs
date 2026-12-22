@@ -250,6 +250,13 @@ pub(super) fn audit(
 
 fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) -> Option<String> {
     let name = h.name.as_str();
+    if data.solver.as_ref().is_some_and(|s| s.frequency.is_some()) {
+        match name {
+            "DYNAMIC" | "EIGENREAD" | "FLOAD" => return None, // validated together by frequency::parse
+            "SOLUTION" | "VERSION" | "BOUNDARY" | "SOLVER" | "WRITE" | "END" => {}
+            _ => return Some("Unsupported card in modal frequency response".into()),
+        }
+    }
     let heat = data
         .solver
         .as_ref()

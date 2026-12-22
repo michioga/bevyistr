@@ -546,6 +546,46 @@ fn validate_analysis_setup(
     for blocker in crate::cnt_writer::export_blockers(setup) {
         report.error("Setup compatibility", blocker);
     }
+    if let Some(freq) = &setup.solver.frequency {
+        if let [mesh] = model.meshes.as_slice() {
+            if mesh.node_position(fem_core::NodeId(freq.monitor)).is_none() {
+                report.error("DYNAMIC", "Missing frequency monitor node");
+            }
+            for l in &freq.loads {
+                let mut groups = mesh
+                    .node_sets
+                    .iter()
+                    .filter(|g| g.name.eq_ignore_ascii_case(&l.group));
+                if groups.next().is_none_or(|g| {
+                    g.nodes.is_empty() || g.nodes.iter().any(|&id| mesh.node_position(id).is_none())
+                }) || groups.next().is_some()
+                {
+                    report.error("FLOAD", format!("Invalid node group {}", l.group));
+                }
+            }
+        } else {
+            report.error("Frequency", "Expected one shared mesh");
+        }
+        let ctrl = &setup.frontistr_control;
+        if ctrl.binary_result == Some(true)
+            || ctrl.subdirectories.is_some()
+            || ctrl.visualizer_mesh_input
+            || ctrl.visualizer_result_input
+            || ctrl
+                .result_header
+                .as_ref()
+                .is_some_and(|h| !h.ends_with(".res") || h.contains(['/', '\\']))
+            || ctrl
+                .visual_header
+                .as_ref()
+                .is_some_and(|h| h.contains(['/', '\\']))
+        {
+            report.error(
+                "Frequency",
+                "Expected local ASCII RES and local visual output",
+            );
+        }
+    }
     if setup.solver.analysis_type == AnalysisType::Heat {
         if let [mesh] = model.meshes.as_slice() {
             for bc in &setup.solver.fixed_temperatures {
@@ -1055,9 +1095,17 @@ fn write_project_inputs(
         .map_err(|error| FrontistrExportError::new("staging project input", error))?;
     let dir = staged.path();
 
+    let frequency = setup.solver.frequency.is_some();
+    if frequency && parallel.is_some() {
+        return Err(FrontistrExportError::new(
+            "Frequency",
+            io::Error::other("Choose Direct for the two-stage frequency workflow"),
+        ));
+    }
+    let freq_stem = format!("{stem}_freq");
     let ctrl = HecmwCtrlParams {
         mesh_name: stem,
-        cnt_name: stem,
+        cnt_name: if frequency { &freq_stem } else { stem },
         result_name: stem,
     };
     if let Some((prefix, ranks)) = parallel {
@@ -1100,13 +1148,49 @@ fn write_project_inputs(
         (nodes, elements, model.meshes.len())
     };
 
-    let cnt_name = format!("{stem}.cnt");
+    let cnt_name = format!("{}.cnt", ctrl.cnt_name);
     let cnt_path = dir.join(&cnt_name);
     let (boundary_condition_count, load_count, material_count, section_count, contact_count) =
         write_cnt_file_with_contacts(&cnt_path, setup, &model.contacts)
             .map_err(|error| FrontistrExportError::new(&cnt_name, error))?;
 
     let mut files = vec![msh_name.as_str(), cnt_name.as_str()];
+    let eigen_stem = format!("{stem}_eigen");
+    let eigen_name = format!("{eigen_stem}.cnt");
+    if frequency {
+        let mut eigen = setup.clone();
+        eigen.solver.analysis_type = AnalysisType::Eigen;
+        eigen.solver.frequency = None;
+        // Both stages use the single MSH material definition.
+        eigen.materials.clear();
+        write_cnt_file_with_contacts(dir.join(&eigen_name), &eigen, &[])
+            .map_err(|e| FrontistrExportError::new(&eigen_name, e))?;
+        let result = setup.frontistr_control.result_header(stem);
+        let history = format!("{}_dyna.res", result.trim_end_matches(".res"));
+        eigen.frontistr_control.result_header = Some(format!("eig_{result}"));
+        let active = dir.join("hecmw_ctrl.dat");
+        let controls = || -> io::Result<()> {
+            let mut second = std::fs::read_to_string(&active)?;
+            second.push_str(&format!("!RESULT, NAME=fstrDYNA, IO=OUT\n {history}\n!RESULT, NAME=result-in, IO=IN\n eig_{result}\n"));
+            write_hecmw_ctrl_with_settings(
+                dir,
+                &HecmwCtrlParams {
+                    cnt_name: &eigen_stem,
+                    ..ctrl
+                },
+                &eigen.frontistr_control,
+            )?;
+            std::fs::rename(&active, dir.join("hecmw_ctrl_eigen.dat"))?;
+            std::fs::write(dir.join("hecmw_ctrl_freq.dat"), &second)?;
+            std::fs::write(&active, second)
+        };
+        controls().map_err(|e| FrontistrExportError::new("Frequency controls", e))?;
+        files.extend([
+            &eigen_name[..],
+            "hecmw_ctrl_eigen.dat",
+            "hecmw_ctrl_freq.dat",
+        ]);
+    }
     if parallel.is_some() {
         files.push("hecmw_part_ctrl.dat");
     }

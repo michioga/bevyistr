@@ -209,3 +209,27 @@ fn heat_edits_target_the_selected_row_and_reject_unordered_temperatures() {
     assert_eq!(setup.solver.fixed_temperatures[0].temperature, 90.);
     assert_eq!(setup.materials[0].thermal.as_ref().unwrap().tables[2], [(236., 0.), (225., 110.)]);
 }
+
+pub(crate) fn edit_frequency(app: &mut App) {
+    attach(app);
+    for (field, value) in [
+        (SolverField::FreqCount, "10"),
+        (SolverField::FloadIndex, "2"),
+        (SolverField::FloadAmplitude, "2"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        app.update();
+    }
+    assert_eq!(
+        app.world()
+            .resource::<AnalysisSetup>()
+            .solver
+            .frequency
+            .as_ref()
+            .unwrap()
+            .loads[1]
+            .amplitude,
+        2.
+    );
+}

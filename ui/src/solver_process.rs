@@ -71,6 +71,7 @@ impl RuntimeEnvironment {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SolverProcessConfig {
+    pub(crate) frequency_modes: Option<u32>,
     pub(crate) executable: PathBuf,
     pub(crate) project_stem: String,
     pub(crate) dump_only: bool,
@@ -360,7 +361,7 @@ fn run_pipeline(
     )));
     // Resolve every executable before changing the control files.
     let (program, arguments) = launch_command(config, &solver, family, environment.as_deref())?;
-    let solve = ProcessStep {
+    let mut solve = ProcessStep {
         label: "Solving",
         expected_ranks: Some(if config.launch_mode == SolverLaunchMode::Mpi {
             config.mpi_ranks
@@ -371,6 +372,54 @@ fn run_pipeline(
         program,
         arguments,
     };
+    if let Some(count) = config.frequency_modes {
+        if config.launch_mode != SolverLaunchMode::Direct {
+            return Err("Frequency response requires Direct execution".into());
+        }
+        let dir = &config.working_directory;
+        // A fresh directory prevents a failed first stage from reusing old modes.
+        let tmp = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+        let copy = |from: std::path::PathBuf, to: std::path::PathBuf| -> Result<(), String> {
+            std::fs::copy(&from, to)
+                .map(|_| ())
+                .map_err(|e| format!("{}: {e}", from.display()))
+        };
+        for ext in [".msh", "_eigen.cnt"] {
+            let name = format!("{}{ext}", config.project_stem);
+            copy(dir.join(&name), tmp.path().join(name))?;
+        }
+        copy(
+            dir.join("hecmw_ctrl_eigen.dat"),
+            tmp.path().join("hecmw_ctrl.dat"),
+        )?;
+        solve.label = "1/2 Eigenvalue analysis";
+        match execute_step(&solve, tmp.path(), environment.as_deref(), events, stop)? {
+            StepResult::Exited(Some(0)) => {}
+            StepResult::Stopped => return Ok(StepResult::Stopped),
+            StepResult::Exited(code) => {
+                return Err(format!("Eigenvalue analysis failed ({code:?})"));
+            }
+        }
+        let result = config.control_settings.result_header(&config.project_stem);
+        let transfer = |source: &str, target: &str| -> Result<(), String> {
+            let path = tmp.path().join(source);
+            if std::fs::metadata(&path).map_or(true, |m| !m.is_file() || m.len() == 0) {
+                return Err(format!("Missing eigen output: {source}"));
+            }
+            std::fs::rename(path, dir.join(target))
+                .map_err(|e| format!("Could not publish {target}: {e}"))
+        };
+        for n in 1..=count {
+            if cancelled(stop) {
+                return Ok(StepResult::Stopped);
+            }
+            let name = format!("eig_{result}.0.{n}");
+            transfer(&name, &name)?;
+        }
+        transfer("0.log", "eigen_0.log")?;
+        // The active hecmw_ctrl.dat was staged with the frequency input.
+        solve.label = "2/2 Frequency response";
+    }
     if config.launch_mode == SolverLaunchMode::Mpi {
         let partitioner = match &config.partitioner {
             Some(path) => resolve_program(path, environment.as_deref()),

@@ -190,7 +190,14 @@ pub(crate) fn update_analysis_setup_stats_text(
     }
 
     if let Ok(mut text) = query.single_mut() {
-        let summary = if setup.solver.analysis_type == fem_core::AnalysisType::Heat {
+        let summary = if let Some(f) = &setup.solver.frequency {
+            format!(
+                "Eigen -> Frequency | {} modes | {} loads | {} samples",
+                setup.solver.eigen.mode_count,
+                f.loads.len(),
+                f.samples
+            )
+        } else if setup.solver.analysis_type == fem_core::AnalysisType::Heat {
             format!(
                 "Setup: FIXTEMP {}  Materials {}  Sections {}",
                 setup.solver.fixed_temperatures.len(),

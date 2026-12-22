@@ -71,6 +71,7 @@ fn fake_project(mode: SolverLaunchMode) -> (TempProject, SolverProcessConfig) {
     )
     .unwrap();
     let config = SolverProcessConfig {
+        frequency_modes: None,
         dump_only: false,
         executable: dir.0.join(executable_name("fistr1")),
         project_stem: "model".into(),
@@ -376,6 +377,7 @@ fn installed_frontistr_parallel_smoke() {
     let cnt = std::fs::read_to_string(&cnt_path).unwrap();
     std::fs::write(&cnt_path, cnt.replace("!VISUAL,", "!OUTPUT_RES\nESTRESS, ON\nEMISES, ON\n!VISUAL,")).unwrap();
     let config = SolverProcessConfig {
+        frequency_modes: None,
         dump_only: false,
         executable: std::env::var_os("FRONTISTR_EXECUTABLE")
             .map(PathBuf::from)

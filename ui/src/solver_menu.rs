@@ -413,6 +413,10 @@ fn spawn_popup(
                 let mut commands = list.commands();
                 kind.choices()
                     .into_iter()
+                    .chain(
+                        (matches!(kind, Kind::Analysis) && settings.frequency.is_some())
+                            .then_some(Choice::Analysis(AnalysisType::Frequency)),
+                    )
                     .map(|choice| {
                         let selected = choice.selected(settings);
                         let label = format!(

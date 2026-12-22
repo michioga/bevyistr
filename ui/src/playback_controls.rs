@@ -220,6 +220,7 @@ mod tests {
         results.by_mesh = vec![
             (0..count)
                 .map(|i| fem_core::StepResult {
+                    frequency_hz: None,
                     eigenvalue: None,
                     step: (i * 5000) as u32,
                     time: i as f32 * 0.25,

@@ -23,12 +23,7 @@ pub(crate) fn audit(
         if !header.starts_with('!') || header.starts_with("!!") {
             continue;
         }
-        let keyword = header
-            .split(',')
-            .next()
-            .unwrap_or(header)
-            .trim()
-            .to_ascii_uppercase();
+        let keyword = crate::keywords::mesh_keyword(header);
         let problem = match keyword.as_str() {
             "!NODE" | "!ELEMENT" | "!NGROUP" | "!EGROUP" | "!SGROUP" => {
                 if super::keyword_parameter(header, "INPUT").is_some() {
@@ -42,7 +37,6 @@ pub(crate) fn audit(
             "!CONTACT PAIR" => {
                 check_contact_pair(header, &data_rows(&mut lines), mesh, &mut contacts)
             }
-            "!CONTACTPAIR" => Some("Expected !CONTACT PAIR with a space"),
             "!AMPLITUDE" => match parse_amplitude(header, &data_rows(&mut lines)) {
                 Ok(table)
                     if amplitudes
@@ -57,9 +51,6 @@ pub(crate) fn audit(
                 }
                 Err(reason) => Some(reason),
             },
-            "!SYSTEM" | "!EMBEDPAIR" | "!EMBED PAIR" | "!ZERO" | "!INCLUDE" => {
-                Some("This mesh setting is not preserved")
-            }
             "!MATERIAL" => {
                 let name = super::keyword_parameter(header, "NAME").unwrap_or_default();
                 if !name.is_empty() && !material_names.insert(name.to_ascii_uppercase()) {
@@ -147,8 +138,12 @@ pub(crate) fn audit(
                     None
                 }
             }
+            "!HEADER" | "!EQUATION" => None,
             "!END" => break,
-            _ => None,
+            other => Some(
+                crate::keywords::blocked_reason(other)
+                    .unwrap_or("Unknown MSH keyword cannot be regenerated"),
+            ),
         };
         if let Some(message) = problem {
             issues.push(SetupImportIssue {
@@ -440,6 +435,39 @@ fn constant_material_row(header: &str, rows: &[&str], expected: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_generation_and_unknown_cards_never_pass_silently() {
+        for name in [
+            "NGEN",
+            "EGEN",
+            "NFILL",
+            "ECOPY",
+            "NCOPY",
+            "CONNECTIVITY",
+            "INITIAL CONDITION",
+            "INITIALCONDITION",
+            "EMBED PAIR",
+            "EMBEDPAIR",
+            "UNKNOWN",
+        ] {
+            let source = format!("!HEADER\nExample\n!{name}\n1,2\n!END\n");
+            let issues = audit(&source, Path::new("model.msh"), &FemMesh::demo_hex8(), &[]).0;
+            assert_eq!(issues.len(), 1, "{name}");
+            assert_eq!(issues[0].line, 3);
+        }
+    }
+
+    #[test]
+    fn compact_contact_spelling_is_read_and_audited_like_the_spaced_form() {
+        for name in ["CONTACT PAIR", "contactpair"] {
+            let source = format!("!{name},NAME=P,TYPE=NODE-SURF\nslave,master\n!END\n");
+            assert_eq!(crate::parse_msh_contact_pairs(&source).len(), 1);
+            let issues = audit(&source, Path::new("model.msh"), &FemMesh::demo_hex8(), &[]).0;
+            assert_eq!(issues.len(), 1);
+            assert!(issues[0].message.contains("missing or empty"));
+        }
+    }
 
     #[test]
     fn blocks_multiple_rows_and_unresolved_contact_group() {

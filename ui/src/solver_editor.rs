@@ -56,6 +56,16 @@ pub(crate) enum SolverField {
     EigenShift,
     DynamicStepIncrement,
     DynamicStepDuration,
+    FreqStart,
+    FreqEnd,
+    FreqCount,
+    Excitation,
+    ModeFirst,
+    ModeLast,
+    RayleighMass,
+    RayleighStiffness,
+    FloadIndex,
+    FloadAmplitude,
     FixedGroup,
     FixedValue,
     HeatTable,
@@ -105,6 +115,16 @@ impl SolverField {
             Self::EigenShift => "Eigen shift",
             Self::DynamicStepIncrement => "STEP increment (DTIME)",
             Self::DynamicStepDuration => "STEP duration (ETIME)",
+            Self::FreqStart => "Start (Hz)",
+            Self::FreqEnd => "End (Hz)",
+            Self::FreqCount => "Sweep intervals",
+            Self::Excitation => "History (Hz)",
+            Self::ModeFirst => "First mode",
+            Self::ModeLast => "Last mode",
+            Self::RayleighMass => "Rayleigh alpha",
+            Self::RayleighStiffness => "Rayleigh beta",
+            Self::FloadIndex => "Load no.",
+            Self::FloadAmplitude => "Amplitude",
             Self::FixedGroup => "FIXTEMP group",
             Self::FixedValue => "Fixed temperature",
             Self::HeatTable => "Thermal table",
@@ -153,7 +173,26 @@ impl SolverField {
             Self::EigenModes
             | Self::EigenTolerance
             | Self::EigenMaxIterations
-            | Self::EigenShift => settings.analysis_type == AnalysisType::Eigen,
+            | Self::EigenShift => matches!(
+                settings.analysis_type,
+                AnalysisType::Eigen | AnalysisType::Frequency
+            ),
+            Self::FreqStart
+            | Self::FreqEnd
+            | Self::FreqCount
+            | Self::Excitation
+            | Self::ModeFirst
+            | Self::ModeLast
+            | Self::RayleighMass
+            | Self::RayleighStiffness
+            | Self::FloadIndex
+            | Self::FloadAmplitude => {
+                settings.analysis_type == AnalysisType::Frequency
+                    && settings
+                        .frequency
+                        .as_ref()
+                        .is_some_and(|f| !f.loads.is_empty())
+            }
             Self::FixedGroup | Self::FixedValue => {
                 settings.analysis_type == AnalysisType::Heat
                     && !settings.fixed_temperatures.is_empty()
@@ -260,6 +299,10 @@ impl SolverField {
                 | Self::NonlinearMaxIterations
                 | Self::EigenModes
                 | Self::EigenMaxIterations
+                | Self::FreqCount
+                | Self::ModeFirst
+                | Self::ModeLast
+                | Self::FloadIndex
                 | Self::FixedGroup
                 | Self::HeatTable
                 | Self::HeatPoint
@@ -293,6 +336,7 @@ pub(crate) enum SolverControlGroup {
     Dynamic,
     DynamicStep,
     DynamicInfo,
+    FrequencyInfo,
     HeatInfo,
     AmplitudeInfo,
     NonlinearSteps,
@@ -309,6 +353,7 @@ pub(crate) struct SolverInputStatus;
 pub(crate) struct SolverEditorState {
     error: Option<(SolverField, String)>,
     version: u64,
+    load_index: usize,
     fixed: usize,
     heat_table: usize,
     heat_point: usize,
@@ -496,6 +541,25 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ))
         .insert(ChildOf(panel));
 
+    commands
+        .spawn_scene(solver_hint("", 10.0))
+        .insert((ChildOf(panel), SolverControlGroup::FrequencyInfo));
+    for (label, field, name) in [
+        ("Start (Hz)", FreqStart, "FreqStartInput"),
+        ("End (Hz)", FreqEnd, "FreqEndInput"),
+        ("Sweep intervals", FreqCount, "FreqCountInput"),
+        ("History (Hz)", Excitation, "ExcitationInput"),
+        ("First mode", ModeFirst, "ModeFirstInput"),
+        ("Last mode", ModeLast, "ModeLastInput"),
+        ("Rayleigh alpha", RayleighMass, "RayleighMassInput"),
+        ("Rayleigh beta", RayleighStiffness, "RayleighStiffnessInput"),
+        ("Load no.", FloadIndex, "FloadIndexInput"),
+        ("Amplitude", FloadAmplitude, "FloadAmplitudeInput"),
+    ] {
+        commands
+            .spawn_scene(solver_value_row(label, field, name))
+            .insert(ChildOf(panel));
+    }
     commands
         .spawn_scene(solver_hint("", 10.0))
         .insert((ChildOf(panel), SolverControlGroup::HeatInfo));
@@ -707,6 +771,15 @@ pub(crate) fn solver_numeric_input_system(
             ..default()
         };
     }
+    if state.load_index != 0
+        && setup
+            .solver
+            .frequency
+            .as_ref()
+            .is_none_or(|f| state.load_index >= f.loads.len())
+    {
+        state.load_index = 0;
+    }
     if state.fixed != 0 && state.fixed >= setup.solver.fixed_temperatures.len() {
         state.fixed = 0;
     }
@@ -798,9 +871,14 @@ pub(crate) fn solver_numeric_input_system(
                 SolverField::NonlinearMaxIterations.active(&setup.solver)
             }
             SolverControlGroup::DirectHint => !setup.solver.solver_method.is_iterative(),
-            SolverControlGroup::SolverOptions(kind) => setup.solver.active_option_kind() == Some(*kind),
+            SolverControlGroup::SolverOptions(kind) => {
+                setup.solver.active_option_kind() == Some(*kind)
+            }
             SolverControlGroup::Eigen => {
-                setup.solver.analysis_type == AnalysisType::Eigen
+                matches!(
+                    setup.solver.analysis_type,
+                    AnalysisType::Eigen | AnalysisType::Frequency
+                )
             }
             SolverControlGroup::Dynamic => SolverField::DynamicSubsteps.active(&setup.solver),
             SolverControlGroup::DynamicInfo => {
@@ -832,6 +910,18 @@ pub(crate) fn solver_numeric_input_system(
                         "{kind} | {method}\nMonitor {} every {} steps{velocity}",
                         d.monitor_node_or_group, d.monitor_interval
                     )));
+                }
+                visible
+            }
+            SolverControlGroup::FrequencyInfo => {
+                let visible = SolverField::FreqStart.visible(&setup);
+                if visible
+                    && let Some(mut text) = summary
+                    && (text.0.is_empty() || setup.is_changed() || state.is_changed())
+                {
+                    let f = setup.solver.frequency.as_ref().unwrap();
+                    let l = &f.loads[state.load_index];
+                    text.set_if_neq(Text::new(format!("DIRECT | 1. Eigen -> 2. Frequency\nModes {}-{} | Monitor node {}\nFLOAD {}/{} | {} | DOF {} | {}",f.first_mode,f.last_mode,f.monitor,state.load_index+1,f.loads.len(),l.group,l.dof,if l.case==1{"Real"}else{"Imaginary"})));
                 }
                 visible
             }
@@ -956,6 +1046,15 @@ impl SolverEditorState {
     }
     fn value_text(&self, setup: &fem_core::AnalysisSetup, field: SolverField) -> String {
         match field {
+            SolverField::FloadIndex => (self.load_index + 1).to_string(),
+            SolverField::FloadAmplitude => format_optional_real(
+                setup
+                    .solver
+                    .frequency
+                    .as_ref()
+                    .and_then(|f| f.loads.get(self.load_index))
+                    .map(|l| l.amplitude),
+            ),
             SolverField::FixedGroup => (self.fixed + 1).to_string(),
             SolverField::FixedValue => format_optional_real(
                 setup
@@ -1003,6 +1102,11 @@ impl SolverEditorState {
     ) -> Result<ParsedSolverValue, String> {
         let value = parse_solver_value(field, text)?;
         match (field, value) {
+            (SolverField::FloadIndex, ParsedSolverValue::Integer(n))
+                if n as usize > setup.solver.frequency.as_ref().unwrap().loads.len() =>
+            {
+                return Err("load number out of range".into());
+            }
             (SolverField::FixedGroup, ParsedSolverValue::Integer(n))
                 if n as usize > setup.solver.fixed_temperatures.len() =>
             {
@@ -1064,6 +1168,12 @@ impl SolverEditorState {
         value: ParsedSolverValue,
     ) {
         match (field, value) {
+            (SolverField::FloadIndex, ParsedSolverValue::Integer(n)) => {
+                self.load_index = n as usize - 1
+            }
+            (SolverField::FloadAmplitude, ParsedSolverValue::Double(v)) => {
+                setup.solver.frequency.as_mut().unwrap().loads[self.load_index].amplitude = v
+            }
             (SolverField::FixedGroup, ParsedSolverValue::Integer(n)) => self.fixed = n as usize - 1,
             (SolverField::FixedValue, ParsedSolverValue::Double(v)) => {
                 setup.solver.fixed_temperatures[self.fixed].temperature = v
@@ -1150,6 +1260,47 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
             [step] if step.convergence.is_some() => format_optional_real(step.convergence),
             _ => format!("{:.8e}", settings.nonlinear_convergence_tol),
         },
+        SolverField::FreqStart => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.start_hz.to_string())
+            .unwrap_or_default(),
+        SolverField::FreqEnd => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.end_hz.to_string())
+            .unwrap_or_default(),
+        SolverField::FreqCount => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.samples.to_string())
+            .unwrap_or_default(),
+        SolverField::Excitation => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.excitation_hz.to_string())
+            .unwrap_or_default(),
+        SolverField::ModeFirst => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.first_mode.to_string())
+            .unwrap_or_default(),
+        SolverField::ModeLast => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.last_mode.to_string())
+            .unwrap_or_default(),
+        SolverField::RayleighMass => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.alpha.to_string())
+            .unwrap_or_default(),
+        SolverField::RayleighStiffness => settings
+            .frequency
+            .as_ref()
+            .map(|f| f.beta.to_string())
+            .unwrap_or_default(),
+        SolverField::FloadIndex | SolverField::FloadAmplitude => unreachable!("project field"),
         SolverField::EigenModes => settings.eigen.mode_count.to_string(),
         SolverField::EigenMaxIterations => settings.eigen.max_iterations.to_string(),
         SolverField::EigenTolerance => format!("{:.16e}", settings.eigen.tolerance),
@@ -1459,6 +1610,30 @@ fn apply_solver_value(
             if let [step] = settings.nonlinear_steps.as_mut_slice() {
                 step.convergence = Some(value);
             }
+        }
+        (SolverField::FreqStart, ParsedSolverValue::Double(v)) => {
+            settings.frequency.as_mut().unwrap().start_hz = v
+        }
+        (SolverField::FreqEnd, ParsedSolverValue::Double(v)) => {
+            settings.frequency.as_mut().unwrap().end_hz = v
+        }
+        (SolverField::FreqCount, ParsedSolverValue::Integer(v)) => {
+            settings.frequency.as_mut().unwrap().samples = v
+        }
+        (SolverField::Excitation, ParsedSolverValue::Double(v)) => {
+            settings.frequency.as_mut().unwrap().excitation_hz = v
+        }
+        (SolverField::ModeFirst, ParsedSolverValue::Integer(v)) => {
+            settings.frequency.as_mut().unwrap().first_mode = v
+        }
+        (SolverField::ModeLast, ParsedSolverValue::Integer(v)) => {
+            settings.frequency.as_mut().unwrap().last_mode = v
+        }
+        (SolverField::RayleighMass, ParsedSolverValue::Double(v)) => {
+            settings.frequency.as_mut().unwrap().alpha = v
+        }
+        (SolverField::RayleighStiffness, ParsedSolverValue::Double(v)) => {
+            settings.frequency.as_mut().unwrap().beta = v
         }
         (SolverField::EigenModes, ParsedSolverValue::Integer(value)) => {
             settings.eigen.mode_count = value

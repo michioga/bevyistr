@@ -192,6 +192,8 @@ pub struct StepResult {
     /// Physical time or load factor associated with this step.
     pub time: f32,
 
+    /// Global sweep coordinate from a frequency response RES.
+    pub frequency_hz: Option<f64>,
     /// Global eigenvalue, not a spatial contour or a timestamp. No unit conversion.
     pub eigenvalue: Option<f64>,
 
@@ -200,6 +202,9 @@ pub struct StepResult {
 
 impl StepResult {
     pub fn frame_description(&self) -> String {
+        if let Some(hz) = self.frequency_hz {
+            return format!("Step {} | Frequency {hz} Hz", self.step);
+        }
         match self.eigenvalue {
             Some(value) => format!("Mode {} | Eigenvalue {value:.9e}", self.step),
             None => format!("Step {} | Time {:.6e}", self.step, self.time),
@@ -208,6 +213,9 @@ impl StepResult {
 
     /// Partition/comparison identity, allowing ASCII output precision differences.
     pub fn same_eigenmode(&self, other: &Self) -> bool {
+        if self.frequency_hz != other.frequency_hz {
+            return false;
+        }
         match (self.eigenvalue, other.eigenvalue) {
             (None, None) => true,
             (Some(a), Some(b)) => a.is_finite() && b.is_finite()
