@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 pub(super) fn audit(
     text: &str,
-    data: &CntData,
+    data: &mut CntData,
 ) -> (Vec<SetupImportIssue>, Option<PsrVisualControl>) {
     let lines: Vec<_> = text.lines().collect();
     let mut issues = Vec::new();
@@ -80,6 +80,7 @@ pub(super) fn audit(
         let reason = if matches!(
             name,
             "WRITE"
+                | "AMPLITUDE"
                 | "SOLUTION"
                 | "CONTACT"
                 | "CONTACT_ALGO"
@@ -164,7 +165,30 @@ pub(super) fn audit(
         {
             Some("A contact pair must have exactly one interaction definition".to_string())
         } else {
-            check_card(&header, &body, data, material)
+            check_card(&header, &body, data, material).or_else(|| {
+                if name != "AMPLITUDE" {
+                    return None;
+                }
+                match crate::msh_compatibility::parse_amplitude(
+                    raw,
+                    &body,
+                    fem_core::AmplitudeSource::Cnt,
+                ) {
+                    Err(msg) => Some(msg.into()),
+                    Ok(table)
+                        if data
+                            .amplitudes
+                            .iter()
+                            .any(|t| t.name.eq_ignore_ascii_case(&table.name)) =>
+                    {
+                        Some("Duplicate AMPLITUDE name".into())
+                    }
+                    Ok(table) => {
+                        data.amplitudes.push(table);
+                        None
+                    }
+                }
+            })
         };
         if let Some(message) = reason {
             issues.push(SetupImportIssue {
@@ -281,41 +305,14 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
     if matches!(name, "OUTPUT_RES" | "OUTPUT_VIS") {
         return None;
     }
-    let allowed: &[&str] = match name {
-        "SOLUTION" => &["TYPE", "NONLINEAR"],
-        "SOLVER" => &[
-            "METHOD", "PRECOND", "ITERLOG", "TIMELOG", "SCALING", "DUMPTYPE", "DUMPEXIT",
-            "LOGLEVEL", "ESTCOND", "RECOMPUTE_RESIDUAL", "METHOD2", "CONTACT_ELIM",
-        ],
-        "BOUNDARY" | "CLOAD" => &["GRPID", "ROT_CENTER", "AMP"],
-        "DLOAD" => &["GRPID"],
-        "VELOCITY" => &["TYPE", "GRPID"],
-        "CONTACT" => &["GRPID", "INTERACTION"],
-        "CONTACT_ALGO" => &["TYPE", "AUGITER"],
-        "MATERIAL" => &["NAME"],
-        "NGROUP" | "NGRP" => &["NGRP"],
-        "WRITE" => &["RESULT", "VISUAL", "LOG", "FREQUENCY"],
-        "ELASTIC" | "HYPERELASTIC" => &["TYPE"],
-        "VISCOELASTIC" => &["DEPENDENCIES"],
-        "FLUID" | "CREEP" => &["TYPE", "DEPENDENCIES"],
-        "PLASTIC" => &["YIELD", "HARDEN", "DEPENDENCIES"],
-        "HEAT" | "FIXTEMP" | "VERSION" | "END" | "STATIC" | "EIGEN" | "DENSITY" | "ITEM=1"
-        | "ITEM=2" => &[],
-        "STEP" => &["TYPE", "INC_TYPE", "SUBSTEPS", "MAXITER", "CONVERG"],
-        "DYNAMIC" => &["TYPE"],
-        "SECTION" => {
-            return Some(
-                "CNT section formulation/orientation is not preserved by the editor".into(),
-            );
-        }
-        _ => {
-            return Some("Unsupported CNT keyword; its settings would be omitted on export".into());
-        }
+    let allowed = match crate::keywords::cnt_parameters(name) {
+        Ok(keys) => keys,
+        Err(reason) => return Some(reason.into()),
     };
     let mut unsupported: Vec<_> = h
         .params
         .keys()
-        .filter(|key| !allowed.contains(&key.as_str()))
+        .filter(|key| !allowed.contains(key.as_str()))
         .collect();
     unsupported.sort();
     if !unsupported.is_empty() {
@@ -579,7 +576,9 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             }
         }
         "MATERIAL" | "END" if !body.is_empty() => Some("Unexpected data would be omitted"),
-        _ => None,
+        "VERSION" | "STATIC" | "BOUNDARY" | "CLOAD" | "DLOAD" | "NGROUP" | "NGRP" | "AMPLITUDE"
+        | "MATERIAL" | "END" => None,
+        _ => Some("CNT keyword lacks a round-trip handler"),
     };
     reason.map(str::to_string)
 }

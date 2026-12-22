@@ -77,6 +77,7 @@ pub(crate) enum SolverField {
     DynamicTolerance,
     DynamicStepCount,
     DynamicLog,
+    DynamicUtable,
     DynamicEnd,
     TableNumber,
     TableRow,
@@ -136,6 +137,7 @@ impl SolverField {
             Self::DynamicTolerance => "STEP convergence",
             Self::DynamicStepCount => "STEP substeps",
             Self::DynamicLog => "LOG frequency",
+            Self::DynamicUtable => "UTABLE frequency",
             Self::DynamicEnd => "DYNAMIC end time",
             Self::TableNumber => "Amplitude table",
             Self::TableRow => "Amplitude point",
@@ -220,6 +222,7 @@ impl SolverField {
             | Self::DynamicIncrement
             | Self::DynamicEnd
             | Self::DynamicLog
+            | Self::DynamicUtable
             | Self::TableNumber
             | Self::TableRow
             | Self::TableValue
@@ -267,6 +270,7 @@ impl SolverField {
         matches!(
             self,
             Self::DynamicLog
+                | Self::DynamicUtable
                 | Self::DynamicMaxIterations
                 | Self::DynamicTolerance
                 | Self::DynamicStepCount
@@ -311,6 +315,7 @@ impl SolverField {
                 | Self::DynamicMaxIterations
                 | Self::DynamicStepCount
                 | Self::DynamicLog
+                | Self::DynamicUtable
                 | Self::DynamicSubsteps
                 | Self::ContactAugmentationIterations
                 | Self::PreconditionerLogLevel
@@ -536,6 +541,7 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
                 ),
                 ("Initial velocity", InitialVelocity, "InitialVelocityInput"),
                 ("LOG every (steps)", DynamicLog, "DynamicLogInput"),
+                ("UTABLE every (steps)", DynamicUtable, "DynamicUtableInput"),
             ],
             None,
         ))
@@ -964,12 +970,21 @@ pub(crate) fn solver_numeric_input_system(
                 {
                     let table = &setup.amplitudes[state.table];
                     text.set_if_neq(Text::new(format!(
-                        "MSH !AMPLITUDE | {} ({}/{})\nPoint {} / {} | Enter selects or applies",
+                        "{} !AMPLITUDE | {} ({}/{})\nPoint {} / {} | {}",
+                        match table.source {
+                            fem_core::AmplitudeSource::Msh => "MSH",
+                            fem_core::AmplitudeSource::Cnt => "CNT",
+                        },
                         table.name,
                         state.table + 1,
                         setup.amplitudes.len(),
                         state.row + 1,
-                        table.points.len()
+                        table.points.len(),
+                        if table.absolute {
+                            "Absolute"
+                        } else {
+                            "Relative"
+                        }
                     )));
                 }
                 visible
@@ -1074,6 +1089,7 @@ impl SolverEditorState {
                     }
                 }))
             }
+            SolverField::DynamicUtable => format_optional_count(setup.output.utable_frequency),
             SolverField::DynamicLog => format_optional_count(setup.output.log_frequency),
             SolverField::TableNumber => (self.table + 1).to_string(),
             SolverField::TableRow => (self.row + 1).to_string(),
@@ -1200,6 +1216,9 @@ impl SolverEditorState {
                     point.0 = v;
                 }
             }
+            (SolverField::DynamicUtable, ParsedSolverValue::OptionalInteger(n)) => {
+                setup.output.utable_frequency = n
+            }
             (SolverField::DynamicLog, ParsedSolverValue::OptionalInteger(n)) => {
                 setup.output.log_frequency = n
             }
@@ -1311,6 +1330,7 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         | SolverField::HeatPoint
         | SolverField::HeatTemperature
         | SolverField::HeatValue
+        | SolverField::DynamicUtable
         | SolverField::DynamicLog
         | SolverField::TableNumber
         | SolverField::TableRow

@@ -72,9 +72,21 @@ ML AMG、SA-AMG、DIRECTmf を選択すると、それぞれの数値欄が表�
 
 **TIME INTEGRATION** の **End time**、**Fallback substeps**、**Increment (t_delta)** は `!DYNAMIC` の値です。固定増分の `!STEP` には **STEP DTIME**（増分）、**STEP ETIME**（時間幅）、**STEP substeps**（上限）を個別に指定します。片方を編集しても他方は変わりません。Newmarkのgamma、betaは陰解法の場合に表示します。**LOG every (steps)** は `!WRITE,LOG` の間隔です。空欄にするとこの指定を省略します。RES出力間隔は **SAVE RESULTS** で別に設定します。
 
-**MSH !AMPLITUDE** で表名と点数を確認します。複数の表がある場合は **Table no.**、次に **Point no.** に1から始まる番号を入力し、各欄で **Enter** を押します。**Value** と **Time** はそれぞれ **Enter** で確定、**Esc** で取り消します。時刻は隣の点と重ならない昇順にします。両例題の `AMP1` は501点あり、`FIX` の拘束と `CL1` の集中荷重が同じ表を参照します。表の変更は両方に適用されます。
+**UTABLE every (steps)** には `!WRITE, UTABLE` の出力間隔を正の整数で入力します。空欄で指定を外せます。LOG・RES・VISUALの間隔とは独立しています。`!WRITE, UTABLE, GROUP=...` は未対応のため、再出力を停止します。
 
-構造の時刻歴解析は単一メッシュ、正の密度、固定増分の `!STEP` 1件が対象です。陽解法は線形・集中質量、超弾性材料は非線形Newmarkに対応します。振幅表は標準の相対値・ステップ時間（値、時刻の順）を読み込み、`!BOUNDARY` と `!CLOAD` の `AMP` を保持します。MPC、HHT、周波数応答は対象外です。[FrontISTRの `!DYNAMIC` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dynamic.html) · [`!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
+**MSH !AMPLITUDE** または **CNT !AMPLITUDE** で定義元、表名、点数、相対値（Relative）か絶対値（Absolute）かを確認します。複数の表がある場合は **Table no.**、次に **Point no.** に1から始まる番号を入力し、各欄で **Enter** を押します。**Value** と **Time** はそれぞれ **Enter** で確定、**Esc** で取り消します。時刻は隣の点と重ならない昇順にします。両例題の `AMP1` は501点あり、`FIX` の拘束と `CL1` の集中荷重が同じ表を参照します。表の変更は両方に適用されます。
+
+構造の時刻歴解析は単一メッシュ、正の密度、固定増分の `!STEP` 1件が対象です。陽解法は線形・集中質量、超弾性材料は非線形Newmarkに対応します。振幅表は値、時刻の順に読み込み、`!BOUNDARY` と `!CLOAD` の `AMP` を保持します。MPC、HHT、周波数応答は対象外です。[FrontISTRの `!DYNAMIC` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/dynamic.html) · [`!STEP` 仕様](https://source-docs.frontistr.com/keyword_reference/cnt/step.html)
+
+振幅表は元のファイルに書き戻します。次の例はCNT内の定義です。
+
+```text
+!AMPLITUDE, NAME=AMP1, DEFINITION=TABULAR, TIME=STEP, VALUE=RELATIVE
+ 0, 0
+ 1, 0.001
+```
+
+MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTABULAR、ステップ時間、RELATIVEは再出力時に省略します。`VALUE=ABSOLUTE` は明示して保持します。外部ファイル参照（`INPUT`）、全時間指定、同名の表の重複は再出力できません。
 
 ### 14_dynamic_plate_contact の動的接触解析
 

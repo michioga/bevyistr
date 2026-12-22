@@ -1,4 +1,4 @@
-# MSH spelling and diagnostic registry. Adding a name never enables export.
+# MSH and CNT spelling and diagnostic registry. Adding a name never enables export.
 # The parser, validator, writer and round-trip tests define support.
 [msh.aliases]
 "CONTACTPAIR" = "CONTACT PAIR"
@@ -17,3 +17,97 @@ CONNECTIVITY = "Generated connectivity cannot be regenerated"
 SYSTEM = "Coordinate systems cannot be regenerated"
 ZERO = "The temperature reference cannot be regenerated"
 INCLUDE = "External mesh includes cannot be regenerated"
+
+# Audited CNT headers. Values are permitted parameter names, not a guarantee
+# of support for every value, row layout or analysis type.
+[cnt.parameters]
+"AMPLITUDE" = ["NAME", "DEFINITION", "TIME", "VALUE"]
+"BOUNDARY" = ["GRPID", "ROT_CENTER", "AMP"]
+"CLOAD" = ["GRPID", "ROT_CENTER", "AMP"]
+"CONTACT" = ["GRPID", "INTERACTION"]
+"CONTACT_ALGO" = ["TYPE", "AUGITER"]
+"CREEP" = ["TYPE", "DEPENDENCIES"]
+"DENSITY" = []
+"DLOAD" = ["GRPID"]
+"DYNAMIC" = ["TYPE"]
+"EIGEN" = []
+"ELASTIC" = ["TYPE"]
+"END" = []
+"FIXTEMP" = []
+"FLUID" = ["TYPE", "DEPENDENCIES"]
+"HEAT" = []
+"HYPERELASTIC" = ["TYPE"]
+"ITEM=1" = []
+"ITEM=2" = []
+"MATERIAL" = ["NAME"]
+"NGROUP" = ["NGRP"]
+"NGRP" = ["NGRP"]
+"PLASTIC" = ["YIELD", "HARDEN", "DEPENDENCIES"]
+"SOLUTION" = ["TYPE", "NONLINEAR"]
+"SOLVER" = ["METHOD", "PRECOND", "ITERLOG", "TIMELOG", "SCALING", "DUMPTYPE", "DUMPEXIT", "LOGLEVEL", "ESTCOND", "RECOMPUTE_RESIDUAL", "METHOD2", "CONTACT_ELIM"]
+"STATIC" = []
+"STEP" = ["TYPE", "INC_TYPE", "SUBSTEPS", "MAXITER", "CONVERG"]
+"VELOCITY" = ["TYPE", "GRPID"]
+"VERSION" = []
+"VISCOELASTIC" = ["DEPENDENCIES"]
+"WRITE" = ["RESULT", "VISUAL", "LOG", "FREQUENCY", "UTABLE"]
+
+# These use separate block/analysis parsers and must not pass generic audit.
+[cnt.special]
+OUTPUT_RES = "preserved"
+OUTPUT_VIS = "preserved"
+VISUAL = "PSR only"
+EIGENREAD = "Requires paired modal frequency response"
+FLOAD = "Requires paired modal frequency response"
+
+[cnt.blocked]
+SECTION = "CNT section formulation/orientation is not preserved by the editor"
+RESTART = "Restart state and files cannot be regenerated"
+MPC = "CNT MPC constraints cannot be regenerated"
+NONLINEAR_SOLVER = "Nonlinear solver controls cannot be regenerated"
+ELEMOPT = "Element options cannot be regenerated"
+CONTACT_INTERFERENCE = "Contact interference is not preserved"
+ISTEP = "ISTEP cannot be regenerated as STEP"
+CFLUX = "Concentrated heat flux is not preserved"
+DFLUX = "Distributed heat flux is not preserved"
+FILM = "Film heat transfer is not preserved"
+REFTEMP = "Reference temperature is not preserved"
+
+# Other known CNT cards. Keep the diagnosis specific even before editing support.
+ACCELERATION = "Acceleration conditions are not preserved"
+AUTOINC_PARAM = "Automatic increment controls are not preserved"
+CONTACT_PARAM = "Contact parameters are not preserved"
+CONVERG_PARAM = "Convergence controls are not preserved"
+COUPLE = "Coupling settings are not preserved"
+CURE_GEL_POINT = "Gel point data cannot be regenerated"
+CURE_KINETICS = "Cure kinetics cannot be regenerated"
+CURE_SHRINKAGE = "Cure shrinkage cannot be regenerated"
+DAMPING = "Damping cards cannot be regenerated"
+DASHPOT_A = "Axial dashpot data cannot be regenerated"
+DASHPOT_D = "Directional dashpot data cannot be regenerated"
+ECHO = "Echo options are not preserved"
+ELEMENT_ACTIVATION = "Element activation history cannot be regenerated"
+EMBED = "Embedded constraints cannot be regenerated"
+EXPANSION_COEF = "Thermal expansion coefficients are not preserved"
+EXPANSION_COEFF = "Thermal expansion coefficients are not preserved"
+FACCELERATION = "Frequency acceleration is not preserved"
+FRICTION = "Friction cards cannot be regenerated"
+INITIAL_CONDITION = "Initial condition cards cannot be regenerated"
+INTERACTION_PROPERTY = "Interaction properties cannot be regenerated"
+MODAL_DAMPING = "Modal damping cannot be regenerated"
+ORIENTATION = "Local orientations are not preserved"
+OUTPUT_SSTYPE = "Stress and strain output type is not preserved"
+PENALTY = "Penalty settings are not preserved"
+RADIATE = "Radiation conditions cannot be regenerated"
+SFILM = "Surface film conditions cannot be regenerated"
+SFLUX = "Surface flux cannot be regenerated"
+SPRING = "Spring cards cannot be regenerated"
+SPRING_A = "Axial springs cannot be regenerated"
+SPRING_D = "Directional springs cannot be regenerated"
+SRADIATE = "Surface radiation cannot be regenerated"
+TEMPERATURE = "Applied temperatures cannot be regenerated"
+TIME_POINTS = "Explicit time points cannot be regenerated"
+TRS = "Time-temperature shift data cannot be regenerated"
+ULOAD = "User loads cannot be regenerated"
+USER_MATERIAL = "User material data cannot be regenerated"
+WELD_LINE = "Weld line definitions cannot be regenerated"

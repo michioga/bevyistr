@@ -149,7 +149,7 @@ fn malformed_tables_and_unsupported_amplitude_modes_block_publication() {
     for (old, new) in [
         ("NAME=AMP2", "NAME=amp1"),
         ("NAME=AMP2", "NAME=HECMW_TEST"),
-        ("NAME=AMP2", "NAME=AMP2,VALUE=ABSOLUTE"),
+        ("NAME=AMP2", "NAME=AMP2,VALUE=UNKNOWN"),
         ("NAME=AMP2", "NAME=AMP2,TYPE=TIMEVALUE"),
         ("1D-05", "NaN"),
         ("1D-05", "0"),
@@ -246,4 +246,28 @@ fn unsupported_initial_velocities_cannot_be_silently_exported() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn mixed_amplitudes_keep_their_source_and_value_mode() {
+    let (head, _) = MESH.split_once("!AMPLITUDE,NAME=AMP2").unwrap();
+    let mesh = head.replace("NAME=AMP1","NAME=AMP1,DEFINITION=TABULAR,TIME=STEP TIME,VALUE=ABSOLUTE") + "!END\n";
+    let cnt = CONTROL.replace("!END","!AMPLITUDE,NAME=AMP2,TIME=STEP,VALUE=RELATIVE\n0,0\n1,1\n!END");
+    let (model, setup) = project(&mesh, &cnt);
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    assert!(setup.amplitudes[0].absolute);
+    assert!(!setup.amplitudes[1].absolute);
+    let dir = tempfile::tempdir().unwrap();
+    write_frontistr_project(dir.path(), "beam", &model, &setup).unwrap();
+    for (file, name) in [("beam.msh","AMP1"),("beam.cnt","AMP2")] {
+        let text = fs::read_to_string(dir.path().join(file)).unwrap();
+        assert_eq!(text.matches("!AMPLITUDE").count(), 1);
+        assert!(text.contains(&format!("!AMPLITUDE, NAME={name}")));
+    }
+    let (_, after) = read(dir.path());
+    assert_eq!(after.amplitudes,setup.amplitudes);
+    let (_, duplicate) = project(MESH, &cnt);
+    let empty = tempfile::tempdir().unwrap();
+    assert!(write_frontistr_project(empty.path(), "beam", &model, &duplicate).is_err());
+    assert!(!empty.path().join("beam.msh").exists());
 }

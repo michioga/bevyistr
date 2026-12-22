@@ -73,6 +73,12 @@ pub(crate) fn edit_dynamic_project(app: &mut App, steps: u32) {
     assert_eq!(setup.amplitudes[0].points[..2], [(0.5, 0.0), (0.75, 9e-6)]);
 }
 
+pub(crate) fn edit_utable_interval(app: &mut App) {
+    type_value(app, SolverField::DynamicUtable, "5000");
+    key(app, KeyCode::Enter);
+    assert_eq!(app.world().resource::<AnalysisSetup>().output.utable_frequency, Some(5000));
+}
+
 pub(crate) fn edit_dynamic_contact(app: &mut App) {
     use SolverField::*;
     attach(app);
@@ -131,6 +137,8 @@ fn selecting_points_updates_the_heading_and_time_edits_respect_neighbors() {
         .unwrap()
         .merge_into(&mut setup);
     setup.amplitudes.push(fem_core::Amplitude {
+        source: fem_core::AmplitudeSource::Msh,
+        absolute: false,
         name: "AMP1".into(),
         points: vec![(1., 0.), (2., 1e-5), (3., 2e-5)].into(),
     });

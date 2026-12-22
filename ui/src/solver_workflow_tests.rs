@@ -2254,3 +2254,66 @@ fn installed_frequency_17() {
         }
     }
 }
+
+#[test]
+#[ignore = "Requires FrontISTR and tutorial 12, two shortened dynamic runs"]
+fn installed_cnt_amplitude_and_utable() {
+    use crate::solver_editor::dynamic_tests::{edit_dynamic_project, edit_utable_interval};
+    use fem_core::AmplitudeSource;
+    use std::fs;
+
+    let source = PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap())
+        .join("12_dynamic_beam");
+    let mesh = fs::read_to_string(source.join("beam.msh")).unwrap();
+    let cnt = fs::read_to_string(source.join("beam.cnt")).unwrap();
+    let (head, table) = mesh.split_once("!AMPLITUDE, NAME=AMP1").unwrap();
+    let mut reference = Vec::new();
+    for origin in [AmplitudeSource::Msh, AmplitudeSource::Cnt] {
+        let input = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let out = output.path();
+        fs::copy(source.join("hecmw_ctrl.dat"), input.path().join("hecmw_ctrl.dat")).unwrap();
+        let (msh, control) = match origin {
+            AmplitudeSource::Msh => (mesh.clone(), cnt.clone()),
+            AmplitudeSource::Cnt => {
+                let rows = table.split_once("!END").unwrap().0;
+                let amp = format!("!AMPLITUDE, NAME=AMP1, DEFINITION=TABULAR, TIME=STEP, VALUE=RELATIVE{rows}");
+                (format!("{head}!END\n"), cnt.replacen("!BOUNDARY", &format!("{amp}!BOUNDARY"), 1))
+            }
+        };
+        fs::write(input.path().join("beam.msh"), msh).unwrap();
+        fs::write(input.path().join("beam.cnt"), control).unwrap();
+        let (mut app, button, _) = load_workflow_project(
+            input.path(), out, "beam", installed_run(SolverLaunchMode::Direct),
+        );
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        assert_eq!(setup.amplitudes[0].source, origin);
+        edit_dynamic_project(&mut app, 10000);
+        edit_utable_interval(&mut app);
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(run.original_directory.is_none());
+        assert!(run.is_running(), "{} {}", run.status_label(), run.log_label());
+        let project = hecmw::load_mesh_project(out.join("beam.msh")).unwrap();
+        assert!(project.import_issues.is_empty());
+        let reload = hecmw::load_cnt_file(out.join("beam.cnt"), &project.mesh, 0).unwrap();
+        assert!(reload.import_issues.is_empty(), "{:?}", reload.import_issues);
+        assert_eq!(reload.output.utable_frequency, Some(5000));
+        let mut tables = project.amplitudes;
+        tables.extend(reload.amplitudes);
+        assert_eq!(tables, app.world().resource::<AnalysisSetup>().amplitudes);
+        check_dynamic_frames(&mut app, &format!("{origin:?}"), 5000, 3, 5e-5, project.mesh.nodes.len());
+        assert!(out.join("utable.0.dat").is_file());
+        for (i, frame) in app.world().resource::<FemResultSet>().by_mesh[0].iter().enumerate() {
+            let Some(ResultField::NodeVector { values, .. }) = frame.field_by_name("Displacement") else {
+                panic!("missing displacement");
+            };
+            if origin == AmplitudeSource::Msh {
+                reference.push(values.clone());
+            } else {
+                assert_eq!(values, &reference[i], "frame {i}");
+            }
+        }
+    }
+}

@@ -109,6 +109,24 @@ pub fn write_msh_file_with_setup(
     write_msh_file_impl(path, model, mesh_index, Some(setup))
 }
 
+pub(crate) fn write_amplitudes(
+    out: &mut String,
+    setup: &AnalysisSetup,
+    source: fem_core::AmplitudeSource,
+) {
+    for table in setup.amplitudes.iter().filter(|t| t.source == source) {
+        let value = if table.absolute {
+            ", VALUE=ABSOLUTE"
+        } else {
+            ""
+        };
+        writeln!(out, "!AMPLITUDE, NAME={}{value}", table.name).unwrap();
+        for (value, time) in table.points.iter() {
+            writeln!(out, " {value:e}, {time:e}").unwrap();
+        }
+    }
+}
+
 pub(crate) fn validate_amplitudes(setup: &AnalysisSetup) -> Result<(), String> {
     let mut names = std::collections::HashSet::new();
     for table in &setup.amplitudes {
@@ -132,7 +150,7 @@ pub(crate) fn validate_amplitudes(setup: &AnalysisSetup) -> Result<(), String> {
             || !names.contains(&amp.to_ascii_uppercase())
         {
             return Err(format!(
-                "AMP={amp} requires dynamic analysis and a matching mesh AMPLITUDE"
+                "AMP={amp} requires dynamic analysis and a matching AMPLITUDE"
             ));
         }
     }
@@ -879,12 +897,7 @@ fn build_msh(
     }
 
     if let Some((setup, rotation)) = setup {
-        for table in &setup.amplitudes {
-            writeln!(out, "!AMPLITUDE, NAME={}", table.name).unwrap();
-            for (value, time) in table.points.iter() {
-                writeln!(out, " {value:e}, {time:e}").unwrap();
-            }
-        }
+        write_amplitudes(&mut out, setup, fem_core::AmplitudeSource::Msh);
         write_mesh_materials(&mut out, &setup.materials);
         for section in setup
             .sections

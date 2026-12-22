@@ -90,6 +90,7 @@ impl From<io::Error> for CntError {
 /// caller (which assigns `mesh_index`).
 #[derive(Debug, Clone)]
 pub struct CntData {
+    pub amplitudes: Vec<fem_core::Amplitude>,
     pub boundary_conditions: Vec<BoundaryCondition>,
     pub nodal_loads: Vec<NodalLoad>,
     pub distributed_loads: Vec<DistributedLoad>,
@@ -325,6 +326,7 @@ fn parse_plastic(header: &KeywordHeader, rows: &[&str]) -> Result<Plasticity, &'
 impl Default for CntData {
     fn default() -> Self {
         Self {
+            amplitudes: vec![],
             boundary_conditions: vec![],
             nodal_loads: vec![],
             distributed_loads: vec![],
@@ -357,6 +359,7 @@ impl CntData {
     /// definitions in `.cnt` take precedence over same-named definitions
     /// loaded from `.msh`, as specified by FrontISTR.
     pub fn merge_into(self, setup: &mut AnalysisSetup) {
+        setup.amplitudes.extend(self.amplitudes);
         setup.boundary_conditions.extend(self.boundary_conditions);
         setup.nodal_loads.extend(self.nodal_loads);
         setup.distributed_loads.extend(self.distributed_loads);
@@ -726,7 +729,17 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
 
         match header.name.as_str() {
             "WRITE" => {
-                if let Ok((res, vis, log, frequency)) = write_settings::parse(&header) {
+                if let Ok(write_settings::WriteFlags {
+                    res,
+                    vis,
+                    log,
+                    utable,
+                    frequency,
+                }) = write_settings::parse(&header)
+                {
+                    if utable {
+                        data.output.utable_frequency = Some(frequency);
+                    }
                     if log {
                         data.output.log_frequency = Some(frequency);
                     }
@@ -1391,7 +1404,7 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
         solver.analysis_type = AnalysisType::Frequency;
         solver.frequency = Some(freq);
     }
-    (data.import_issues, data.output.visual) = compatibility::audit(text, &data);
+    (data.import_issues, data.output.visual) = compatibility::audit(text, &mut data);
     if let Some(solver) = &mut data.solver {
         let unsupported_step = data
             .import_issues

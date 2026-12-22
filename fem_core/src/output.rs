@@ -106,6 +106,7 @@ pub struct OutputSettings {
     pub res: OutputControl,
     pub vis: OutputControl,
     pub log_frequency: Option<u32>,
+    pub utable_frequency: Option<u32>,
     pub write_res: WriteControl,
     pub write_vis: WriteControl,
     /// Imported surface rendering options reproduced in their original order.
@@ -158,6 +159,7 @@ impl OutputSettings {
             res: OutputControl::default(),
             vis: OutputControl::default(),
             log_frequency: None,
+            utable_frequency: None,
             write_res: WriteControl::default(),
             write_vis: WriteControl::default(),
             visual: None,

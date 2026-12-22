@@ -152,7 +152,7 @@ pub struct BoundaryCondition {
     /// In that form data-line DOFs 1..3 are rotations about global X/Y/Z;
     /// this is distinct from direct shell/beam rotational DOFs 4..6.
     pub rotation_center: Option<RotationCenter>,
-    /// Reference to a named mesh amplitude, independent of GRPID.
+    /// Reference to a named amplitude, independent of GRPID.
     pub amplitude: Option<String>,
 
     pub dof_start: u8,
@@ -227,7 +227,7 @@ pub struct NodalLoad {
     /// data-line DOFs 1..3 describe torque components about global X/Y/Z;
     /// without it DOFs 1..3 are ordinary concentrated forces.
     pub rotation_center: Option<RotationCenter>,
-    /// Reference to a named mesh amplitude, independent of GRPID.
+    /// Reference to a named amplitude, independent of GRPID.
     pub amplitude: Option<String>,
 
     /// DOF the load acts on: `1=Fx, 2=Fy, 3=Fz` (4-6 for moments).
@@ -1336,9 +1336,17 @@ impl FrontistrPartitionMethod {
     }
 }
 
-/// Default tabular !AMPLITUDE. FrontISTR stores value first, time second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmplitudeSource {
+    Msh,
+    Cnt,
+}
+
+/// Tabular !AMPLITUDE. FrontISTR stores value first, time second.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Amplitude {
+    pub source: AmplitudeSource,
+    pub absolute: bool,
     pub name: String,
     pub points: std::sync::Arc<[(f64, f64)]>,
 }

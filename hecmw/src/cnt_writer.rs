@@ -107,6 +107,13 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     {
         blockers.push("WRITE LOG requires a positive FrontISTR frequency".into());
     }
+    if setup
+        .output
+        .utable_frequency
+        .is_some_and(|n| !(1..=i32::MAX as u32).contains(&n))
+    {
+        blockers.push("WRITE UTABLE requires a positive FrontISTR frequency".into());
+    }
     if let Some(v) = &setup.solver.initial_velocity {
         if !setup.solver.nonlinear_newmark()
             || !v.valid()
@@ -596,6 +603,8 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         writeln!(o, "!SOLUTION, TYPE={}", s.analysis_type.frontistr_type()).unwrap();
     }
 
+    crate::msh_writer::write_amplitudes(&mut o, setup, fem_core::AmplitudeSource::Cnt);
+
     // ── STEP ──
     let contact_group_ids = contact_group_ids(setup, contacts);
     if s.analysis_type == AnalysisType::NlStatic && !s.nonlinear_steps.is_empty() {
@@ -856,6 +865,9 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
     }
 
     writeln!(o).unwrap();
+    if let Some(frequency) = setup.output.utable_frequency {
+        writeln!(o, "!WRITE, UTABLE, FREQUENCY={frequency}").unwrap();
+    }
     if let Some(frequency) = setup.output.log_frequency {
         writeln!(o, "!WRITE, LOG, FREQUENCY={frequency}").unwrap();
     }

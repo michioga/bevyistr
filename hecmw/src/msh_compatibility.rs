@@ -37,7 +37,11 @@ pub(crate) fn audit(
             "!CONTACT PAIR" => {
                 check_contact_pair(header, &data_rows(&mut lines), mesh, &mut contacts)
             }
-            "!AMPLITUDE" => match parse_amplitude(header, &data_rows(&mut lines)) {
+            "!AMPLITUDE" => match parse_amplitude(
+                header,
+                &data_rows(&mut lines),
+                fem_core::AmplitudeSource::Msh,
+            ) {
                 Ok(table)
                     if amplitudes
                         .iter()
@@ -192,10 +196,36 @@ fn is_fluid_solid_material(name: &str, mesh: &FemMesh, sections: &[Section]) -> 
     })
 }
 
-fn parse_amplitude(header: &str, rows: &[&str]) -> Result<fem_core::Amplitude, &'static str> {
-    if !known_parameters(header, &["NAME"]) {
-        return Err("Only default tabular AMPLITUDE with NAME is supported");
+pub(crate) fn parse_amplitude(
+    header: &str,
+    rows: &[&str],
+    source: fem_core::AmplitudeSource,
+) -> Result<fem_core::Amplitude, &'static str> {
+    if !known_parameters(header, &["NAME", "DEFINITION", "TIME", "VALUE"]) {
+        return Err(
+            "AMPLITUDE requires distinct NAME/DEFINITION/TIME/VALUE parameters and inline data",
+        );
     }
+    let option = |key| super::keyword_parameter(header, key).map(|s| s.to_ascii_uppercase());
+    if option("DEFINITION").is_some_and(|v| v != "TABULAR") {
+        return Err("Only DEFINITION=TABULAR is supported");
+    }
+    if let Some(v) = option("TIME") {
+        match source {
+            fem_core::AmplitudeSource::Cnt if v != "STEP" => {
+                return Err("CNT AMPLITUDE requires TIME=STEP");
+            }
+            fem_core::AmplitudeSource::Msh if v != "STEP TIME" && v != "STEPTIME" => {
+                return Err("MSH AMPLITUDE requires TIME=STEP TIME");
+            }
+            _ => {}
+        }
+    }
+    let absolute = match option("VALUE").as_deref() {
+        None | Some("RELATIVE") => false,
+        Some("ABSOLUTE") => true,
+        _ => return Err("AMPLITUDE requires VALUE=RELATIVE or ABSOLUTE"),
+    };
     let name = super::keyword_parameter(header, "NAME").ok_or("Missing AMPLITUDE name")?;
     let mut points = Vec::new();
     let real = |s: &str| {
@@ -216,6 +246,8 @@ fn parse_amplitude(header: &str, rows: &[&str]) -> Result<fem_core::Amplitude, &
         }
     }
     let table = fem_core::Amplitude {
+        source,
+        absolute,
         name,
         points: points.into(),
     };
