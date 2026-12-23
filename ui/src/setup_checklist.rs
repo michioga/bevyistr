@@ -143,7 +143,7 @@ pub(crate) fn update(
     let heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat;
     for (item, mut button) in &mut buttons {
         if *item == ChecklistItem::Loads {
-            *button = SidebarPageButton::Page(if setup.solver.frequency.is_some() {
+            *button = SidebarPageButton::Page(if heat || setup.solver.frequency.is_some() {
                 SidebarPage::Solve
             } else {
                 item.page()
@@ -161,6 +161,7 @@ pub(crate) fn update(
     } else {
         setup.boundary_conditions.len()
     };
+    let flux_status = format!("{} heat fluxes", setup.solver.heat_fluxes.len());
     let harmonic = setup
         .solver
         .frequency
@@ -188,6 +189,9 @@ pub(crate) fn update(
             ChecklistItem::Materials => (materials.0.as_str(), materials.1),
             ChecklistItem::BoundaryConditions if constraints > 0 => {
                 (boundary_status.as_str(), DEFINED)
+            }
+            ChecklistItem::Loads if heat && !setup.solver.heat_fluxes.is_empty() => {
+                (flux_status.as_str(), DEFINED)
             }
             ChecklistItem::Loads if harmonic.is_some() => (harmonic.as_deref().unwrap(), DEFINED),
             ChecklistItem::Loads if nodal + distributed > 0 => (load_status.as_str(), DEFINED),

@@ -588,23 +588,9 @@ fn validate_analysis_setup(
     }
     if setup.solver.analysis_type == AnalysisType::Heat {
         if let [mesh] = model.meshes.as_slice() {
-            for bc in &setup.solver.fixed_temperatures {
-                let mut sets = mesh
-                    .node_sets
-                    .iter()
-                    .filter(|g| g.name.eq_ignore_ascii_case(&bc.node_group));
-                if sets.next().is_none_or(|s| {
-                    s.nodes.is_empty() || s.nodes.iter().any(|&n| mesh.node_position(n).is_none())
-                }) || sets.next().is_some()
-                {
-                    report.error(
-                        "FIXTEMP",
-                        format!("Missing, ambiguous or invalid node group {}", bc.node_group),
-                    );
-                }
-            }
+            validate_heat_targets(report, mesh, &setup.solver);
         } else {
-            report.error("HEAT", "Fixed temperatures require a single mesh");
+            report.error("HEAT", "Heat conduction requires a single mesh");
         }
         if setup.sections.is_empty() {
             report.error("HEAT", "Missing thermal section");
@@ -901,7 +887,10 @@ fn validate_analysis_setup(
         }
     }
 
-    if setup.boundary_conditions.is_empty() && setup.solver.fixed_temperatures.is_empty() {
+    if setup.boundary_conditions.is_empty()
+        && setup.solver.fixed_temperatures.is_empty()
+        && setup.solver.heat.increment == 0.
+    {
         report.warning("Setup", "no boundary conditions are defined");
     }
     if setup.materials.is_empty() {
@@ -909,6 +898,96 @@ fn validate_analysis_setup(
     }
     if setup.sections.is_empty() {
         report.warning("Setup", "no sections are assigned");
+    }
+}
+
+fn validate_heat_targets(
+    report: &mut FrontistrValidationReport,
+    mesh: &fem_core::FemMesh,
+    s: &fem_core::SolverSettings,
+) {
+    use fem_core::{ElementType, HeatFluxKind};
+    let node_ok = |name: &str| {
+        if let Ok(id) = name.parse::<u32>() {
+            return mesh.node_position(fem_core::NodeId(id)).is_some();
+        }
+        if name.eq_ignore_ascii_case("ALL") {
+            return !mesh.nodes.is_empty();
+        }
+        let mut sets = mesh
+            .node_sets
+            .iter()
+            .filter(|g| g.name.eq_ignore_ascii_case(name));
+        sets.next().is_some_and(|set| {
+            !set.nodes.is_empty() && set.nodes.iter().all(|&n| mesh.node_position(n).is_some())
+        }) && sets.next().is_none()
+    };
+    for bc in &s.fixed_temperatures {
+        if !node_ok(&bc.node_group) {
+            report.error(
+                "FIXTEMP",
+                format!(
+                    "Missing, ambiguous or invalid node group or ID {}",
+                    bc.node_group
+                ),
+            );
+        }
+    }
+    let elements = std::cell::OnceCell::new();
+    for flux in &s.heat_fluxes {
+        let target = &flux.target;
+        if flux.kind == HeatFluxKind::Node {
+            if !node_ok(target) {
+                report.error("CFLUX", format!("Invalid node or group {target}"));
+            }
+            continue;
+        }
+        let valid = |el: &fem_core::FemElement| {
+            let faces = match el.element_type {
+                ElementType::Tet4 | ElementType::Tet10 => 4,
+                ElementType::Prism6 | ElementType::Prism15 => 5,
+                ElementType::Hex8 | ElementType::Hex20 => 6,
+                ElementType::Tri3 | ElementType::Tri6 => 3,
+                ElementType::Quad4 | ElementType::Quad8 => 4,
+                _ => return false,
+            };
+            !matches!(flux.kind,HeatFluxKind::Face(n) if n>faces)
+        };
+        let lookup = elements.get_or_init(|| {
+            mesh.elements
+                .iter()
+                .map(|el| (el.id, el))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+        let ok = if let Ok(id) = target.parse::<u32>() {
+            lookup
+                .get(&fem_core::ElementId(id))
+                .copied()
+                .is_some_and(valid)
+        } else if target.eq_ignore_ascii_case("ALL") {
+            !mesh.elements.is_empty() && mesh.elements.iter().all(valid)
+        } else {
+            let mut sets = mesh
+                .element_sets
+                .iter()
+                .filter(|g| g.name.eq_ignore_ascii_case(target));
+            sets.next().is_some_and(|set| {
+                !set.elements.is_empty()
+                    && set
+                        .elements
+                        .iter()
+                        .all(|id| lookup.get(id).copied().is_some_and(valid))
+            }) && sets.next().is_none()
+        };
+        if !ok {
+            report.error(
+                "DFLUX",
+                format!(
+                    "Invalid element, group or face for {target} ({:?})",
+                    flux.kind
+                ),
+            );
+        }
     }
 }
 

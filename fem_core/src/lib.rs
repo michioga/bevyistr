@@ -2,6 +2,8 @@ use bevy::prelude::*;
 use std::path::PathBuf;
 
 pub mod boundary;
+mod heat;
+pub use heat::*;
 pub mod connected;
 pub mod contact;
 pub mod model;

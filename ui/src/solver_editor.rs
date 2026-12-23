@@ -66,6 +66,11 @@ pub(crate) enum SolverField {
     RayleighStiffness,
     FloadIndex,
     FloadAmplitude,
+    HeatIncrement,
+    HeatDuration,
+    HeatBeta,
+    FluxIndex,
+    FluxEntry,
     FixedGroup,
     FixedValue,
     HeatTable,
@@ -126,6 +131,11 @@ impl SolverField {
             Self::RayleighStiffness => "Rayleigh beta",
             Self::FloadIndex => "Load no.",
             Self::FloadAmplitude => "Amplitude",
+            Self::HeatIncrement => "Heat increment",
+            Self::HeatDuration => "Heat duration",
+            Self::HeatBeta => "Heat beta",
+            Self::FluxIndex => "Heat flux number",
+            Self::FluxEntry => "Heat flux",
             Self::FixedGroup => "FIXTEMP group",
             Self::FixedValue => "Fixed temperature",
             Self::HeatTable => "Thermal table",
@@ -195,6 +205,11 @@ impl SolverField {
                         .as_ref()
                         .is_some_and(|f| !f.loads.is_empty())
             }
+            Self::HeatIncrement
+            | Self::HeatDuration
+            | Self::HeatBeta
+            | Self::FluxIndex
+            | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
             Self::FixedGroup | Self::FixedValue => {
                 settings.analysis_type == AnalysisType::Heat
                     && !settings.fixed_temperatures.is_empty()
@@ -269,7 +284,9 @@ impl SolverField {
     fn optional(self) -> bool {
         matches!(
             self,
-            Self::DynamicLog
+            Self::HeatDuration
+                | Self::HeatBeta
+                | Self::DynamicLog
                 | Self::DynamicUtable
                 | Self::DynamicMaxIterations
                 | Self::DynamicTolerance
@@ -307,6 +324,7 @@ impl SolverField {
                 | Self::ModeFirst
                 | Self::ModeLast
                 | Self::FloadIndex
+                | Self::FluxIndex
                 | Self::FixedGroup
                 | Self::HeatTable
                 | Self::HeatPoint
@@ -360,14 +378,16 @@ pub(crate) struct SolverEditorState {
     version: u64,
     load_index: usize,
     fixed: usize,
+    flux: usize,
     heat_table: usize,
     heat_point: usize,
     table: usize,
     row: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum ParsedSolverValue {
+    Flux(Option<fem_core::HeatFlux>),
     Integer(u32),
     OptionalInteger(Option<u32>),
     OptionalSignedInteger(Option<i32>),
@@ -570,6 +590,11 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         .spawn_scene(solver_hint("", 10.0))
         .insert((ChildOf(panel), SolverControlGroup::HeatInfo));
     for (label, field, name) in [
+        ("Heat dt (0 steady)", HeatIncrement, "HeatIncrementInput"),
+        ("Duration", HeatDuration, "HeatDurationInput"),
+        ("Beta (optional)", HeatBeta, "HeatBetaInput"),
+        ("Flux no.", FluxIndex, "FluxIndexInput"),
+        ("Type, ID, value", FluxEntry, "FluxEntryInput"),
         ("Group no.", FixedGroup, "FixedGroupInput"),
         ("Fixed temperature", FixedValue, "FixedValueInput"),
         ("Property no.", HeatTable, "HeatTableInput"),
@@ -698,12 +723,18 @@ fn solver_hint(label: &'static str, font_size: f32) -> impl Scene {
 fn solver_value_row(label: &'static str, field: SolverField, name: &'static str) -> impl Scene {
     let editable = EditableText {
         visible_width: Some(12.0),
-        max_characters: Some(32),
+        max_characters: Some(if field == SolverField::FluxEntry {
+            180
+        } else {
+            32
+        }),
         allow_newlines: false,
         ..EditableText::new("0")
     };
     let filter = EditableTextFilter::new(move |character| {
-        character.is_ascii_digit()
+        (field == SolverField::FluxEntry
+            && (character.is_ascii_alphanumeric() || matches!(character, '_' | ',' | ' ')))
+            || character.is_ascii_digit()
             || ((!field.integer() || field.signed_integer()) && matches!(character, '+' | '-'))
             || (!field.integer() && matches!(character, '.' | 'e' | 'E'))
     });
@@ -785,6 +816,9 @@ pub(crate) fn solver_numeric_input_system(
             .is_none_or(|f| state.load_index >= f.loads.len())
     {
         state.load_index = 0;
+    }
+    if state.flux > setup.solver.heat_fluxes.len() {
+        state.flux = 0;
     }
     if state.fixed != 0 && state.fixed >= setup.solver.fixed_temperatures.len() {
         state.fixed = 0;
@@ -937,7 +971,20 @@ pub(crate) fn solver_numeric_input_system(
                     && let Some(mut text) = summary
                     && (text.0.is_empty() || setup.is_changed() || state.is_changed())
                 {
-                    let mut label = String::from("STEADY HEAT | Enter selects or applies");
+                    let mode = if setup.solver.heat.increment > 0. {
+                        "TRANSIENT"
+                    } else {
+                        "STEADY"
+                    };
+                    let rows = &setup.solver.heat_fluxes;
+                    let mut label = format!(
+                        "{mode} HEAT | Enter to apply\nFlux {} | {} | {} to add\nN / BF / S0-S6, ID/group, value[, AMP]\nEnter - to remove selected flux",
+                        state.flux + 1,
+                        rows.get(state.flux)
+                            .map(flux_text)
+                            .unwrap_or_else(|| "new".into()),
+                        rows.len() + 1
+                    );
                     let fixed = &setup.solver.fixed_temperatures;
                     if let Some(bc) = fixed.get(state.fixed) {
                         label.push_str(&format!(
@@ -1070,6 +1117,13 @@ impl SolverEditorState {
                     .and_then(|f| f.loads.get(self.load_index))
                     .map(|l| l.amplitude),
             ),
+            SolverField::FluxIndex => (self.flux + 1).to_string(),
+            SolverField::FluxEntry => setup
+                .solver
+                .heat_fluxes
+                .get(self.flux)
+                .map(flux_text)
+                .unwrap_or_default(),
             SolverField::FixedGroup => (self.fixed + 1).to_string(),
             SolverField::FixedValue => format_optional_real(
                 setup
@@ -1116,8 +1170,30 @@ impl SolverEditorState {
         field: SolverField,
         text: &str,
     ) -> Result<ParsedSolverValue, String> {
+        if field == SolverField::FluxEntry {
+            if text.trim() == "-" && self.flux < setup.solver.heat_fluxes.len() {
+                return Ok(ParsedSolverValue::Flux(None));
+            }
+            return parse_flux(text).map(|flux| ParsedSolverValue::Flux(Some(flux)));
+        }
         let value = parse_solver_value(field, text)?;
-        match (field, value) {
+        match (field, value.clone()) {
+            (SolverField::FluxIndex, ParsedSolverValue::Integer(n))
+                if n as usize > setup.solver.heat_fluxes.len() + 1 =>
+            {
+                return Err("select an existing flux or the next number".into());
+            }
+            (SolverField::HeatIncrement, ParsedSolverValue::Double(v)) if v < 0. => {
+                return Err("use zero for steady or positive dt".into());
+            }
+            (SolverField::HeatDuration, ParsedSolverValue::OptionalDouble(Some(v))) if v <= 0. => {
+                return Err("enter a positive duration".into());
+            }
+            (SolverField::HeatBeta, ParsedSolverValue::OptionalDouble(Some(v)))
+                if !(0.0..=1.0).contains(&v) =>
+            {
+                return Err("beta must be between zero and one".into());
+            }
             (SolverField::FloadIndex, ParsedSolverValue::Integer(n))
                 if n as usize > setup.solver.frequency.as_ref().unwrap().loads.len() =>
             {
@@ -1190,6 +1266,17 @@ impl SolverEditorState {
             (SolverField::FloadAmplitude, ParsedSolverValue::Double(v)) => {
                 setup.solver.frequency.as_mut().unwrap().loads[self.load_index].amplitude = v
             }
+            (SolverField::FluxIndex, ParsedSolverValue::Integer(n)) => self.flux = n as usize - 1,
+            (SolverField::FluxEntry, ParsedSolverValue::Flux(entry)) => {
+                let rows = &mut setup.solver.heat_fluxes;
+                match entry {
+                    Some(flux) if self.flux == rows.len() => rows.push(flux),
+                    Some(flux) => rows[self.flux] = flux,
+                    None => {
+                        rows.remove(self.flux);
+                    }
+                }
+            }
             (SolverField::FixedGroup, ParsedSolverValue::Integer(n)) => self.fixed = n as usize - 1,
             (SolverField::FixedValue, ParsedSolverValue::Double(v)) => {
                 setup.solver.fixed_temperatures[self.fixed].temperature = v
@@ -1236,7 +1323,7 @@ impl SolverEditorState {
                     point.0 = v;
                 }
             }
-            _ => apply_solver_value(&mut setup.solver, field, value),
+            (_, value) => apply_solver_value(&mut setup.solver, field, value),
         }
     }
 }
@@ -1324,7 +1411,12 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::EigenMaxIterations => settings.eigen.max_iterations.to_string(),
         SolverField::EigenTolerance => format!("{:.16e}", settings.eigen.tolerance),
         SolverField::EigenShift => format!("{:.16e}", settings.eigen.shift),
-        SolverField::FixedGroup
+        SolverField::HeatIncrement => format!("{:e}", settings.heat.increment),
+        SolverField::HeatDuration => format_optional_real(settings.heat.duration),
+        SolverField::HeatBeta => format_optional_real(settings.heat.beta),
+        SolverField::FluxIndex
+        | SolverField::FluxEntry
+        | SolverField::FixedGroup
         | SolverField::FixedValue
         | SolverField::HeatTable
         | SolverField::HeatPoint
@@ -1484,6 +1576,43 @@ fn format_optional_count(value: Option<impl ToString>) -> String {
 
 fn format_optional_real(value: Option<f64>) -> String {
     value.map(|number| format!("{number:e}")).unwrap_or_default()
+}
+
+fn flux_text(flux: &fem_core::HeatFlux) -> String {
+    use fem_core::HeatFluxKind::*;
+    let kind = match flux.kind {
+        Node => "N".into(),
+        Body => "BF".into(),
+        Face(n) => format!("S{n}"),
+    };
+    let mut text = format!("{kind}, {}, {:e}", flux.target, flux.value);
+    if let Some(a) = &flux.amplitude {
+        text.push_str(&format!(", {a}"));
+    }
+    text
+}
+
+fn parse_flux(text: &str) -> Result<fem_core::HeatFlux, String> {
+    use fem_core::HeatFluxKind::*;
+    let cols: Vec<_> = text.split(',').map(str::trim).collect();
+    if !(3..=4).contains(&cols.len()) {
+        return Err("enter N/BF/S1, target, value[, AMP]".into());
+    }
+    let kind = match cols[0].to_ascii_uppercase().as_bytes() {
+        b"N" => Node,
+        b"BF" => Body,
+        [b'S', n @ b'0'..=b'6'] => Face(n - b'0'),
+        _ => return Err("expected N, BF or S0-S6".into()),
+    };
+    let flux = fem_core::HeatFlux {
+        kind,
+        target: cols[1].into(),
+        value: cols[2].parse().map_err(|_| "invalid flux")?,
+        amplitude: cols.get(3).map(|s| s.to_string()),
+    };
+    flux.valid()
+        .then_some(flux)
+        .ok_or_else(|| "invalid target, value or amplitude".into())
 }
 
 fn parse_solver_value(field: SolverField, text: &str) -> Result<ParsedSolverValue, String> {
@@ -1664,6 +1793,11 @@ fn apply_solver_value(
         (SolverField::EigenTolerance, ParsedSolverValue::Double(value)) => {
             settings.eigen.tolerance = value
         }
+        (SolverField::HeatIncrement, ParsedSolverValue::Double(v)) => settings.heat.increment = v,
+        (SolverField::HeatDuration, ParsedSolverValue::OptionalDouble(v)) => {
+            settings.heat.duration = v
+        }
+        (SolverField::HeatBeta, ParsedSolverValue::OptionalDouble(v)) => settings.heat.beta = v,
         (SolverField::EigenShift, ParsedSolverValue::Double(value)) => settings.eigen.shift = value,
         (SolverField::InitialVelocity, ParsedSolverValue::Double(v)) => {
             settings.initial_velocity.as_mut().unwrap().value = v
@@ -1923,7 +2057,7 @@ mod tests {
                 ParsedSolverValue::Double(1.2345678901234567e-9),
             ),
         ] {
-            apply_solver_value(&mut settings, field, value);
+            apply_solver_value(&mut settings, field, value.clone());
             assert_eq!(parse_solver_value(field, &solver_value_text(&settings, field)), Ok(value));
             for invalid in ["NaN", "inf", "0", "-1"] {
                 assert!(parse_solver_value(field, invalid).is_err());

@@ -35,7 +35,9 @@ INCLUDE = "External mesh includes cannot be regenerated"
 "END" = []
 "FIXTEMP" = []
 "FLUID" = ["TYPE", "DEPENDENCIES"]
-"HEAT" = []
+"HEAT" = ["BETA"]
+"CFLUX" = ["AMP"]
+"DFLUX" = ["AMP"]
 "HYPERELASTIC" = ["TYPE"]
 "ITEM=1" = []
 "ITEM=2" = []
@@ -68,8 +70,6 @@ NONLINEAR_SOLVER = "Nonlinear solver controls cannot be regenerated"
 ELEMOPT = "Element options cannot be regenerated"
 CONTACT_INTERFERENCE = "Contact interference is not preserved"
 ISTEP = "ISTEP cannot be regenerated as STEP"
-CFLUX = "Concentrated heat flux is not preserved"
-DFLUX = "Distributed heat flux is not preserved"
 FILM = "Film heat transfer is not preserved"
 REFTEMP = "Reference temperature is not preserved"
 

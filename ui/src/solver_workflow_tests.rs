@@ -2317,3 +2317,143 @@ fn installed_cnt_amplitude_and_utable() {
         }
     }
 }
+
+#[test]
+#[ignore = "Requires tutorial 16 and installed FrontISTR"]
+fn installed_transient_heat_fluxes() {
+    use std::fs;
+    let src =
+        PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap()).join("16_heat_block");
+    let mesh = fs::read_to_string(src.join("block.msh")).unwrap().replace(
+        "!END",
+        "!NGROUP,NGRP=SOURCE\n1838\n!EGROUP,EGRP=INNER\n6646\n!END",
+    );
+    let source = fs::read_to_string(src.join("block.cnt"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let control = |step: &str, node: i32, body: i32, face: i32| {
+        let head = source
+            .split("!VISUAL")
+            .next()
+            .unwrap()
+            .replace("!WRITE,VISUAL", "");
+        head.replace("!HEAT\n 0.0",&format!("!HEAT,BETA=1\n {step}\n!CFLUX\n SOURCE, {node}\n!DFLUX\n INNER, BF, {body}\n 6646, S1, {face}"))+"!END\n"
+    };
+    let original = control("0.1, 0.3", 1000, 50, 100);
+    for edit in [false, true] {
+        let input = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let baseline = tempfile::tempdir().unwrap();
+        for path in [input.path(), baseline.path()] {
+            fs::copy(src.join("hecmw_ctrl.dat"), path.join("hecmw_ctrl.dat")).unwrap();
+            fs::write(path.join("block.msh"), &mesh).unwrap();
+            fs::write(path.join("block.cnt"), &original).unwrap();
+        }
+        if edit {
+            fs::write(
+                baseline.path().join("block.cnt"),
+                control("0.05, 0.2", 2000, 75, -10),
+            )
+            .unwrap();
+        }
+        let direct = std::process::Command::new(
+            std::env::var_os("FRONTISTR_EXECUTABLE").unwrap_or_else(|| "fistr1".into()),
+        )
+        .args(["-t", "1"])
+        .current_dir(baseline.path())
+        .output()
+        .unwrap();
+        assert!(
+            direct.status.success()
+                && String::from_utf8_lossy(&direct.stdout).contains("FrontISTR Completed")
+        );
+        let out = output.path();
+        let (mut app, button, _) = load_workflow_project(
+            input.path(),
+            out,
+            "block",
+            installed_run(SolverLaunchMode::Direct),
+        );
+        if edit {
+            crate::solver_editor::dynamic_tests::edit_heat_fluxes(&mut app);
+        }
+        let before = app.world().resource::<AnalysisSetup>().clone();
+        assert!(
+            before.import_issues.is_empty(),
+            "{:?}",
+            before.import_issues
+        );
+        assert_eq!(before.solver.heat_fluxes.len(), 3);
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(
+            run.is_running() && run.original_directory.is_none(),
+            "{} {}",
+            run.status_label(),
+            run.log_label()
+        );
+        let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
+        assert!(msh.import_issues.is_empty());
+        assert_eq!(msh.materials, before.materials);
+        let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
+        assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
+        let solver = cnt.solver.unwrap();
+        assert_eq!(solver.heat, before.solver.heat);
+        assert_eq!(solver.heat_fluxes, before.solver.heat_fluxes);
+        wait_until(&mut app, 120, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            let status = &world.resource::<SolveResultsState>().status;
+            assert!(
+                run.is_running()
+                    || (run.completed_results().is_some() && !status.starts_with("Could not")),
+                "{status} {}",
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.len(), if edit { 5 } else { 4 });
+        let mut worst = 0.0_f64;
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.step, i as u32);
+            assert!((frame.time - i as f32 * before.solver.heat.increment as f32).abs() < 1e-6);
+            let Some(ResultField::NodeScalar { values, .. }) = frame.fields.iter().find(|field| field.name().eq_ignore_ascii_case("TEMPERATURE"))
+            else {
+                panic!("missing temperature")
+            };
+            assert_eq!(values.len(), 37386);
+            assert!(values.iter().all(|v| v.is_finite()));
+            let file = format!("block.res.0.{i}");
+            let reference = fs::read_to_string(baseline.path().join(&file)).unwrap();
+            let result = fs::read_to_string(out.join(&file)).unwrap();
+            let rows = |text: &str| {
+                text.split_once("TEMPERATURE")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .map(|n| n.parse::<f64>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let a = rows(&reference);
+            let b = rows(&result);
+            assert_eq!(a.len(), 2 * values.len());
+            assert_eq!(a.len(), b.len());
+            let temperatures: std::collections::HashMap<_, _> = b.chunks_exact(2)
+                .map(|row| (row[0] as u32, row[1] as f32)).collect();
+            assert_eq!(temperatures.len(), msh.mesh.nodes.len());
+            for (node, &loaded) in msh.mesh.nodes.iter().zip(values.iter()) {
+                assert_eq!(loaded, temperatures[&node.id.0], "step={i} node={:?}", node.id);
+            }
+            for (x, y) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+                assert_eq!(x[0], y[0]);
+                let err = (x[1] - y[1]).abs();
+                assert!(err < 1e-7, "step={i} node={} {err}", x[0]);
+                worst = worst.max(err);
+            }
+        }
+        println!(
+            "edited={edit} frames={} nodes=37386 max absolute temperature error={worst:e}",
+            frames.len()
+        );
+    }
+}

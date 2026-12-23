@@ -92,7 +92,7 @@ fn heat_roundtrip_retains_all_tables_and_zero_temperature() {
     );
 }
 #[test]
-fn transient_or_invalid_temperature_inputs_block_export() {
+fn incomplete_transient_or_invalid_temperature_inputs_block_export() {
     for (from, to) in [
         ("0.0", "0.1"),
         ("0.0", "0.0,1"),
@@ -123,4 +123,39 @@ fn invalid_thermal_materials_or_changed_analysis_block_export() {
     let (m, mut s) = project(MESH, CNT);
     s.solver.analysis_type = AnalysisType::Static;
     assert!(validate_frontistr_project(&m, &s).has_errors());
+}
+
+#[test]
+fn transient_flux_round_trip_and_invalid_targets() {
+    let cnt = CNT.replace(
+        "!HEAT\n0.0",
+        "!HEAT,BETA=0.5\n0.1,1,,,30,1d-6\n!CFLUX\n1,2\nCOLD,-3\n!DFLUX\nEALL,BF,4\n1,S4,-5",
+    );
+    let (m, s) = project(MESH, &cnt);
+    let out = tempfile::tempdir().unwrap();
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let (_, again) = read(out.path());
+    assert!(again.import_issues.is_empty());
+    assert_eq!(again.solver.heat, s.solver.heat);
+    assert_eq!(again.solver.heat_fluxes, s.solver.heat_fluxes);
+    assert_eq!(s.solver.heat.iterations, Some(30));
+    assert_eq!(s.solver.heat_fluxes.len(), 4);
+    for (from, to) in [
+        ("BETA=0.5", "BETA=1.2"),
+        ("0.1,1", "0.1,0.01"),
+        ("0.1,1", "-1,1"),
+        ("1,S4", "1,S5"),
+        ("1,S4", "1,X"),
+        ("1,S4", "2,S4"),
+        ("COLD,-3", "MISSING,-3"),
+        ("EALL,BF", "COLD,BF"),
+        ("1,2\nCOLD", "999,2\nCOLD"),
+        ("!CFLUX", "!CFLUX,AMP=MISSING"),
+        ("COLD,-3", "COLD,NaN"),
+        ("1,S4,-5", "1,S4,-5,0"),
+        ("!HEAT,BETA", "!HEAT,TIMEPOINTS=A,BETA"),
+    ] {
+        let (m, s) = project(MESH, &cnt.replace(from, to));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
+    }
 }

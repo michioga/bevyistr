@@ -768,6 +768,8 @@ impl ContactAlgorithm {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolverSettings {
     pub frequency: Option<FrequencyResponse>,
+    pub heat: crate::HeatControl,
+    pub heat_fluxes: Vec<crate::HeatFlux>,
     pub fixed_temperatures: Vec<FixedTemperature>,
     /// Lanczos eigenvalue controls, independent of linear/nonlinear iterations.
     pub eigen: EigenSettings,
@@ -834,6 +836,8 @@ impl Default for SolverSettings {
             dynamic_step: None,
             initial_velocity: None,
             frequency: None,
+            heat: Default::default(),
+            heat_fluxes: Vec::new(),
             fixed_temperatures: Vec::new(),
             nonlinear_steps: Vec::new(),
             generated_step_visco: false,
@@ -1152,7 +1156,7 @@ impl AnalysisType {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Frequency => "Frequency response",
-            Self::Heat => "Steady heat",
+            Self::Heat => "Heat conduction",
             Self::Static => "Static",
             Self::NlStatic => "Nonlinear",
             Self::Dynamic => "Dynamic",

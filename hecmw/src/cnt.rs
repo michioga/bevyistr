@@ -40,6 +40,8 @@ mod dynamic_step;
 mod eigen_settings;
 #[path = "frequency.rs"]
 mod frequency;
+#[path = "heat.rs"]
+mod heat;
 #[cfg(test)]
 #[path = "solver_settings_tests.rs"]
 mod solver_settings_tests;
@@ -620,7 +622,7 @@ fn fixed_temperatures(rows: &[&str]) -> Option<Vec<fem_core::FixedTemperature>> 
             let name = name.trim();
             let temperature = value.trim().replace(['D', 'd'], "e").parse::<f64>().ok()?;
             if name.is_empty()
-                || name.parse::<i64>().is_ok()
+                || name.parse::<i64>().is_ok_and(|id| id <= 0)
                 || !names.insert(name.to_ascii_uppercase())
                 || !temperature.is_finite()
             {
@@ -795,6 +797,18 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
             }
 
+            "HEAT" | "CFLUX" | "DFLUX" => {
+                let rows = card_rows(&lines[i + 1..]);
+                let solver = data.solver.get_or_insert_with(SolverSettings::default);
+                if header.name == "HEAT" {
+                    if let Ok(control) = heat::control(&header, &rows) {
+                        solver.heat = control;
+                    }
+                } else if let Ok(fluxes) = heat::fluxes(&header, &rows) {
+                    solver.heat_fluxes.extend(fluxes);
+                }
+                i += 1;
+            }
             "FIXTEMP" => {
                 if let Some(groups) = fixed_temperatures(&card_rows(&lines[i + 1..])) {
                     data.solver

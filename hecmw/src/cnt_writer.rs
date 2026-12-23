@@ -61,22 +61,40 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     let fixed = &setup.solver.fixed_temperatures;
     if setup.solver.analysis_type == AnalysisType::Heat {
         let mut names = std::collections::HashSet::new();
-        if fixed.is_empty()
+        let heat = &setup.solver.heat;
+        if !heat.valid() {
+            blockers.push("Invalid HEAT increment, duration, limits or BETA".into());
+        }
+        for flux in &setup.solver.heat_fluxes {
+            if !flux.valid()
+                || flux.amplitude.as_ref().is_some_and(|a| {
+                    !setup
+                        .amplitudes
+                        .iter()
+                        .any(|t| t.name.eq_ignore_ascii_case(a))
+                })
+            {
+                blockers.push(format!(
+                    "Invalid heat flux or unknown AMP on {}",
+                    flux.target
+                ));
+            }
+        }
+        if (fixed.is_empty() && heat.increment == 0.)
             || fixed.iter().any(|bc| {
                 !bc.temperature.is_finite()
                     || bc.node_group.trim().is_empty()
                     || bc.node_group.contains([',', '\n', '\r', '#', '!'])
-                    || bc.node_group.parse::<i64>().is_ok()
+                    || bc.node_group.parse::<i64>().is_ok_and(|n| n <= 0)
                     || !names.insert(bc.node_group.to_ascii_uppercase())
             })
         {
-            blockers.push("FIXTEMP needs distinct named groups and finite temperatures".into());
+            blockers.push("FIXTEMP needs distinct nodes or groups and finite temperatures".into());
         }
         if !setup.boundary_conditions.is_empty()
             || !setup.nodal_loads.is_empty()
             || !setup.distributed_loads.is_empty()
             || !setup.mpc_equations.is_empty()
-            || !setup.amplitudes.is_empty()
         {
             blockers.push("Structural conditions cannot be exported with HEAT".into());
         }
@@ -94,8 +112,13 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         {
             blockers.push("HEAT requires only thermal MSH materials with positive density, specific heat and conductivity and increasing temperatures".into());
         }
-    } else if !fixed.is_empty() || setup.materials.iter().any(|m| m.thermal.is_some()) {
-        blockers.push("Thermal properties and FIXTEMP require SOLUTION TYPE=HEAT".into());
+    } else if !fixed.is_empty()
+        || !setup.solver.heat_fluxes.is_empty()
+        || setup.solver.heat != Default::default()
+        || setup.materials.iter().any(|m| m.thermal.is_some())
+    {
+        blockers
+            .push("Thermal properties, heat fluxes and FIXTEMP require SOLUTION TYPE=HEAT".into());
     }
     if let Err(reason) = crate::msh_writer::validate_amplitudes(setup) {
         blockers.push(reason);
@@ -586,6 +609,59 @@ fn validate_dynamic_controls(setup: &AnalysisSetup) -> Result<(), &'static str> 
     Ok(())
 }
 
+fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
+    use fem_core::HeatFluxKind;
+    let h = &solver.heat;
+    write!(o, "!HEAT").unwrap();
+    if let Some(beta) = h.beta {
+        write!(o, ", BETA={beta:e}").unwrap();
+    }
+    let fields = [
+        Some(if h.increment == 0. {
+            "0.0".into()
+        } else {
+            format!("{:e}", h.increment)
+        }),
+        h.duration.map(|n| format!("{n:e}")),
+        h.minimum_increment.map(|n| format!("{n:e}")),
+        h.max_temperature_change.map(|n| format!("{n:e}")),
+        h.iterations.map(|n| n.to_string()),
+        h.tolerance.map(|n| format!("{n:e}")),
+    ];
+    let row = fields.map(Option::unwrap_or_default).join(",");
+    writeln!(o, "\n {}", row.trim_end_matches(',')).unwrap();
+    if !solver.fixed_temperatures.is_empty() {
+        writeln!(o, "!FIXTEMP").unwrap();
+        for bc in &solver.fixed_temperatures {
+            writeln!(o, " {}, {:e}", bc.node_group, bc.temperature).unwrap();
+        }
+    }
+    let mut previous = None;
+    for flux in &solver.heat_fluxes {
+        let card = if flux.kind == HeatFluxKind::Node {
+            "CFLUX"
+        } else {
+            "DFLUX"
+        };
+        let key = (card, flux.amplitude.as_deref());
+        if previous != Some(key) {
+            write!(o, "!{card}").unwrap();
+            if let Some(name) = key.1 {
+                write!(o, ", AMP={name}").unwrap();
+            }
+            writeln!(o).unwrap();
+            previous = Some(key);
+        }
+        write!(o, " {}, ", flux.target).unwrap();
+        match flux.kind {
+            HeatFluxKind::Node => {}
+            HeatFluxKind::Body => write!(o, "BF, ").unwrap(),
+            HeatFluxKind::Face(id) => write!(o, "S{id}, ").unwrap(),
+        }
+        writeln!(o, "{:e}", flux.value).unwrap();
+    }
+}
+
 pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> String {
     let mut o = String::with_capacity(4096);
     writeln!(
@@ -641,12 +717,7 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
 
     // ── STATIC / NLSTATIC ──
     match s.analysis_type {
-        AnalysisType::Heat => {
-            writeln!(o, "!HEAT\n 0.0\n!FIXTEMP").unwrap();
-            for bc in &s.fixed_temperatures {
-                writeln!(o, " {}, {:e}", bc.node_group, bc.temperature).unwrap();
-            }
-        }
+        AnalysisType::Heat => write_heat(&mut o, s),
         AnalysisType::Static | AnalysisType::NlStatic => {
             writeln!(o, "!STATIC").unwrap();
             writeln!(o, "1, 1").unwrap();

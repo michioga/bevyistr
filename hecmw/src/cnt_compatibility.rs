@@ -80,6 +80,9 @@ pub(super) fn audit(
         let reason = if matches!(
             name,
             "WRITE"
+                | "HEAT"
+                | "CFLUX"
+                | "DFLUX"
                 | "AMPLITUDE"
                 | "SOLUTION"
                 | "CONTACT"
@@ -231,7 +234,8 @@ pub(super) fn audit(
         .solver
         .as_ref()
         .is_some_and(|s| s.analysis_type == AnalysisType::Heat)
-        && (!seen.contains("HEAT") || !seen.contains("FIXTEMP"))
+        && (!seen.contains("HEAT")
+            || (!seen.contains("FIXTEMP") && data.solver.as_ref().unwrap().heat.increment == 0.))
     {
         let (index, line) = lines
             .iter()
@@ -243,7 +247,7 @@ pub(super) fn audit(
             source: "CNT".into(),
             line: index + 1,
             keyword: line.trim().into(),
-            message: "Steady HEAT requires !HEAT with zero increment and !FIXTEMP groups".into(),
+            message: "HEAT requires !HEAT and steady conduction requires !FIXTEMP".into(),
         });
     }
     if data
@@ -291,6 +295,9 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             "VERSION"
                 | "SOLUTION"
                 | "HEAT"
+                | "CFLUX"
+                | "DFLUX"
+                | "AMPLITUDE"
                 | "FIXTEMP"
                 | "SOLVER"
                 | "WRITE"
@@ -299,7 +306,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 | "OUTPUT_VIS"
         )
     {
-        return Some("Unsupported card for steady heat conduction".into());
+        return Some("Unsupported card for heat conduction".into());
     }
     // These cards are stored verbatim by the reader, including extension items.
     if matches!(name, "OUTPUT_RES" | "OUTPUT_VIS") {
@@ -357,10 +364,11 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
-        "HEAT" => (!heat || !matches!(body,[v] if v.trim().parse::<f64>()==Ok(0.0)))
-            .then(|| "Only steady !HEAT with zero increment is supported".into()),
+        "HEAT" | "CFLUX" | "DFLUX" if !heat => Some("Requires SOLUTION TYPE=HEAT"),
+        "HEAT" => super::heat::control(h, body).err(),
+        "CFLUX" | "DFLUX" => super::heat::fluxes(h, body).err(),
         "FIXTEMP" => (!heat || super::fixed_temperatures(body).is_none()).then(|| {
-            "FIXTEMP requires HEAT, distinct named node groups and finite temperatures".into()
+            "FIXTEMP requires HEAT, distinct nodes or node groups and finite temperatures".into()
         }),
         "DYNAMIC" => {
             if data.solver.as_ref().is_none_or(|solver| solver.analysis_type != AnalysisType::Dynamic) {

@@ -241,3 +241,59 @@ pub(crate) fn edit_frequency(app: &mut App) {
         2.
     );
 }
+
+pub(crate) fn edit_heat_fluxes(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (HeatIncrement, "0.05"),
+        (HeatDuration, "0.2"),
+        (HeatBeta, "1"),
+        (FluxIndex, "1"),
+        (FluxEntry, "N, SOURCE, 2000"),
+        (FluxIndex, "2"),
+        (FluxEntry, "BF, INNER, 75"),
+        (FluxIndex, "3"),
+        (FluxEntry, "S1, 6646, -10"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<SolverEditorState>().error.is_none(),
+            "{field:?}"
+        );
+    }
+}
+
+#[test]
+fn heat_flux_widgets_add_remove_and_validate_rows() {
+    let mut setup = AnalysisSetup::default();
+    setup.solver.analysis_type = AnalysisType::Heat;
+    let mut app = App::new();
+    app.insert_resource(setup);
+    edit_heat_fluxes(&mut app);
+    let s = &app.world().resource::<AnalysisSetup>().solver;
+    assert_eq!(s.heat_fluxes.len(), 3);
+    assert_eq!(s.heat_fluxes[2].value, -10.);
+    assert_eq!(s.heat.duration, Some(0.2));
+    for (field, bad) in [
+        (SolverField::FluxEntry, "S7,1,10"),
+        (SolverField::HeatBeta, "1.1"),
+        (SolverField::FluxIndex, "5"),
+    ] {
+        type_value(&mut app, field, bad);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<SolverEditorState>().error.is_some());
+        key(&mut app, KeyCode::Escape);
+    }
+    type_value(&mut app, SolverField::FluxEntry, "-");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.world()
+            .resource::<AnalysisSetup>()
+            .solver
+            .heat_fluxes
+            .len(),
+        2
+    );
+}
