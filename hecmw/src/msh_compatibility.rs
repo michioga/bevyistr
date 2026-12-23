@@ -12,6 +12,7 @@ pub(crate) fn audit(
     Vec<fem_core::Amplitude>,
     std::collections::HashMap<String, fem_core::ThermalProperties>,
 ) {
+    let mut seen_zero = false;
     let mut thermal = std::collections::HashMap::new();
     let mut issues = Vec::new();
     let mut contacts = HashSet::new();
@@ -141,6 +142,13 @@ pub(crate) fn audit(
                 } else {
                     None
                 }
+            }
+            "!ZERO" => {
+                let rows = data_rows(&mut lines);
+                let invalid = seen_zero || !header.eq_ignore_ascii_case("!ZERO")
+                    || rows.len() != 1 || mesh.absolute_zero.is_none();
+                seen_zero = true;
+                invalid.then_some("Expected a single !ZERO with one finite temperature")
             }
             "!HEADER" | "!EQUATION" => None,
             "!END" => break,

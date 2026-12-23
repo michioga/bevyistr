@@ -15,7 +15,6 @@ CONNECTIVITY = "Generated connectivity cannot be regenerated"
 "INITIAL CONDITION" = "Initial conditions cannot be regenerated"
 "EMBED PAIR" = "Embedded pairs cannot be regenerated"
 SYSTEM = "Coordinate systems cannot be regenerated"
-ZERO = "The temperature reference cannot be regenerated"
 INCLUDE = "External mesh includes cannot be regenerated"
 
 # Audited CNT headers. Values are permitted parameter names, not a guarantee
@@ -41,6 +40,8 @@ INCLUDE = "External mesh includes cannot be regenerated"
 "INITIAL_CONDITION" = ["TYPE"]
 "FILM" = ["AMP1", "AMP2"]
 "SFILM" = ["AMP1", "AMP2"]
+"RADIATE" = ["AMP1", "AMP2"]
+"SRADIATE" = ["AMP1", "AMP2"]
 "HYPERELASTIC" = ["TYPE"]
 "ITEM=1" = []
 "ITEM=2" = []
@@ -99,12 +100,10 @@ MODAL_DAMPING = "Modal damping cannot be regenerated"
 ORIENTATION = "Local orientations are not preserved"
 OUTPUT_SSTYPE = "Stress and strain output type is not preserved"
 PENALTY = "Penalty settings are not preserved"
-RADIATE = "Radiation conditions cannot be regenerated"
 SFLUX = "Surface flux cannot be regenerated"
 SPRING = "Spring cards cannot be regenerated"
 SPRING_A = "Axial springs cannot be regenerated"
 SPRING_D = "Directional springs cannot be regenerated"
-SRADIATE = "Surface radiation cannot be regenerated"
 TEMPERATURE = "Applied temperatures cannot be regenerated"
 TIME_POINTS = "Explicit time points cannot be regenerated"
 TRS = "Time-temperature shift data cannot be regenerated"

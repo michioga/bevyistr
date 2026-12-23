@@ -157,7 +157,7 @@ pub(crate) fn update(
         }
     }
     let constraints = if heat {
-        setup.solver.fixed_temperatures.len() + setup.solver.films.len()
+        setup.solver.fixed_temperatures.len() + setup.solver.heat_exchanges.len()
     } else {
         setup.boundary_conditions.len()
     };
@@ -171,9 +171,9 @@ pub(crate) fn update(
     let distributed = setup.distributed_loads.len();
     let boundary_status = if heat {
         format!(
-            "{} fixed · {} film",
+            "{} fixed · {} film/rad",
             setup.solver.fixed_temperatures.len(),
-            setup.solver.films.len()
+            setup.solver.heat_exchanges.len()
         )
     } else {
         format!("{constraints} defined")

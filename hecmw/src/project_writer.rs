@@ -889,7 +889,7 @@ fn validate_analysis_setup(
 
     if setup.boundary_conditions.is_empty()
         && setup.solver.fixed_temperatures.is_empty()
-        && setup.solver.films.is_empty()
+        && setup.solver.heat_exchanges.is_empty()
         && setup.solver.heat.increment == 0.
     {
         report.warning("Setup", "no boundary conditions are defined");
@@ -1008,13 +1008,13 @@ fn validate_heat_targets(
             }
         }
     }
-    for film in &s.films {
-        let target = &film.target;
-        if let Some(n) = film.face {
+    for exchange in &s.heat_exchanges {
+        let target = &exchange.target;
+        if let Some(n) = exchange.face {
             if !element_ok(target, n as u32) {
                 report.error(
-                    "FILM",
-                    format!("Invalid element or group {target} for F{n}"),
+                    exchange.keyword(),
+                    format!("Invalid element or group {target} for {}{n}", exchange.kind.prefix()),
                 );
             }
         } else {
@@ -1033,7 +1033,7 @@ fn validate_heat_targets(
             }) && sets.next().is_none();
             if !ok {
                 report.error(
-                    "SFILM",
+                    exchange.keyword(),
                     format!("Invalid surface group or local face in {target}"),
                 );
             }

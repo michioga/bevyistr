@@ -75,10 +75,26 @@ impl InitialTemperature {
     }
 }
 
-/// None selects a named SGROUP (!SFILM). Some(n) selects local face Fn
-/// of an element or EGROUP (!FILM). Keep F0 distinct on export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeatExchangeKind {
+    Film,
+    Radiation,
+}
+
+impl HeatExchangeKind {
+    pub fn prefix(self) -> char {
+        match self {
+            Self::Film => 'F',
+            Self::Radiation => 'R',
+        }
+    }
+}
+
+/// None selects an SGROUP, Some(n) an element or EGROUP face.
+/// Preserve F0/R0 even though FrontISTR maps them to the first face.
 #[derive(Debug, Clone, PartialEq)]
-pub struct HeatFilm {
+pub struct HeatExchange {
+    pub kind: HeatExchangeKind,
     pub target: String,
     pub face: Option<u8>,
     pub coefficient: f64,
@@ -86,7 +102,16 @@ pub struct HeatFilm {
     pub coefficient_amp: Option<String>,
     pub ambient_amp: Option<String>,
 }
-impl HeatFilm {
+impl HeatExchange {
+    pub fn keyword(&self) -> &'static str {
+        match (self.kind, self.face.is_some()) {
+            (HeatExchangeKind::Film, true) => "FILM",
+            (HeatExchangeKind::Film, false) => "SFILM",
+            (HeatExchangeKind::Radiation, true) => "RADIATE",
+            (HeatExchangeKind::Radiation, false) => "SRADIATE",
+        }
+    }
+
     pub fn valid(&self) -> bool {
         (group_name(&self.target)
             || (self.face.is_some() && self.target.parse::<i32>().is_ok_and(|id| id > 0)))

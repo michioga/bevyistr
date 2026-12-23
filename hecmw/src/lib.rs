@@ -129,6 +129,7 @@ impl From<HecmwParseError> for HecmwLoadError {
 
 enum Section {
     Ignore,
+    AbsoluteZero,
 
     Node { group: Option<usize>, cylindrical: bool },
 
@@ -762,6 +763,14 @@ pub fn parse_mesh_str(source: &str) -> Result<FemMesh, HecmwParseError> {
 
         match &section {
             Section::Ignore => {}
+            Section::AbsoluteZero => {
+                mesh.absolute_zero = line
+                    .replace(['D', 'd'], "e")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite());
+                section = Section::Ignore;
+            }
             Section::Node { group, cylindrical } => {
                 let (id, position) = parse_node(line, line_number, *cylindrical)?;
                 if !mesh.push_precise_node(id, position) {
@@ -826,6 +835,9 @@ fn parse_section(
 ) -> Result<Section, HecmwParseError> {
     let command = line.to_ascii_uppercase();
 
+    if command == "!ZERO" {
+        return Ok(Section::AbsoluteZero);
+    }
     if command.starts_with("!NODE") {
         let group = parse_attribute(line, "NGRP").map(|name| node_group_index(mesh, name));
         let cylindrical = match parse_attribute(line, "SYSTEM").as_deref() {

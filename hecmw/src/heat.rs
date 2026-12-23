@@ -97,28 +97,49 @@ pub(super) fn initial(
         .collect()
 }
 
-pub(super) fn films(
+pub(super) fn exchanges(
     h: &KeywordHeader,
     rows: &[&str],
-) -> Result<Vec<fem_core::HeatFilm>, &'static str> {
+) -> Result<Vec<fem_core::HeatExchange>, &'static str> {
+    use fem_core::HeatExchangeKind::*;
+    let (kind, surface) = match h.name.as_str() {
+        "FILM" => (Film, false),
+        "SFILM" => (Film, true),
+        "RADIATE" => (Radiation, false),
+        "SRADIATE" => (Radiation, true),
+        _ => return Err("Unknown heat exchange keyword"),
+    };
     if rows.is_empty() {
         return Err("Missing heat transfer rows");
     }
-    rows.iter().map(|line|{
-        let fields:Vec<_>=line.split(',').map(str::trim).collect();
-        let (target,face,coefficient,ambient)=match (h.name.as_str(),fields.as_slice()){
-            ("FILM",[target,kind,k,t])=>{
-                let face=match kind.to_ascii_uppercase().as_bytes(){
-                    [b'F',n @ b'0'..=b'6']=>n-b'0',
-                    _=>return Err("FILM requires F0 through F6"),
-                };
-                (*target,Some(face),*k,*t)
-            },
-            ("SFILM",[target,k,t])=>(*target,None,*k,*t),
-            _=>return Err("Expected FILM element, Fn, coefficient, ambient or SFILM surface, coefficient, ambient"),
-        };
-        let row=fem_core::HeatFilm{target:target.to_owned(),face,coefficient:real(coefficient)?,ambient:real(ambient)?,
-            coefficient_amp:h.params.get("AMP1").cloned(),ambient_amp:h.params.get("AMP2").cloned()};
-        row.valid().then_some(row).ok_or("Invalid film target, coefficient or amplitude")
-    }).collect()
+    rows.iter()
+        .map(|line| {
+            let fields: Vec<_> = line.split(',').map(str::trim).collect();
+            let (target, face, coefficient, ambient) = match (surface, fields.as_slice()) {
+                (false, [target, code, k, t]) => {
+                    let face = match code.to_ascii_uppercase().as_bytes() {
+                        [prefix, n @ b'0'..=b'6'] if *prefix == kind.prefix() as u8 => n - b'0',
+                        _ if kind == Radiation => return Err("RADIATE requires R0 through R6"),
+                        _ => return Err("FILM requires F0 through F6"),
+                    };
+                    (*target, Some(face), *k, *t)
+                }
+                (true, [target, k, t]) => (*target, None, *k, *t),
+                (true, _) => return Err("Expected surface group, coefficient, ambient temperature"),
+                _ => return Err("Expected element or group, face, coefficient, ambient temperature"),
+            };
+            let row = fem_core::HeatExchange {
+                kind,
+                target: target.to_owned(),
+                face,
+                coefficient: real(coefficient)?,
+                ambient: real(ambient)?,
+                coefficient_amp: h.params.get("AMP1").cloned(),
+                ambient_amp: h.params.get("AMP2").cloned(),
+            };
+            row.valid()
+                .then_some(row)
+                .ok_or("Invalid heat exchange target, coefficient or amplitude")
+        })
+        .collect()
 }

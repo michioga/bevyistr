@@ -71,8 +71,8 @@ pub(crate) enum SolverField {
     HeatBeta,
     InitialIndex,
     InitialEntry,
-    FilmIndex,
-    FilmEntry,
+    ExchangeIndex,
+    ExchangeEntry,
     FluxIndex,
     FluxEntry,
     FixedGroup,
@@ -140,8 +140,8 @@ impl SolverField {
             Self::HeatBeta => "Heat beta",
             Self::InitialIndex => "Initial temperature number",
             Self::InitialEntry => "Initial temperature",
-            Self::FilmIndex => "Film number",
-            Self::FilmEntry => "Heat transfer",
+            Self::ExchangeIndex => "Film / radiation number",
+            Self::ExchangeEntry => "Heat transfer",
             Self::FluxIndex => "Heat flux number",
             Self::FluxEntry => "Heat flux",
             Self::FixedGroup => "FIXTEMP group",
@@ -218,8 +218,8 @@ impl SolverField {
             | Self::HeatBeta
             | Self::InitialIndex
             | Self::InitialEntry
-            | Self::FilmIndex
-            | Self::FilmEntry
+            | Self::ExchangeIndex
+            | Self::ExchangeEntry
             | Self::FluxIndex
             | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
             Self::FixedGroup | Self::FixedValue => {
@@ -337,7 +337,7 @@ impl SolverField {
                 | Self::ModeLast
                 | Self::FloadIndex
                 | Self::InitialIndex
-                | Self::FilmIndex
+                | Self::ExchangeIndex
                 | Self::FluxIndex
                 | Self::FixedGroup
                 | Self::HeatTable
@@ -393,7 +393,7 @@ pub(crate) struct SolverEditorState {
     load_index: usize,
     fixed: usize,
     initial: usize,
-    film: usize,
+    exchange: usize,
     flux: usize,
     heat_table: usize,
     heat_point: usize,
@@ -404,7 +404,7 @@ pub(crate) struct SolverEditorState {
 #[derive(Debug, Clone, PartialEq)]
 enum ParsedSolverValue {
     Initial(Option<fem_core::InitialTemperature>),
-    Film(Option<fem_core::HeatFilm>),
+    Exchange(Option<fem_core::HeatExchange>),
     Flux(Option<fem_core::HeatFlux>),
     Integer(u32),
     OptionalInteger(Option<u32>),
@@ -613,8 +613,8 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Beta (optional)", HeatBeta, "HeatBetaInput"),
         ("Initial temp. no.", InitialIndex, "InitialTemperatureIndex"),
         ("Group, temp.", InitialEntry, "InitialTemperatureEntry"),
-        ("Film no.", FilmIndex, "FilmIndex"),
-        ("Type, ID, h, temp.", FilmEntry, "FilmEntry"),
+        ("Film / rad. no.", ExchangeIndex, "ExchangeIndex"),
+        ("Type, ID, k, temp.", ExchangeEntry, "ExchangeEntry"),
         ("Flux no.", FluxIndex, "FluxIndexInput"),
         ("Type, ID, value", FluxEntry, "FluxEntryInput"),
         ("Group no.", FixedGroup, "FixedGroupInput"),
@@ -745,7 +745,7 @@ fn solver_hint(label: &'static str, font_size: f32) -> impl Scene {
 fn solver_value_row(label: &'static str, field: SolverField, name: &'static str) -> impl Scene {
     let row_input = matches!(
         field,
-        SolverField::FluxEntry | SolverField::InitialEntry | SolverField::FilmEntry
+        SolverField::FluxEntry | SolverField::InitialEntry | SolverField::ExchangeEntry
     );
     let editable = EditableText {
         visible_width: Some(12.0),
@@ -841,8 +841,8 @@ pub(crate) fn solver_numeric_input_system(
     if state.initial > setup.solver.initial_temperatures.len() {
         state.initial = 0;
     }
-    if state.film > setup.solver.films.len() {
-        state.film = 0;
+    if state.exchange > setup.solver.heat_exchanges.len() {
+        state.exchange = 0;
     }
     if state.flux > setup.solver.heat_fluxes.len() {
         state.flux = 0;
@@ -1013,10 +1013,18 @@ pub(crate) fn solver_numeric_input_system(
                         rows.len() + 1
                     );
                     let init = &setup.solver.initial_temperatures;
-                    let films = &setup.solver.films;
-                    label.push_str(&format!("\nInitial {} | {} | {} to add\nFilm {} | {} | {} to add\nF0-F6 or SF, target, h, ambient\nOptional columns: AMP1, AMP2",
-                        state.initial+1,init.get(state.initial).map(initial_text).unwrap_or_else(||"new".into()),init.len()+1,
-                        state.film+1,films.get(state.film).map(film_text).unwrap_or_else(||"new".into()),films.len()+1));
+                    let exchanges = &setup.solver.heat_exchanges;
+                    label.push_str(&format!(
+                        "\nInitial {} | {} | {} to add\nFilm / radiation {} | {} | {} to add\
+                         \nFilm F0-F6/SF | Radiation R0-R6/SR\
+                         \nType, target, coefficient, ambient\nOptional columns: AMP1, AMP2",
+                        state.initial + 1,
+                        init.get(state.initial).map(initial_text).unwrap_or_else(|| "new".into()),
+                        init.len() + 1,
+                        state.exchange + 1,
+                        exchanges.get(state.exchange).map(exchange_text).unwrap_or_else(|| "new".into()),
+                        exchanges.len() + 1,
+                    ));
                     let fixed = &setup.solver.fixed_temperatures;
                     if let Some(bc) = fixed.get(state.fixed) {
                         label.push_str(&format!(
@@ -1156,12 +1164,12 @@ impl SolverEditorState {
                 .get(self.initial)
                 .map(initial_text)
                 .unwrap_or_default(),
-            SolverField::FilmIndex => (self.film + 1).to_string(),
-            SolverField::FilmEntry => setup
+            SolverField::ExchangeIndex => (self.exchange + 1).to_string(),
+            SolverField::ExchangeEntry => setup
                 .solver
-                .films
-                .get(self.film)
-                .map(film_text)
+                .heat_exchanges
+                .get(self.exchange)
+                .map(exchange_text)
                 .unwrap_or_default(),
             SolverField::FluxIndex => (self.flux + 1).to_string(),
             SolverField::FluxEntry => setup
@@ -1230,11 +1238,11 @@ impl SolverEditorState {
             }
             return Ok(ParsedSolverValue::Initial(Some(row)));
         }
-        if field == SolverField::FilmEntry {
-            if text.trim() == "-" && self.film < setup.solver.films.len() {
-                return Ok(ParsedSolverValue::Film(None));
+        if field == SolverField::ExchangeEntry {
+            if text.trim() == "-" && self.exchange < setup.solver.heat_exchanges.len() {
+                return Ok(ParsedSolverValue::Exchange(None));
             }
-            return parse_film(text).map(|row| ParsedSolverValue::Film(Some(row)));
+            return parse_exchange(text).map(|row| ParsedSolverValue::Exchange(Some(row)));
         }
         if field == SolverField::FluxEntry {
             if text.trim() == "-" && self.flux < setup.solver.heat_fluxes.len() {
@@ -1249,10 +1257,10 @@ impl SolverEditorState {
             {
                 return Err("select an existing row or the next number".into());
             }
-            (SolverField::FilmIndex, ParsedSolverValue::Integer(n))
-                if n as usize > setup.solver.films.len() + 1 =>
+            (SolverField::ExchangeIndex, ParsedSolverValue::Integer(n))
+                if n as usize > setup.solver.heat_exchanges.len() + 1 =>
             {
-                return Err("select an existing film or the next number".into());
+                return Err("select an existing heat exchange or the next number".into());
             }
             (SolverField::FluxIndex, ParsedSolverValue::Integer(n))
                 if n as usize > setup.solver.heat_fluxes.len() + 1 =>
@@ -1348,9 +1356,11 @@ impl SolverEditorState {
             (SolverField::InitialEntry, ParsedSolverValue::Initial(entry)) => {
                 update_heat_row(&mut setup.solver.initial_temperatures, self.initial, entry)
             }
-            (SolverField::FilmIndex, ParsedSolverValue::Integer(n)) => self.film = n as usize - 1,
-            (SolverField::FilmEntry, ParsedSolverValue::Film(entry)) => {
-                update_heat_row(&mut setup.solver.films, self.film, entry)
+            (SolverField::ExchangeIndex, ParsedSolverValue::Integer(n)) => {
+                self.exchange = n as usize - 1
+            }
+            (SolverField::ExchangeEntry, ParsedSolverValue::Exchange(entry)) => {
+                update_heat_row(&mut setup.solver.heat_exchanges, self.exchange, entry)
             }
             (SolverField::FluxIndex, ParsedSolverValue::Integer(n)) => self.flux = n as usize - 1,
             (SolverField::FluxEntry, ParsedSolverValue::Flux(entry)) => {
@@ -1495,8 +1505,8 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::HeatBeta => format_optional_real(settings.heat.beta),
         SolverField::InitialIndex
         | SolverField::InitialEntry
-        | SolverField::FilmIndex
-        | SolverField::FilmEntry
+        | SolverField::ExchangeIndex
+        | SolverField::ExchangeEntry
         | SolverField::FluxIndex
         | SolverField::FluxEntry
         | SolverField::FixedGroup
@@ -1675,10 +1685,11 @@ fn initial_text(row: &fem_core::InitialTemperature) -> String {
     format!("{}, {:e}", row.node_group, row.temperature)
 }
 
-fn film_text(row: &fem_core::HeatFilm) -> String {
+fn exchange_text(row: &fem_core::HeatExchange) -> String {
+    let prefix = row.kind.prefix();
     let kind = row
         .face
-        .map_or_else(|| "SF".to_owned(), |n| format!("F{n}"));
+        .map_or_else(|| format!("S{prefix}"), |n| format!("{prefix}{n}"));
     let mut text = format!(
         "{kind}, {}, {:e}, {:e}",
         row.target, row.coefficient, row.ambient
@@ -1695,18 +1706,22 @@ fn film_text(row: &fem_core::HeatFilm) -> String {
     text
 }
 
-fn parse_film(text: &str) -> Result<fem_core::HeatFilm, String> {
+fn parse_exchange(text: &str) -> Result<fem_core::HeatExchange, String> {
     let cols: Vec<_> = text.split(',').map(str::trim).collect();
     if !(4..=6).contains(&cols.len()) {
-        return Err("enter Fn/SF, target, h, ambient[, AMP1, AMP2]".into());
+        return Err("enter Fn/SF/Rn/SR, target, coefficient, ambient[, AMP1, AMP2]".into());
     }
-    let face = match cols[0].to_ascii_uppercase().as_bytes() {
-        b"SF" => None,
-        [b'F', n @ b'0'..=b'6'] => Some(n - b'0'),
-        _ => return Err("expected F0 through F6 or SF".into()),
+    use fem_core::HeatExchangeKind::{Film, Radiation};
+    let (kind, face) = match cols[0].to_ascii_uppercase().as_bytes() {
+        b"SF" => (Film, None),
+        b"SR" => (Radiation, None),
+        [b'F', n @ b'0'..=b'6'] => (Film, Some(n - b'0')),
+        [b'R', n @ b'0'..=b'6'] => (Radiation, Some(n - b'0')),
+        _ => return Err("expected F0-F6, SF, R0-R6 or SR".into()),
     };
     let amp = |i: usize| cols.get(i).filter(|s| !s.is_empty()).map(|s| s.to_string());
-    let row = fem_core::HeatFilm {
+    let row = fem_core::HeatExchange {
+        kind,
         face,
         target: cols[1].into(),
         coefficient: cols[2].parse().map_err(|_| "invalid coefficient")?,
@@ -1716,7 +1731,7 @@ fn parse_film(text: &str) -> Result<fem_core::HeatFilm, String> {
     };
     row.valid()
         .then_some(row)
-        .ok_or_else(|| "check target, nonnegative h, temperature and amplitudes".into())
+        .ok_or_else(|| "check target, nonnegative coefficient, temperature and amplitudes".into())
 }
 
 fn flux_text(flux: &fem_core::HeatFlux) -> String {

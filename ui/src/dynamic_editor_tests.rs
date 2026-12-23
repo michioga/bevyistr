@@ -298,7 +298,12 @@ fn heat_flux_widgets_add_remove_and_validate_rows() {
     );
 }
 
-pub(crate) fn edit_heat_films(app: &mut App) {
+pub(crate) fn edit_heat_exchanges(app: &mut App, radiation: bool) {
+    let (element, surface) = if radiation {
+        ("R1, BLOCK1, 6e-8, 100, HT", "SR, TOP, 3e-8, 15, , AIR")
+    } else {
+        ("F1, BLOCK1, 8, 100, HT", "SF, TOP, 4, 15, , AIR")
+    };
     use SolverField::*;
     attach(app);
     for (field, value) in [
@@ -306,10 +311,10 @@ pub(crate) fn edit_heat_films(app: &mut App) {
         (InitialEntry, "LOWER, 25"),
         (InitialIndex, "2"),
         (InitialEntry, "UPPER, 45"),
-        (FilmIndex, "1"),
-        (FilmEntry, "F1, BLOCK1, 8, 100, HT"),
-        (FilmIndex, "2"),
-        (FilmEntry, "SF, TOP, 4, 15, , AIR"),
+        (ExchangeIndex, "1"),
+        (ExchangeEntry, element),
+        (ExchangeIndex, "2"),
+        (ExchangeEntry, surface),
     ] {
         type_value(app, field, value);
         key(app, KeyCode::Enter);
@@ -326,17 +331,17 @@ fn thermal_rows_can_be_added_and_removed_without_losing_amp2() {
     setup.solver.analysis_type = AnalysisType::Heat;
     let mut app = App::new();
     app.insert_resource(setup);
-    edit_heat_films(&mut app);
+    edit_heat_exchanges(&mut app, false);
     let s = &app.world().resource::<AnalysisSetup>().solver;
     assert_eq!(s.initial_temperatures[1].temperature, 45.);
-    assert_eq!(s.films[1].ambient_amp.as_deref(), Some("AIR"));
-    assert_eq!(s.films[1].coefficient_amp, None);
-    for row in &s.films {
-        assert_eq!(&parse_film(&film_text(row)).unwrap(), row);
+    assert_eq!(s.heat_exchanges[1].ambient_amp.as_deref(), Some("AIR"));
+    assert_eq!(s.heat_exchanges[1].coefficient_amp, None);
+    for row in &s.heat_exchanges {
+        assert_eq!(&parse_exchange(&exchange_text(row)).unwrap(), row);
     }
     for (field, bad) in [
-        (SolverField::FilmEntry, "SF, TOP, -1, 10"),
-        (SolverField::FilmEntry, "F7, 1, 2, 3"),
+        (SolverField::ExchangeEntry, "SF, TOP, -1, 10"),
+        (SolverField::ExchangeEntry, "F7, 1, 2, 3"),
         (SolverField::InitialEntry, "UPPER, NaN"),
     ] {
         type_value(&mut app, field, bad);
@@ -344,11 +349,32 @@ fn thermal_rows_can_be_added_and_removed_without_losing_amp2() {
         assert!(app.world().resource::<SolverEditorState>().error.is_some());
         key(&mut app, KeyCode::Escape);
     }
-    for field in [SolverField::InitialEntry, SolverField::FilmEntry] {
+    for field in [SolverField::InitialEntry, SolverField::ExchangeEntry] {
         type_value(&mut app, field, "-");
         key(&mut app, KeyCode::Enter);
     }
     let s = &app.world().resource::<AnalysisSetup>().solver;
     assert_eq!(s.initial_temperatures.len(), 1);
-    assert_eq!(s.films.len(), 1);
+    assert_eq!(s.heat_exchanges.len(), 1);
+}
+
+#[test]
+fn radiation_editor_preserves_surface_and_optional_amplitudes() {
+    let mut setup = AnalysisSetup::default();
+    setup.solver.analysis_type = AnalysisType::Heat;
+    let mut app = App::new();
+    app.insert_resource(setup);
+    edit_heat_exchanges(&mut app, true);
+    let rows = &app.world().resource::<AnalysisSetup>().solver.heat_exchanges;
+    assert_eq!(rows[0].keyword(), "RADIATE");
+    assert_eq!(rows[1].keyword(), "SRADIATE");
+    for row in rows {
+        assert_eq!(&parse_exchange(&exchange_text(row)).unwrap(), row);
+    }
+    for bad in ["R7, 1, 1, 2", "SR, TOP, -1, 30", "SR, 1, 1, 2", "R1, 1, NaN, 30"] {
+        assert!(parse_exchange(bad).is_err(), "{bad}");
+    }
+    type_value(&mut app, SolverField::ExchangeEntry, "-");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.world().resource::<AnalysisSetup>().solver.heat_exchanges.len(), 1);
 }

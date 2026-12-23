@@ -770,7 +770,7 @@ pub struct SolverSettings {
     pub frequency: Option<FrequencyResponse>,
     pub heat: crate::HeatControl,
     pub initial_temperatures: Vec<crate::InitialTemperature>,
-    pub films: Vec<crate::HeatFilm>,
+    pub heat_exchanges: Vec<crate::HeatExchange>,
     pub heat_fluxes: Vec<crate::HeatFlux>,
     pub fixed_temperatures: Vec<FixedTemperature>,
     /// Lanczos eigenvalue controls, independent of linear/nonlinear iterations.
@@ -840,7 +840,7 @@ impl Default for SolverSettings {
             frequency: None,
             heat: Default::default(),
             initial_temperatures: Vec::new(),
-            films: Vec::new(),
+            heat_exchanges: Vec::new(),
             heat_fluxes: Vec::new(),
             fixed_temperatures: Vec::new(),
             nonlinear_steps: Vec::new(),

@@ -797,15 +797,15 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
             }
 
-            "INITIAL_CONDITION" | "FILM" | "SFILM" => {
+            "INITIAL_CONDITION" | "FILM" | "SFILM" | "RADIATE" | "SRADIATE" => {
                 let rows = card_rows(&lines[i + 1..]);
                 let solver = data.solver.get_or_insert_with(SolverSettings::default);
                 if header.name == "INITIAL_CONDITION" {
                     if let Ok(entries) = heat::initial(&header, &rows) {
                         solver.initial_temperatures.extend(entries);
                     }
-                } else if let Ok(entries) = heat::films(&header, &rows) {
-                    solver.films.extend(entries);
+                } else if let Ok(entries) = heat::exchanges(&header, &rows) {
+                    solver.heat_exchanges.extend(entries);
                 }
                 i += 1;
             }

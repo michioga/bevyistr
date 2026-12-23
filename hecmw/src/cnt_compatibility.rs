@@ -86,6 +86,8 @@ pub(super) fn audit(
                 | "INITIAL_CONDITION"
                 | "FILM"
                 | "SFILM"
+                | "RADIATE"
+                | "SRADIATE"
                 | "AMPLITUDE"
                 | "SOLUTION"
                 | "CONTACT"
@@ -241,7 +243,7 @@ pub(super) fn audit(
         && (!seen.contains("HEAT")
             || (!seen.contains("FIXTEMP")
                 && data.solver.as_ref().is_some_and(|s| {
-                    s.heat.increment == 0. && !s.films.iter().any(|f| f.coefficient > 0.)
+                    s.heat.increment == 0. && !s.heat_exchanges.iter().any(|f| f.coefficient > 0.)
                 })))
     {
         let (index, line) = lines
@@ -254,7 +256,7 @@ pub(super) fn audit(
             source: "CNT".into(),
             line: index + 1,
             keyword: line.trim().into(),
-            message: "HEAT requires !HEAT and steady conduction requires !FIXTEMP or positive film conductance".into(),
+            message: "HEAT requires !HEAT and steady conduction requires !FIXTEMP or a positive film or radiation coefficient".into(),
         });
     }
     if data
@@ -307,6 +309,8 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 | "INITIAL_CONDITION"
                 | "FILM"
                 | "SFILM"
+                | "RADIATE"
+                | "SRADIATE"
                 | "AMPLITUDE"
                 | "FIXTEMP"
                 | "SOLVER"
@@ -374,11 +378,11 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
-        "HEAT" | "CFLUX" | "DFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM" if !heat => {
+        "HEAT" | "CFLUX" | "DFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM" | "RADIATE" | "SRADIATE" if !heat => {
             Some("Requires SOLUTION TYPE=HEAT")
         }
         "INITIAL_CONDITION" => super::heat::initial(h, body).err(),
-        "FILM" | "SFILM" => super::heat::films(h, body).err(),
+        "FILM" | "SFILM" | "RADIATE" | "SRADIATE" => super::heat::exchanges(h, body).err(),
         "HEAT" => super::heat::control(h, body).err(),
         "CFLUX" | "DFLUX" => super::heat::fluxes(h, body).err(),
         "FIXTEMP" => (!heat || super::fixed_temperatures(body).is_none()).then(|| {

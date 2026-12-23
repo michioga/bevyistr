@@ -195,6 +195,8 @@ impl ContactType {
 
 #[derive(Debug, Clone, Default)]
 pub struct FemMesh {
+    /// Explicit HEC-MW !ZERO. None leaves the reference to FrontISTR.
+    pub absolute_zero: Option<f64>,
     pub nodes: Vec<FemNode>,
 
     // Native mesh coordinates for export and pose edits. The viewport uses Vec3.

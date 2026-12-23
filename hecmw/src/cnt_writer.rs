@@ -85,9 +85,9 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                 "INITIAL_CONDITION requires named node groups and finite temperatures".into(),
             );
         }
-        for film in &setup.solver.films {
-            if !film.valid()
-                || [&film.coefficient_amp, &film.ambient_amp]
+        for exchange in &setup.solver.heat_exchanges {
+            if !exchange.valid()
+                || [&exchange.coefficient_amp, &exchange.ambient_amp]
                     .into_iter()
                     .flatten()
                     .any(|amp| {
@@ -98,14 +98,14 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                     })
             {
                 blockers.push(format!(
-                    "Invalid film condition or unknown AMP1/AMP2 on {}",
-                    film.target
+                    "Invalid {} condition or unknown AMP1/AMP2 on {}",
+                    exchange.keyword(), exchange.target
                 ));
             }
         }
         if (fixed.is_empty()
             && heat.increment == 0.
-            && !setup.solver.films.iter().any(|f| f.coefficient > 0.))
+            && !setup.solver.heat_exchanges.iter().any(|f| f.coefficient > 0.))
             || fixed.iter().any(|bc| {
                 !bc.temperature.is_finite()
                     || bc.node_group.trim().is_empty()
@@ -139,7 +139,7 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         }
     } else if !fixed.is_empty()
         || !setup.solver.heat_fluxes.is_empty()
-        || !setup.solver.films.is_empty()
+        || !setup.solver.heat_exchanges.is_empty()
         || !setup.solver.initial_temperatures.is_empty()
         || setup.solver.heat != Default::default()
         || setup.materials.iter().any(|m| m.thermal.is_some())
@@ -664,8 +664,8 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
         }
     }
     let mut prev = None;
-    for row in &solver.films {
-        let card = if row.face.is_some() { "FILM" } else { "SFILM" };
+    for row in &solver.heat_exchanges {
+        let card = row.keyword();
         let key = (card, &row.coefficient_amp, &row.ambient_amp);
         if prev != Some(key) {
             write!(o, "!{card}").unwrap();
@@ -680,7 +680,7 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
         }
         write!(o, " {}, ", row.target).unwrap();
         if let Some(n) = row.face {
-            write!(o, "F{n}, ").unwrap();
+            write!(o, "{}{n}, ", row.kind.prefix()).unwrap();
         }
         writeln!(o, "{:e}, {:e}", row.coefficient, row.ambient).unwrap();
     }

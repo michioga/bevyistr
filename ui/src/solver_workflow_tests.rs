@@ -2461,8 +2461,20 @@ fn installed_transient_heat_fluxes() {
 #[test]
 #[ignore = "Requires installed FrontISTR"]
 fn installed_heat_films() {
+    check_heat_exchange("heat_film", false);
+}
+
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_heat_radiation() {
+    check_heat_exchange("heat_radiation", true);
+}
+
+fn check_heat_exchange(fixture: &str, radiation: bool) {
     use std::fs;
-    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hecmw/tests/fixtures/heat_film");
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hecmw/tests/fixtures")
+        .join(fixture);
     for edit in [false, true] {
         let baseline = tempfile::tempdir().unwrap();
         let output = tempfile::tempdir().unwrap();
@@ -2476,7 +2488,9 @@ fn installed_heat_films() {
                 .replace("LOWER,30", "LOWER,25")
                 .replace("UPPER,40", "UPPER,45")
                 .replace("F1,5,120", "F1,8,100")
-                .replace("TOP,2,10", "TOP,4,15");
+                .replace("TOP,2,10", "TOP,4,15")
+                .replace("R1,4e-8,120", "R1,6e-8,100")
+                .replace("TOP,2e-8,10", "TOP,3e-8,15");
         }
         fs::write(baseline.path().join("block.cnt"), control).unwrap();
         let direct = std::process::Command::new(
@@ -2497,7 +2511,7 @@ fn installed_heat_films() {
             installed_run(SolverLaunchMode::Direct),
         );
         if edit {
-            crate::solver_editor::dynamic_tests::edit_heat_films(&mut app);
+            crate::solver_editor::dynamic_tests::edit_heat_exchanges(&mut app, radiation);
         }
         let before = app.world().resource::<AnalysisSetup>().clone();
         assert!(
@@ -2515,6 +2529,7 @@ fn installed_heat_films() {
         );
         let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
         assert!(msh.import_issues.is_empty());
+        assert_eq!(msh.mesh.absolute_zero, radiation.then_some(-273.16));
         assert_eq!(msh.materials, before.materials);
         assert_eq!(msh.mesh.surface_sets[0].name, "TOP");
         let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
@@ -2525,7 +2540,7 @@ fn installed_heat_films() {
             solver.initial_temperatures,
             before.solver.initial_temperatures
         );
-        assert_eq!(solver.films, before.solver.films);
+        assert_eq!(solver.heat_exchanges, before.solver.heat_exchanges);
         wait_until(&mut app, 60, |world| {
             let run = world.resource::<FrontistrRunState>();
             let status = &world.resource::<SolveResultsState>().status;

@@ -175,15 +175,18 @@ fn films_and_initial_temperatures_round_trip() {
         again.solver.initial_temperatures,
         s.solver.initial_temperatures
     );
-    assert_eq!(again.solver.films, s.solver.films);
+    assert_eq!(again.solver.heat_exchanges, s.solver.heat_exchanges);
     assert_eq!(again.amplitudes, s.amplitudes);
     assert_eq!(after.meshes[0].surface_sets[0].name, "TOP");
     assert_eq!(
         after.meshes[0].surface_sets[0].surfaces,
         m.meshes[0].surface_sets[0].surfaces
     );
-    assert_eq!(again.solver.films[0].face, Some(1));
-    assert_eq!(again.solver.films[1].ambient_amp.as_deref(), Some("AIR"));
+    assert_eq!(again.solver.heat_exchanges[0].face, Some(1));
+    assert_eq!(
+        again.solver.heat_exchanges[1].ambient_amp.as_deref(),
+        Some("AIR")
+    );
     assert_eq!(again.solver.initial_temperatures[0].temperature, 30.);
 }
 
@@ -229,5 +232,59 @@ fn steady_convection_can_supply_the_temperature_reference() {
         "{:?}",
         s.import_issues
     );
-    assert_eq!(s.solver.films[0].face, Some(0));
+    assert_eq!(s.solver.heat_exchanges[0].face, Some(0));
+}
+
+const RAD_MESH: &str = include_str!("fixtures/heat_radiation/block.msh");
+const RAD_CNT: &str = include_str!("fixtures/heat_radiation/block.cnt");
+
+#[test]
+fn mixed_radiation_and_convection_keep_order_faces_and_absolute_zero() {
+    for zero in [Some(-273.16), Some(0.0), None] {
+        let mesh = RAD_MESH.replace("\r\n", "\n").replace(
+            "!ZERO\n-273.16\n",
+            &zero.map_or_else(String::new, |z| format!("!ZERO\n{z}\n")),
+        );
+        let control = RAD_CNT
+            .replace("BLOCK1,R1", "1,R0")
+            .replace("!SRADIATE", "!FILM,AMP1=HT\nBLOCK1,F3,2,10\n!SRADIATE");
+        let (m, s) = project(&mesh, &control);
+        let out = tempfile::tempdir().unwrap();
+        write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+        let (after, again) = read(out.path());
+        assert!(again.import_issues.is_empty(), "{:?}", again.import_issues);
+        assert_eq!(after.meshes[0].absolute_zero, zero);
+        let rows = &again.solver.heat_exchanges;
+        assert_eq!(rows, &s.solver.heat_exchanges);
+        assert_eq!(
+            rows.iter().map(|r| r.keyword()).collect::<Vec<_>>(),
+            ["RADIATE", "FILM", "SRADIATE"]
+        );
+        assert_eq!(rows[0].face, Some(0));
+        assert_eq!(rows[2].ambient_amp.as_deref(), Some("AIR"));
+    }
+}
+
+#[test]
+fn radiation_validates_targets_coefficients_and_references() {
+    let (m, s) = project(RAD_MESH, &RAD_CNT.replace("0.1,0.4", "0.0"));
+    assert!(!validate_frontistr_project(&m, &s).has_errors());
+    for (a, b) in [
+        ("R1", "F1"),
+        ("R1", "R7"),
+        ("4e-8", "-1"),
+        ("2e-8", "inf"),
+        ("TOP,2", "UNKNOWN,2"),
+        ("BLOCK1,R1", "TOP,R1"),
+        ("AMP1=HT", "AMP1=UNKNOWN"),
+        ("AMP2=AIR", "AMP2=UNKNOWN"),
+        ("TYPE=HEAT", "TYPE=STATIC"),
+    ] {
+        let (m, s) = project(RAD_MESH, &RAD_CNT.replace(a, b));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{b}");
+    }
+    for bad in ["NaN", "1\n2", "0\n!ZERO\n1", ""] {
+        let (m, s) = project(&RAD_MESH.replace("-273.16", bad), RAD_CNT);
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{bad}");
+    }
 }
