@@ -297,3 +297,58 @@ fn heat_flux_widgets_add_remove_and_validate_rows() {
         2
     );
 }
+
+pub(crate) fn edit_heat_films(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (InitialIndex, "1"),
+        (InitialEntry, "LOWER, 25"),
+        (InitialIndex, "2"),
+        (InitialEntry, "UPPER, 45"),
+        (FilmIndex, "1"),
+        (FilmEntry, "F1, BLOCK1, 8, 100, HT"),
+        (FilmIndex, "2"),
+        (FilmEntry, "SF, TOP, 4, 15, , AIR"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<SolverEditorState>().error.is_none(),
+            "{field:?}"
+        );
+    }
+}
+
+#[test]
+fn thermal_rows_can_be_added_and_removed_without_losing_amp2() {
+    let mut setup = AnalysisSetup::default();
+    setup.solver.analysis_type = AnalysisType::Heat;
+    let mut app = App::new();
+    app.insert_resource(setup);
+    edit_heat_films(&mut app);
+    let s = &app.world().resource::<AnalysisSetup>().solver;
+    assert_eq!(s.initial_temperatures[1].temperature, 45.);
+    assert_eq!(s.films[1].ambient_amp.as_deref(), Some("AIR"));
+    assert_eq!(s.films[1].coefficient_amp, None);
+    for row in &s.films {
+        assert_eq!(&parse_film(&film_text(row)).unwrap(), row);
+    }
+    for (field, bad) in [
+        (SolverField::FilmEntry, "SF, TOP, -1, 10"),
+        (SolverField::FilmEntry, "F7, 1, 2, 3"),
+        (SolverField::InitialEntry, "UPPER, NaN"),
+    ] {
+        type_value(&mut app, field, bad);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<SolverEditorState>().error.is_some());
+        key(&mut app, KeyCode::Escape);
+    }
+    for field in [SolverField::InitialEntry, SolverField::FilmEntry] {
+        type_value(&mut app, field, "-");
+        key(&mut app, KeyCode::Enter);
+    }
+    let s = &app.world().resource::<AnalysisSetup>().solver;
+    assert_eq!(s.initial_temperatures.len(), 1);
+    assert_eq!(s.films.len(), 1);
+}

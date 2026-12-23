@@ -38,6 +38,9 @@ INCLUDE = "External mesh includes cannot be regenerated"
 "HEAT" = ["BETA"]
 "CFLUX" = ["AMP"]
 "DFLUX" = ["AMP"]
+"INITIAL_CONDITION" = ["TYPE"]
+"FILM" = ["AMP1", "AMP2"]
+"SFILM" = ["AMP1", "AMP2"]
 "HYPERELASTIC" = ["TYPE"]
 "ITEM=1" = []
 "ITEM=2" = []
@@ -70,7 +73,6 @@ NONLINEAR_SOLVER = "Nonlinear solver controls cannot be regenerated"
 ELEMOPT = "Element options cannot be regenerated"
 CONTACT_INTERFERENCE = "Contact interference is not preserved"
 ISTEP = "ISTEP cannot be regenerated as STEP"
-FILM = "Film heat transfer is not preserved"
 REFTEMP = "Reference temperature is not preserved"
 
 # Other known CNT cards. Keep the diagnosis specific even before editing support.
@@ -92,14 +94,12 @@ EXPANSION_COEF = "Thermal expansion coefficients are not preserved"
 EXPANSION_COEFF = "Thermal expansion coefficients are not preserved"
 FACCELERATION = "Frequency acceleration is not preserved"
 FRICTION = "Friction cards cannot be regenerated"
-INITIAL_CONDITION = "Initial condition cards cannot be regenerated"
 INTERACTION_PROPERTY = "Interaction properties cannot be regenerated"
 MODAL_DAMPING = "Modal damping cannot be regenerated"
 ORIENTATION = "Local orientations are not preserved"
 OUTPUT_SSTYPE = "Stress and strain output type is not preserved"
 PENALTY = "Penalty settings are not preserved"
 RADIATE = "Radiation conditions cannot be regenerated"
-SFILM = "Surface film conditions cannot be regenerated"
 SFLUX = "Surface flux cannot be regenerated"
 SPRING = "Spring cards cannot be regenerated"
 SPRING_A = "Axial springs cannot be regenerated"

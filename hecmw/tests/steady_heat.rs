@@ -159,3 +159,75 @@ fn transient_flux_round_trip_and_invalid_targets() {
         assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
     }
 }
+
+const FILM_MESH: &str = include_str!("fixtures/heat_film/block.msh");
+const FILM_CNT: &str = include_str!("fixtures/heat_film/block.cnt");
+
+#[test]
+fn films_and_initial_temperatures_round_trip() {
+    let (m, s) = project(FILM_MESH, FILM_CNT);
+    assert!(s.import_issues.is_empty(), "{:?}", s.import_issues);
+    let out = tempfile::tempdir().unwrap();
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let (after, again) = read(out.path());
+    assert!(again.import_issues.is_empty(), "{:?}", again.import_issues);
+    assert_eq!(
+        again.solver.initial_temperatures,
+        s.solver.initial_temperatures
+    );
+    assert_eq!(again.solver.films, s.solver.films);
+    assert_eq!(again.amplitudes, s.amplitudes);
+    assert_eq!(after.meshes[0].surface_sets[0].name, "TOP");
+    assert_eq!(
+        after.meshes[0].surface_sets[0].surfaces,
+        m.meshes[0].surface_sets[0].surfaces
+    );
+    assert_eq!(again.solver.films[0].face, Some(1));
+    assert_eq!(again.solver.films[1].ambient_amp.as_deref(), Some("AIR"));
+    assert_eq!(again.solver.initial_temperatures[0].temperature, 30.);
+}
+
+#[test]
+fn invalid_thermal_conditions_cannot_be_published() {
+    for (a, b) in [
+        ("TYPE=TEMPERATURE", "TYPE=VELOCITY"),
+        ("LOWER,30", "UNKNOWN,30"),
+        ("LOWER,30", "LOWER,NaN"),
+        ("UPPER,40", "UPPER,40,2"),
+        ("F1,5", "F7,5"),
+        ("F1,5", "F1,-1"),
+        ("TOP,2,10", "TOP,2,NaN"),
+        ("TOP,2,10", "TOP,2,10,0"),
+        ("TOP,2,10", "BLOCK1,2,10"),
+        ("BLOCK1,F1", "TOP,F1"),
+        ("AMP1=HT", "AMP1=UNKNOWN"),
+        ("AMP2=AIR", "AMP2=NONE"),
+        ("AMP2=AIR", "AMP2=AIR,AMP2=HT"),
+        ("AMP1=HT", "AMP=HT"),
+    ] {
+        let (m, s) = project(FILM_MESH, &FILM_CNT.replace(a, b));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{b}");
+    }
+    let (m, s) = project(
+        &FILM_MESH
+            .replace("\r\n", "\n")
+            .replace("1,2\n!END", "1,7\n!END"),
+        FILM_CNT,
+    );
+    assert!(validate_frontistr_project(&m, &s).has_errors());
+}
+
+#[test]
+fn steady_convection_can_supply_the_temperature_reference() {
+    let control = FILM_CNT
+        .replace("\r\n", "\n")
+        .replace("0.1,0.4", "0.0")
+        .replace("BLOCK1,F1", "1,F0");
+    let (m, s) = project(FILM_MESH, &control);
+    assert!(
+        !validate_frontistr_project(&m, &s).has_errors(),
+        "{:?}",
+        s.import_issues
+    );
+    assert_eq!(s.solver.films[0].face, Some(0));
+}

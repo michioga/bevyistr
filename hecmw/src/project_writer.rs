@@ -889,6 +889,7 @@ fn validate_analysis_setup(
 
     if setup.boundary_conditions.is_empty()
         && setup.solver.fixed_temperatures.is_empty()
+        && setup.solver.films.is_empty()
         && setup.solver.heat.increment == 0.
     {
         report.warning("Setup", "no boundary conditions are defined");
@@ -933,33 +934,38 @@ fn validate_heat_targets(
             );
         }
     }
-    let elements = std::cell::OnceCell::new();
-    for flux in &s.heat_fluxes {
-        let target = &flux.target;
-        if flux.kind == HeatFluxKind::Node {
-            if !node_ok(target) {
-                report.error("CFLUX", format!("Invalid node or group {target}"));
-            }
-            continue;
+    for row in &s.initial_temperatures {
+        if !node_ok(&row.node_group) {
+            report.error(
+                "INITIAL_CONDITION",
+                format!("Invalid temperature group {}", row.node_group),
+            );
         }
-        let valid = |el: &fem_core::FemElement| {
-            let faces = match el.element_type {
-                ElementType::Tet4 | ElementType::Tet10 => 4,
-                ElementType::Prism6 | ElementType::Prism15 => 5,
-                ElementType::Hex8 | ElementType::Hex20 => 6,
-                ElementType::Tri3 | ElementType::Tri6 => 3,
-                ElementType::Quad4 | ElementType::Quad8 => 4,
-                _ => return false,
-            };
-            !matches!(flux.kind,HeatFluxKind::Face(n) if n>faces)
-        };
-        let lookup = elements.get_or_init(|| {
+    }
+    let elements = std::cell::OnceCell::new();
+    let by_id = || {
+        elements.get_or_init(|| {
             mesh.elements
                 .iter()
                 .map(|el| (el.id, el))
                 .collect::<std::collections::HashMap<_, _>>()
-        });
-        let ok = if let Ok(id) = target.parse::<u32>() {
+        })
+    };
+    let valid_face = |el: &fem_core::FemElement, face: u32| {
+        let faces = match el.element_type {
+            ElementType::Tet4 | ElementType::Tet10 => 4,
+            ElementType::Prism6 | ElementType::Prism15 => 5,
+            ElementType::Hex8 | ElementType::Hex20 => 6,
+            ElementType::Tri3 | ElementType::Tri6 => 3,
+            ElementType::Quad4 | ElementType::Quad8 => 4,
+            _ => return false,
+        };
+        face <= faces
+    };
+    let element_ok = |target: &str, face: u32| {
+        let lookup = by_id();
+        let valid = |el: &fem_core::FemElement| valid_face(el, face);
+        if let Ok(id) = target.parse::<u32>() {
             lookup
                 .get(&fem_core::ElementId(id))
                 .copied()
@@ -978,15 +984,59 @@ fn validate_heat_targets(
                         .iter()
                         .all(|id| lookup.get(id).copied().is_some_and(valid))
             }) && sets.next().is_none()
-        };
-        if !ok {
-            report.error(
-                "DFLUX",
-                format!(
-                    "Invalid element, group or face for {target} ({:?})",
-                    flux.kind
-                ),
-            );
+        }
+    };
+    for flux in &s.heat_fluxes {
+        let target = &flux.target;
+        if flux.kind == HeatFluxKind::Node {
+            if !node_ok(target) {
+                report.error("CFLUX", format!("Invalid node or group {target}"));
+            }
+        } else {
+            let face = match flux.kind {
+                HeatFluxKind::Face(n) => n as u32,
+                _ => 0,
+            };
+            if !element_ok(target, face) {
+                report.error(
+                    "DFLUX",
+                    format!(
+                        "Invalid element, group or face for {target} ({:?})",
+                        flux.kind
+                    ),
+                );
+            }
+        }
+    }
+    for film in &s.films {
+        let target = &film.target;
+        if let Some(n) = film.face {
+            if !element_ok(target, n as u32) {
+                report.error(
+                    "FILM",
+                    format!("Invalid element or group {target} for F{n}"),
+                );
+            }
+        } else {
+            let mut sets = mesh
+                .surface_sets
+                .iter()
+                .filter(|g| g.name.eq_ignore_ascii_case(target));
+            let ok = sets.next().is_some_and(|set| {
+                !set.surfaces.is_empty()
+                    && set.surfaces.iter().all(|r| {
+                        r.local_face.0 > 0
+                            && by_id()
+                                .get(&r.element)
+                                .is_some_and(|el| valid_face(el, r.local_face.0))
+                    })
+            }) && sets.next().is_none();
+            if !ok {
+                report.error(
+                    "SFILM",
+                    format!("Invalid surface group or local face in {target}"),
+                );
+            }
         }
     }
 }

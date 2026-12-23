@@ -50,16 +50,51 @@ pub struct HeatFlux {
 
 impl HeatFlux {
     pub fn valid(&self) -> bool {
-        let name = |s: &str| {
-            !s.is_empty()
-                && s.len() <= 63
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-                && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        };
-        (name(&self.target) || self.target.parse::<i32>().is_ok_and(|n| n > 0))
+        (group_name(&self.target) || self.target.parse::<i32>().is_ok_and(|n| n > 0))
             && self.value.is_finite()
             && !matches!(self.kind, HeatFluxKind::Face(7..))
-            && self.amplitude.as_deref().is_none_or(name)
+            && self.amplitude.as_deref().is_none_or(group_name)
+    }
+}
+
+fn group_name(s: &str) -> bool {
+    s.len() <= 63
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InitialTemperature {
+    pub node_group: String,
+    pub temperature: f64,
+}
+impl InitialTemperature {
+    pub fn valid(&self) -> bool {
+        group_name(&self.node_group) && self.temperature.is_finite()
+    }
+}
+
+/// None selects a named SGROUP (!SFILM). Some(n) selects local face Fn
+/// of an element or EGROUP (!FILM). Keep F0 distinct on export.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeatFilm {
+    pub target: String,
+    pub face: Option<u8>,
+    pub coefficient: f64,
+    pub ambient: f64,
+    pub coefficient_amp: Option<String>,
+    pub ambient_amp: Option<String>,
+}
+impl HeatFilm {
+    pub fn valid(&self) -> bool {
+        (group_name(&self.target)
+            || (self.face.is_some() && self.target.parse::<i32>().is_ok_and(|id| id > 0)))
+            && self.face.is_none_or(|n| n <= 6)
+            && self.coefficient.is_finite()
+            && self.coefficient >= 0.
+            && self.ambient.is_finite()
+            && self.coefficient_amp.as_deref().is_none_or(group_name)
+            && self.ambient_amp.as_deref().is_none_or(group_name)
     }
 }

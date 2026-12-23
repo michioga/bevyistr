@@ -199,13 +199,15 @@ pub(crate) fn update_analysis_setup_stats_text(
             )
         } else if setup.solver.analysis_type == fem_core::AnalysisType::Heat {
             format!(
-                "{} | FIXTEMP {}  Fluxes {}  Materials {}  Sections {}",
+                "{} | Initial {}  FIXTEMP {}  Films {}  Fluxes {}  Materials {}  Sections {}",
                 if setup.solver.heat.increment > 0. {
                     "Transient heat"
                 } else {
                     "Steady heat"
                 },
+                setup.solver.initial_temperatures.len(),
                 setup.solver.fixed_temperatures.len(),
+                setup.solver.films.len(),
                 setup.solver.heat_fluxes.len(),
                 setup.materials.len(),
                 setup.sections.len()

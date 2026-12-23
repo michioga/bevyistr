@@ -83,6 +83,9 @@ pub(super) fn audit(
                 | "HEAT"
                 | "CFLUX"
                 | "DFLUX"
+                | "INITIAL_CONDITION"
+                | "FILM"
+                | "SFILM"
                 | "AMPLITUDE"
                 | "SOLUTION"
                 | "CONTACT"
@@ -120,6 +123,7 @@ pub(super) fn audit(
                 | "SOLVER"
                 | "HEAT"
                 | "FIXTEMP"
+                | "INITIAL_CONDITION"
                 | "STATIC"
                 | "EIGEN"
                 | "VERSION"
@@ -235,7 +239,10 @@ pub(super) fn audit(
         .as_ref()
         .is_some_and(|s| s.analysis_type == AnalysisType::Heat)
         && (!seen.contains("HEAT")
-            || (!seen.contains("FIXTEMP") && data.solver.as_ref().unwrap().heat.increment == 0.))
+            || (!seen.contains("FIXTEMP")
+                && data.solver.as_ref().is_some_and(|s| {
+                    s.heat.increment == 0. && !s.films.iter().any(|f| f.coefficient > 0.)
+                })))
     {
         let (index, line) = lines
             .iter()
@@ -247,7 +254,7 @@ pub(super) fn audit(
             source: "CNT".into(),
             line: index + 1,
             keyword: line.trim().into(),
-            message: "HEAT requires !HEAT and steady conduction requires !FIXTEMP".into(),
+            message: "HEAT requires !HEAT and steady conduction requires !FIXTEMP or positive film conductance".into(),
         });
     }
     if data
@@ -297,6 +304,9 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 | "HEAT"
                 | "CFLUX"
                 | "DFLUX"
+                | "INITIAL_CONDITION"
+                | "FILM"
+                | "SFILM"
                 | "AMPLITUDE"
                 | "FIXTEMP"
                 | "SOLVER"
@@ -364,7 +374,11 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
-        "HEAT" | "CFLUX" | "DFLUX" if !heat => Some("Requires SOLUTION TYPE=HEAT"),
+        "HEAT" | "CFLUX" | "DFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM" if !heat => {
+            Some("Requires SOLUTION TYPE=HEAT")
+        }
+        "INITIAL_CONDITION" => super::heat::initial(h, body).err(),
+        "FILM" | "SFILM" => super::heat::films(h, body).err(),
         "HEAT" => super::heat::control(h, body).err(),
         "CFLUX" | "DFLUX" => super::heat::fluxes(h, body).err(),
         "FIXTEMP" => (!heat || super::fixed_temperatures(body).is_none()).then(|| {

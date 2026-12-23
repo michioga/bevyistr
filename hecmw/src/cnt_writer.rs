@@ -80,7 +80,32 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                 ));
             }
         }
-        if (fixed.is_empty() && heat.increment == 0.)
+        if setup.solver.initial_temperatures.iter().any(|v| !v.valid()) {
+            blockers.push(
+                "INITIAL_CONDITION requires named node groups and finite temperatures".into(),
+            );
+        }
+        for film in &setup.solver.films {
+            if !film.valid()
+                || [&film.coefficient_amp, &film.ambient_amp]
+                    .into_iter()
+                    .flatten()
+                    .any(|amp| {
+                        !setup
+                            .amplitudes
+                            .iter()
+                            .any(|t| t.name.eq_ignore_ascii_case(amp))
+                    })
+            {
+                blockers.push(format!(
+                    "Invalid film condition or unknown AMP1/AMP2 on {}",
+                    film.target
+                ));
+            }
+        }
+        if (fixed.is_empty()
+            && heat.increment == 0.
+            && !setup.solver.films.iter().any(|f| f.coefficient > 0.))
             || fixed.iter().any(|bc| {
                 !bc.temperature.is_finite()
                     || bc.node_group.trim().is_empty()
@@ -114,11 +139,13 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         }
     } else if !fixed.is_empty()
         || !setup.solver.heat_fluxes.is_empty()
+        || !setup.solver.films.is_empty()
+        || !setup.solver.initial_temperatures.is_empty()
         || setup.solver.heat != Default::default()
         || setup.materials.iter().any(|m| m.thermal.is_some())
     {
         blockers
-            .push("Thermal properties, heat fluxes and FIXTEMP require SOLUTION TYPE=HEAT".into());
+            .push("Thermal properties and thermal conditions require SOLUTION TYPE=HEAT".into());
     }
     if let Err(reason) = crate::msh_writer::validate_amplitudes(setup) {
         blockers.push(reason);
@@ -630,6 +657,33 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
     ];
     let row = fields.map(Option::unwrap_or_default).join(",");
     writeln!(o, "\n {}", row.trim_end_matches(',')).unwrap();
+    if !solver.initial_temperatures.is_empty() {
+        writeln!(o, "!INITIAL_CONDITION, TYPE=TEMPERATURE").unwrap();
+        for row in &solver.initial_temperatures {
+            writeln!(o, " {}, {:e}", row.node_group, row.temperature).unwrap();
+        }
+    }
+    let mut prev = None;
+    for row in &solver.films {
+        let card = if row.face.is_some() { "FILM" } else { "SFILM" };
+        let key = (card, &row.coefficient_amp, &row.ambient_amp);
+        if prev != Some(key) {
+            write!(o, "!{card}").unwrap();
+            if let Some(a) = key.1 {
+                write!(o, ", AMP1={a}").unwrap();
+            }
+            if let Some(a) = key.2 {
+                write!(o, ", AMP2={a}").unwrap();
+            }
+            writeln!(o).unwrap();
+            prev = Some(key);
+        }
+        write!(o, " {}, ", row.target).unwrap();
+        if let Some(n) = row.face {
+            write!(o, "F{n}, ").unwrap();
+        }
+        writeln!(o, "{:e}, {:e}", row.coefficient, row.ambient).unwrap();
+    }
     if !solver.fixed_temperatures.is_empty() {
         writeln!(o, "!FIXTEMP").unwrap();
         for bc in &solver.fixed_temperatures {

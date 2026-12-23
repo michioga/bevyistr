@@ -2457,3 +2457,132 @@ fn installed_transient_heat_fluxes() {
         );
     }
 }
+
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_heat_films() {
+    use std::fs;
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hecmw/tests/fixtures/heat_film");
+    for edit in [false, true] {
+        let baseline = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let out = output.path();
+        for name in ["block.msh", "hecmw_ctrl.dat"] {
+            fs::copy(input.join(name), baseline.path().join(name)).unwrap();
+        }
+        let mut control = fs::read_to_string(input.join("block.cnt")).unwrap();
+        if edit {
+            control = control
+                .replace("LOWER,30", "LOWER,25")
+                .replace("UPPER,40", "UPPER,45")
+                .replace("F1,5,120", "F1,8,100")
+                .replace("TOP,2,10", "TOP,4,15");
+        }
+        fs::write(baseline.path().join("block.cnt"), control).unwrap();
+        let direct = std::process::Command::new(
+            std::env::var_os("FRONTISTR_EXECUTABLE").unwrap_or_else(|| "fistr1".into()),
+        )
+        .args(["-t", "1"])
+        .current_dir(baseline.path())
+        .output()
+        .unwrap();
+        assert!(
+            direct.status.success()
+                && String::from_utf8_lossy(&direct.stdout).contains("FrontISTR Completed")
+        );
+        let (mut app, button, _) = load_workflow_project(
+            &input,
+            out,
+            "block",
+            installed_run(SolverLaunchMode::Direct),
+        );
+        if edit {
+            crate::solver_editor::dynamic_tests::edit_heat_films(&mut app);
+        }
+        let before = app.world().resource::<AnalysisSetup>().clone();
+        assert!(
+            before.import_issues.is_empty(),
+            "{:?}",
+            before.import_issues
+        );
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(
+            run.is_running() && run.original_directory.is_none(),
+            "{} {}",
+            run.status_label(),
+            run.log_label()
+        );
+        let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
+        assert!(msh.import_issues.is_empty());
+        assert_eq!(msh.materials, before.materials);
+        assert_eq!(msh.mesh.surface_sets[0].name, "TOP");
+        let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
+        assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
+        assert_eq!(cnt.amplitudes, before.amplitudes);
+        let solver = cnt.solver.unwrap();
+        assert_eq!(
+            solver.initial_temperatures,
+            before.solver.initial_temperatures
+        );
+        assert_eq!(solver.films, before.solver.films);
+        wait_until(&mut app, 60, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            let status = &world.resource::<SolveResultsState>().status;
+            assert!(
+                run.is_running()
+                    || (run.completed_results().is_some() && !status.starts_with("Could not")),
+                "{status} {}",
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.len(), 5);
+        let mut worst = 0.0_f64;
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.step, i as u32);
+            assert!((frame.time - i as f32 * 0.1).abs() < 1e-6);
+            let Some(ResultField::NodeScalar { values, .. }) = frame
+                .fields
+                .iter()
+                .find(|f| f.name().eq_ignore_ascii_case("TEMPERATURE"))
+            else {
+                panic!("missing temperature")
+            };
+            assert_eq!(values.len(), 8);
+            let read = |dir: &Path| {
+                let text = fs::read_to_string(dir.join(format!("block.res.0.{i}"))).unwrap();
+                let mut tokens = text.split_once("TEMPERATURE").unwrap().1.split_whitespace();
+                let mut map = std::collections::HashMap::new();
+                while let Some(id) = tokens.next() {
+                    let t = tokens.next().unwrap().parse::<f64>().unwrap();
+                    assert!(map.insert(id.parse::<u32>().unwrap(), t).is_none());
+                }
+                assert_eq!(map.len(), 8);
+                map
+            };
+            let a = read(baseline.path());
+            let b = read(out);
+            for (node, &loaded) in msh.mesh.nodes.iter().zip(values.iter()) {
+                let id = node.id.0;
+                let err = (a[&id] - b[&id]).abs();
+                assert!(err < 1e-8, "step {i} node {id} error {err}");
+                worst = worst.max(err);
+                assert_eq!(loaded, b[&id] as f32);
+                if i == 0 {
+                    assert_eq!(
+                        loaded,
+                        solver.initial_temperatures[usize::from(id > 4)].temperature as f32
+                    );
+                }
+            }
+            if i == 4 {
+                println!(
+                    "edited={edit} frames=5 nodes=8 final temperatures={} / {} max error={worst:e}",
+                    b[&1], b[&5]
+                );
+            }
+        }
+    }
+}
