@@ -275,7 +275,7 @@ fn heat_flux_widgets_add_remove_and_validate_rows() {
     let s = &app.world().resource::<AnalysisSetup>().solver;
     assert_eq!(s.heat_fluxes.len(), 3);
     assert_eq!(s.heat_fluxes[2].value, -10.);
-    assert_eq!(s.heat.duration, Some(0.2));
+    assert_eq!(s.heat.rows[0].duration, Some(0.2));
     for (field, bad) in [
         (SolverField::FluxEntry, "S7,1,10"),
         (SolverField::HeatBeta, "1.1"),
@@ -377,4 +377,71 @@ fn radiation_editor_preserves_surface_and_optional_amplitudes() {
     type_value(&mut app, SolverField::ExchangeEntry, "-");
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.world().resource::<AnalysisSetup>().solver.heat_exchanges.len(), 1);
+}
+
+pub(crate) fn edit_heat_intervals(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (HeatRowIndex, "2"),
+        (HeatRowEntry, "0.125,0.5,0.001,100,30"),
+        (TimeSetIndex, "1"),
+        (TimeSetEntry, "GRID, TOTAL, GENERATE, 0.25, 1, 0.25"),
+        (HeatTimeName, "GRID"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<SolverEditorState>().error.is_none(),
+            "{field:?}"
+        );
+    }
+}
+
+#[test]
+fn heat_intervals_edit_selected_row_and_protect_referenced_tables() {
+    use SolverField::*;
+    let mut setup = AnalysisSetup::default();
+    setup.solver.analysis_type = AnalysisType::Heat;
+    let mut app = App::new();
+    app.insert_resource(setup);
+    edit_heat_intervals(&mut app);
+    for (field, value) in [
+        (HeatDuration, "1"),
+        (HeatIncrement, "0.2"),
+        (TimeSetEntry, "CHECK, STEP, LIST, 0, 0.25, 1"),
+    ] {
+        type_value(&mut app, field, value);
+        key(&mut app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<SolverEditorState>().error.is_none(),
+            "{field:?}"
+        );
+    }
+    let solver = &app.world().resource::<AnalysisSetup>().solver;
+    assert_eq!(solver.heat.rows[0].increment, 0.);
+    assert_eq!(solver.heat.rows[1].increment, 0.2);
+    assert_eq!(solver.heat.rows[1].duration, Some(1.));
+    assert_eq!(solver.heat.timepoints.as_deref(), Some("CHECK"));
+    for (field, value) in [
+        (TimeSetEntry, "-"),
+        (HeatTimeName, "missing"),
+        (TimeSetEntry, "X,,LIST,2,1"),
+        (HeatRowIndex, "5"),
+    ] {
+        type_value(&mut app, field, value);
+        key(&mut app, KeyCode::Enter);
+        assert!(
+            app.world().resource::<SolverEditorState>().error.is_some(),
+            "{field:?}"
+        );
+        key(&mut app, KeyCode::Escape);
+    }
+    for field in [HeatTimeName, TimeSetEntry, HeatRowEntry] {
+        type_value(&mut app, field, "-");
+        key(&mut app, KeyCode::Enter);
+    }
+    let solver = &app.world().resource::<AnalysisSetup>().solver;
+    assert!(solver.heat.timepoints.is_none() && solver.heat_timepoints.is_empty());
+    assert_eq!(solver.heat.rows.len(), 1);
 }

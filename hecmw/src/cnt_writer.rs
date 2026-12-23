@@ -62,6 +62,9 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     if setup.solver.analysis_type == AnalysisType::Heat {
         let mut names = std::collections::HashSet::new();
         let heat = &setup.solver.heat;
+        if let Err(reason) = heat.validate_tables(&setup.solver.heat_timepoints) {
+            blockers.push(reason.into());
+        }
         if !heat.valid() {
             blockers.push("Invalid HEAT increment, duration, limits or BETA".into());
         }
@@ -104,8 +107,12 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
             }
         }
         if (fixed.is_empty()
-            && heat.increment == 0.
-            && !setup.solver.heat_exchanges.iter().any(|f| f.coefficient > 0.))
+            && heat.has_steady()
+            && !setup
+                .solver
+                .heat_exchanges
+                .iter()
+                .any(|f| f.coefficient > 0.))
             || fixed.iter().any(|bc| {
                 !bc.temperature.is_finite()
                     || bc.node_group.trim().is_empty()
@@ -141,6 +148,7 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         || !setup.solver.heat_fluxes.is_empty()
         || !setup.solver.heat_exchanges.is_empty()
         || !setup.solver.initial_temperatures.is_empty()
+        || !setup.solver.heat_timepoints.is_empty()
         || setup.solver.heat != Default::default()
         || setup.materials.iter().any(|m| m.thermal.is_some())
     {
@@ -639,24 +647,59 @@ fn validate_dynamic_controls(setup: &AnalysisSetup) -> Result<(), &'static str> 
 fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
     use fem_core::HeatFluxKind;
     let h = &solver.heat;
+    for table in &solver.heat_timepoints {
+        write!(o, "!TIME_POINTS, NAME={}", table.name).unwrap();
+        if let Some(basis) = table.basis {
+            write!(
+                o,
+                ", TIME={}",
+                match basis {
+                    fem_core::TimeBasis::Step => "STEP",
+                    fem_core::TimeBasis::Total => "TOTAL",
+                }
+            )
+            .unwrap();
+        }
+        match &table.schedule {
+            fem_core::TimeSchedule::Explicit(times) => {
+                writeln!(o).unwrap();
+                for t in times {
+                    writeln!(o, " {t:e}").unwrap();
+                }
+            }
+            fem_core::TimeSchedule::Generate {
+                start,
+                end,
+                interval,
+            } => {
+                writeln!(o, ", GENERATE\n {start:e}, {end:e}, {interval:e}").unwrap();
+            }
+        }
+    }
     write!(o, "!HEAT").unwrap();
+    if let Some(name) = &h.timepoints {
+        write!(o, ", TIMEPOINTS={name}").unwrap();
+    }
     if let Some(beta) = h.beta {
         write!(o, ", BETA={beta:e}").unwrap();
     }
-    let fields = [
-        Some(if h.increment == 0. {
-            "0.0".into()
-        } else {
-            format!("{:e}", h.increment)
-        }),
-        h.duration.map(|n| format!("{n:e}")),
-        h.minimum_increment.map(|n| format!("{n:e}")),
-        h.max_temperature_change.map(|n| format!("{n:e}")),
-        h.iterations.map(|n| n.to_string()),
-        h.tolerance.map(|n| format!("{n:e}")),
-    ];
-    let row = fields.map(Option::unwrap_or_default).join(",");
-    writeln!(o, "\n {}", row.trim_end_matches(',')).unwrap();
+    writeln!(o).unwrap();
+    for h in &h.rows {
+        let fields = [
+            Some(if h.increment == 0. {
+                "0.0".into()
+            } else {
+                format!("{:e}", h.increment)
+            }),
+            h.duration.map(|n| format!("{n:e}")),
+            h.minimum_increment.map(|n| format!("{n:e}")),
+            h.max_temperature_change.map(|n| format!("{n:e}")),
+            h.iterations.map(|n| n.to_string()),
+            h.tolerance.map(|n| format!("{n:e}")),
+        ];
+        let row = fields.map(Option::unwrap_or_default).join(",");
+        writeln!(o, " {}", row.trim_end_matches(',')).unwrap();
+    }
     if !solver.initial_temperatures.is_empty() {
         writeln!(o, "!INITIAL_CONDITION, TYPE=TEMPERATURE").unwrap();
         for row in &solver.initial_temperatures {

@@ -42,6 +42,7 @@ mod eigen_settings;
 mod frequency;
 #[path = "heat.rs"]
 mod heat;
+pub use heat::{parse_heat_interval, parse_heat_times};
 #[cfg(test)]
 #[path = "solver_settings_tests.rs"]
 mod solver_settings_tests;
@@ -538,7 +539,10 @@ fn parse_keyword_header(line: &str) -> KeywordHeader {
     let body = strip_comment(line).trim_start_matches('!');
     let mut parts = body.split(',');
 
-    let name = parts.next().unwrap_or("").trim().to_uppercase();
+    let mut name = parts.next().unwrap_or("").trim().to_uppercase();
+    if name == "TIMEPOINTS" {
+        name = "TIME_POINTS".into();
+    }
     let mut params = HashMap::new();
 
     for part in parts {
@@ -806,6 +810,15 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                     }
                 } else if let Ok(entries) = heat::exchanges(&header, &rows) {
                     solver.heat_exchanges.extend(entries);
+                }
+                i += 1;
+            }
+            "TIME_POINTS" => {
+                if let Ok(table) = heat::time_points(&header, &card_rows(&lines[i + 1..])) {
+                    data.solver
+                        .get_or_insert_with(SolverSettings::default)
+                        .heat_timepoints
+                        .push(table);
                 }
                 i += 1;
             }

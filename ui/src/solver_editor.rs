@@ -66,6 +66,11 @@ pub(crate) enum SolverField {
     RayleighStiffness,
     FloadIndex,
     FloadAmplitude,
+    HeatRowIndex,
+    HeatRowEntry,
+    TimeSetIndex,
+    TimeSetEntry,
+    HeatTimeName,
     HeatIncrement,
     HeatDuration,
     HeatBeta,
@@ -135,6 +140,11 @@ impl SolverField {
             Self::RayleighStiffness => "Rayleigh beta",
             Self::FloadIndex => "Load no.",
             Self::FloadAmplitude => "Amplitude",
+            Self::HeatRowIndex => "Heat interval number",
+            Self::HeatRowEntry => "Heat interval",
+            Self::TimeSetIndex => "Time points table number",
+            Self::TimeSetEntry => "Time points table",
+            Self::HeatTimeName => "Active time points",
             Self::HeatIncrement => "Heat increment",
             Self::HeatDuration => "Heat duration",
             Self::HeatBeta => "Heat beta",
@@ -213,7 +223,12 @@ impl SolverField {
                         .as_ref()
                         .is_some_and(|f| !f.loads.is_empty())
             }
-            Self::HeatIncrement
+            Self::HeatRowIndex
+            | Self::HeatRowEntry
+            | Self::TimeSetIndex
+            | Self::TimeSetEntry
+            | Self::HeatTimeName
+            | Self::HeatIncrement
             | Self::HeatDuration
             | Self::HeatBeta
             | Self::InitialIndex
@@ -337,6 +352,8 @@ impl SolverField {
                 | Self::ModeLast
                 | Self::FloadIndex
                 | Self::InitialIndex
+                | Self::HeatRowIndex
+                | Self::TimeSetIndex
                 | Self::ExchangeIndex
                 | Self::FluxIndex
                 | Self::FixedGroup
@@ -394,6 +411,8 @@ pub(crate) struct SolverEditorState {
     fixed: usize,
     initial: usize,
     exchange: usize,
+    interval: usize,
+    time_set: usize,
     flux: usize,
     heat_table: usize,
     heat_point: usize,
@@ -405,6 +424,9 @@ pub(crate) struct SolverEditorState {
 enum ParsedSolverValue {
     Initial(Option<fem_core::InitialTemperature>),
     Exchange(Option<fem_core::HeatExchange>),
+    HeatRow(Option<fem_core::HeatInterval>),
+    TimeSet(Option<fem_core::TimePoints>),
+    TimeName(Option<String>),
     Flux(Option<fem_core::HeatFlux>),
     Integer(u32),
     OptionalInteger(Option<u32>),
@@ -608,9 +630,14 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         .spawn_scene(solver_hint("", 10.0))
         .insert((ChildOf(panel), SolverControlGroup::HeatInfo));
     for (label, field, name) in [
+        ("Heat row no.", HeatRowIndex, "HeatRowIndex"),
+        ("Interval (CSV)", HeatRowEntry, "HeatRowEntry"),
         ("Heat dt (0 steady)", HeatIncrement, "HeatIncrementInput"),
         ("Duration", HeatDuration, "HeatDurationInput"),
         ("Beta (optional)", HeatBeta, "HeatBetaInput"),
+        ("Time table no.", TimeSetIndex, "TimeSetIndex"),
+        ("Time points (CSV)", TimeSetEntry, "TimeSetEntry"),
+        ("Use table", HeatTimeName, "HeatTimeName"),
         ("Initial temp. no.", InitialIndex, "InitialTemperatureIndex"),
         ("Group, temp.", InitialEntry, "InitialTemperatureEntry"),
         ("Film / rad. no.", ExchangeIndex, "ExchangeIndex"),
@@ -745,11 +772,20 @@ fn solver_hint(label: &'static str, font_size: f32) -> impl Scene {
 fn solver_value_row(label: &'static str, field: SolverField, name: &'static str) -> impl Scene {
     let row_input = matches!(
         field,
-        SolverField::FluxEntry | SolverField::InitialEntry | SolverField::ExchangeEntry
+        SolverField::FluxEntry
+            | SolverField::InitialEntry
+            | SolverField::ExchangeEntry
+            | SolverField::HeatRowEntry
+            | SolverField::TimeSetEntry
+            | SolverField::HeatTimeName
     );
     let editable = EditableText {
         visible_width: Some(12.0),
-        max_characters: Some(if row_input { 256 } else { 32 }),
+        max_characters: if field == SolverField::TimeSetEntry {
+            None
+        } else {
+            Some(if row_input { 256 } else { 32 })
+        },
         allow_newlines: false,
         ..EditableText::new("0")
     };
@@ -837,6 +873,12 @@ pub(crate) fn solver_numeric_input_system(
             .is_none_or(|f| state.load_index >= f.loads.len())
     {
         state.load_index = 0;
+    }
+    if state.interval > setup.solver.heat.rows.len() {
+        state.interval = 0;
+    }
+    if state.time_set > setup.solver.heat_timepoints.len() {
+        state.time_set = 0;
     }
     if state.initial > setup.solver.initial_temperatures.len() {
         state.initial = 0;
@@ -998,11 +1040,8 @@ pub(crate) fn solver_numeric_input_system(
                     && let Some(mut text) = summary
                     && (text.0.is_empty() || setup.is_changed() || state.is_changed())
                 {
-                    let mode = if setup.solver.heat.increment > 0. {
-                        "TRANSIENT"
-                    } else {
-                        "STEADY"
-                    };
+                    let heat = &setup.solver.heat;
+                    let mode = heat.mode();
                     let rows = &setup.solver.heat_fluxes;
                     let mut label = format!(
                         "{mode} HEAT | Enter to apply\nFlux {} | {} | {} to add\nN / BF / S0-S6, ID/group, value[, AMP]\nEnter - to remove a selected row",
@@ -1012,6 +1051,29 @@ pub(crate) fn solver_numeric_input_system(
                             .unwrap_or_else(|| "new".into()),
                         rows.len() + 1
                     );
+                    label.push_str(&format!(
+                        "\nHeat row {} of {} | {} to add\n\
+                         dt, duration, min dt, max dT, iters, tol\n\
+                         Time table {} of {} | {} to add\n\
+                         Name, STEP/TOTAL, LIST, t1, t2, ...\n\
+                         or Name, TOTAL, GENERATE, t0, end, dt\n\
+                         Use table: {} (- to clear)",
+                        state.interval + 1,
+                        heat.rows.len(),
+                        heat.rows.len() + 1,
+                        state.time_set + 1,
+                        setup.solver.heat_timepoints.len(),
+                        setup.solver.heat_timepoints.len() + 1,
+                        heat.timepoints.as_deref().unwrap_or("none"),
+                    ));
+                    if heat.timepoints.is_some()
+                        && heat
+                            .rows
+                            .iter()
+                            .any(|r| r.minimum_increment.unwrap_or(0.) == 0.)
+                    {
+                        label.push_str("\nTime points inactive on rows without positive min dt");
+                    }
                     let init = &setup.solver.initial_temperatures;
                     let exchanges = &setup.solver.heat_exchanges;
                     label.push_str(&format!(
@@ -1157,6 +1219,37 @@ impl SolverEditorState {
                     .and_then(|f| f.loads.get(self.load_index))
                     .map(|l| l.amplitude),
             ),
+            SolverField::HeatRowIndex => (self.interval + 1).to_string(),
+            SolverField::HeatRowEntry => setup
+                .solver
+                .heat
+                .rows
+                .get(self.interval)
+                .map(heat_interval_text)
+                .unwrap_or_default(),
+            SolverField::HeatIncrement => setup
+                .solver
+                .heat
+                .rows
+                .get(self.interval)
+                .map(|r| format!("{:e}", r.increment))
+                .unwrap_or_default(),
+            SolverField::HeatDuration => format_optional_real(
+                setup
+                    .solver
+                    .heat
+                    .rows
+                    .get(self.interval)
+                    .and_then(|r| r.duration),
+            ),
+            SolverField::TimeSetIndex => (self.time_set + 1).to_string(),
+            SolverField::TimeSetEntry => setup
+                .solver
+                .heat_timepoints
+                .get(self.time_set)
+                .map(time_set_text)
+                .unwrap_or_default(),
+            SolverField::HeatTimeName => setup.solver.heat.timepoints.clone().unwrap_or_default(),
             SolverField::InitialIndex => (self.initial + 1).to_string(),
             SolverField::InitialEntry => setup
                 .solver
@@ -1224,6 +1317,67 @@ impl SolverEditorState {
         field: SolverField,
         text: &str,
     ) -> Result<ParsedSolverValue, String> {
+        let heat = &setup.solver.heat;
+        let tables = &setup.solver.heat_timepoints;
+        if field == SolverField::HeatRowEntry {
+            if text.trim() == "-" {
+                if heat.rows.len() <= 1 || self.interval >= heat.rows.len() {
+                    return Err("keep at least one heat row".into());
+                }
+                return Ok(ParsedSolverValue::HeatRow(None));
+            }
+            return Ok(ParsedSolverValue::HeatRow(Some(
+                hecmw::cnt::parse_heat_interval(text)?,
+            )));
+        }
+        if matches!(
+            field,
+            SolverField::HeatIncrement | SolverField::HeatDuration
+        ) && self.interval >= heat.rows.len()
+        {
+            return Err("add the new row with Interval (CSV) first".into());
+        }
+        if field == SolverField::TimeSetEntry {
+            if text.trim() == "-" && self.time_set < tables.len() {
+                if heat
+                    .timepoints
+                    .as_ref()
+                    .is_some_and(|n| tables[self.time_set].name.eq_ignore_ascii_case(n))
+                {
+                    return Err("clear Use table before deleting the active table".into());
+                }
+                return Ok(ParsedSolverValue::TimeSet(None));
+            }
+            let cols: Vec<_> = text.split(',').map(str::trim).collect();
+            let [name, basis, mode, times @ ..] = cols.as_slice() else {
+                return Err("enter name, STEP/TOTAL, LIST/GENERATE, times".into());
+            };
+            let generated = match mode.to_ascii_uppercase().as_str() {
+                "LIST" => false,
+                "GENERATE" => true,
+                _ => return Err("use LIST or GENERATE".into()),
+            };
+            let table = hecmw::cnt::parse_heat_times(name, basis, generated, times)?;
+            if tables
+                .iter()
+                .enumerate()
+                .any(|(i, t)| i != self.time_set && t.name.eq_ignore_ascii_case(name))
+            {
+                return Err("table name already used".into());
+            }
+            return Ok(ParsedSolverValue::TimeSet(Some(table)));
+        }
+        if field == SolverField::HeatTimeName {
+            let name = text.trim();
+            if matches!(name, "" | "-") {
+                return Ok(ParsedSolverValue::TimeName(None));
+            }
+            let table = tables
+                .iter()
+                .find(|t| t.name.eq_ignore_ascii_case(name))
+                .ok_or("unknown time table")?;
+            return Ok(ParsedSolverValue::TimeName(Some(table.name.clone())));
+        }
         if field == SolverField::InitialEntry {
             if text.trim() == "-" && self.initial < setup.solver.initial_temperatures.len() {
                 return Ok(ParsedSolverValue::Initial(None));
@@ -1252,6 +1406,16 @@ impl SolverEditorState {
         }
         let value = parse_solver_value(field, text)?;
         match (field, value.clone()) {
+            (SolverField::HeatRowIndex, ParsedSolverValue::Integer(n))
+                if n as usize > heat.rows.len() + 1 =>
+            {
+                return Err("select an existing interval or the next number".into());
+            }
+            (SolverField::TimeSetIndex, ParsedSolverValue::Integer(n))
+                if n as usize > tables.len() + 1 =>
+            {
+                return Err("select an existing time table or the next number".into());
+            }
             (SolverField::InitialIndex, ParsedSolverValue::Integer(n))
                 if n as usize > setup.solver.initial_temperatures.len() + 1 =>
             {
@@ -1349,6 +1513,38 @@ impl SolverEditorState {
             }
             (SolverField::FloadAmplitude, ParsedSolverValue::Double(v)) => {
                 setup.solver.frequency.as_mut().unwrap().loads[self.load_index].amplitude = v
+            }
+            (SolverField::HeatRowIndex, ParsedSolverValue::Integer(n)) => {
+                self.interval = n as usize - 1
+            }
+            (SolverField::HeatRowEntry, ParsedSolverValue::HeatRow(entry)) => {
+                let rows = &mut setup.solver.heat.rows;
+                update_heat_row(rows, self.interval, entry);
+                self.interval = self.interval.min(rows.len() - 1);
+            }
+            (SolverField::HeatIncrement, ParsedSolverValue::Double(v)) => {
+                setup.solver.heat.rows[self.interval].increment = v
+            }
+            (SolverField::HeatDuration, ParsedSolverValue::OptionalDouble(v)) => {
+                setup.solver.heat.rows[self.interval].duration = v
+            }
+            (SolverField::TimeSetIndex, ParsedSolverValue::Integer(n)) => {
+                self.time_set = n as usize - 1
+            }
+            (SolverField::TimeSetEntry, ParsedSolverValue::TimeSet(entry)) => {
+                let solver = &mut setup.solver;
+                if let (Some(old), Some(new), Some(active)) = (
+                    solver.heat_timepoints.get(self.time_set),
+                    &entry,
+                    &mut solver.heat.timepoints,
+                ) && active.eq_ignore_ascii_case(&old.name)
+                {
+                    active.clone_from(&new.name);
+                }
+                update_heat_row(&mut solver.heat_timepoints, self.time_set, entry);
+            }
+            (SolverField::HeatTimeName, ParsedSolverValue::TimeName(name)) => {
+                setup.solver.heat.timepoints = name
             }
             (SolverField::InitialIndex, ParsedSolverValue::Integer(n)) => {
                 self.initial = n as usize - 1
@@ -1500,8 +1696,13 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::EigenMaxIterations => settings.eigen.max_iterations.to_string(),
         SolverField::EigenTolerance => format!("{:.16e}", settings.eigen.tolerance),
         SolverField::EigenShift => format!("{:.16e}", settings.eigen.shift),
-        SolverField::HeatIncrement => format!("{:e}", settings.heat.increment),
-        SolverField::HeatDuration => format_optional_real(settings.heat.duration),
+        SolverField::HeatRowIndex
+        | SolverField::HeatRowEntry
+        | SolverField::TimeSetIndex
+        | SolverField::TimeSetEntry
+        | SolverField::HeatTimeName
+        | SolverField::HeatIncrement
+        | SolverField::HeatDuration => unreachable!("project field"),
         SolverField::HeatBeta => format_optional_real(settings.heat.beta),
         SolverField::InitialIndex
         | SolverField::InitialEntry
@@ -1679,6 +1880,44 @@ fn update_heat_row<T>(rows: &mut Vec<T>, index: usize, entry: Option<T>) {
             rows.remove(index);
         }
     }
+}
+
+fn heat_interval_text(row: &fem_core::HeatInterval) -> String {
+    [
+        row.increment.to_string(),
+        format_optional_real(row.duration),
+        format_optional_real(row.minimum_increment),
+        format_optional_real(row.max_temperature_change),
+        format_optional_count(row.iterations),
+        format_optional_real(row.tolerance),
+    ]
+    .join(",")
+    .trim_end_matches(',')
+    .to_owned()
+}
+
+fn time_set_text(table: &fem_core::TimePoints) -> String {
+    let basis = match table.basis {
+        Some(fem_core::TimeBasis::Step) => "STEP",
+        Some(fem_core::TimeBasis::Total) => "TOTAL",
+        None => "",
+    };
+    let data = match &table.schedule {
+        fem_core::TimeSchedule::Explicit(times) => format!(
+            "LIST, {}",
+            times
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        fem_core::TimeSchedule::Generate {
+            start,
+            end,
+            interval,
+        } => format!("GENERATE, {start}, {end}, {interval}"),
+    };
+    format!("{}, {basis}, {data}", table.name)
 }
 
 fn initial_text(row: &fem_core::InitialTemperature) -> String {
@@ -1948,10 +2187,6 @@ fn apply_solver_value(
         }
         (SolverField::EigenTolerance, ParsedSolverValue::Double(value)) => {
             settings.eigen.tolerance = value
-        }
-        (SolverField::HeatIncrement, ParsedSolverValue::Double(v)) => settings.heat.increment = v,
-        (SolverField::HeatDuration, ParsedSolverValue::OptionalDouble(v)) => {
-            settings.heat.duration = v
         }
         (SolverField::HeatBeta, ParsedSolverValue::OptionalDouble(v)) => settings.heat.beta = v,
         (SolverField::EigenShift, ParsedSolverValue::Double(value)) => settings.eigen.shift = value,

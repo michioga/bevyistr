@@ -1,5 +1,7 @@
 use super::KeywordHeader;
-use fem_core::{HeatControl, HeatFlux, HeatFluxKind};
+use fem_core::{
+    HeatControl, HeatFlux, HeatFluxKind, HeatInterval, TimeBasis, TimePoints, TimeSchedule,
+};
 
 fn real(s: &str) -> Result<f64, &'static str> {
     s.trim()
@@ -11,15 +13,79 @@ fn real(s: &str) -> Result<f64, &'static str> {
 }
 
 pub(super) fn control(h: &KeywordHeader, rows: &[&str]) -> Result<HeatControl, &'static str> {
-    let [line] = rows else {
-        return Err("Expected one HEAT row with increment and optional duration");
+    let heat = HeatControl {
+        rows: rows
+            .iter()
+            .map(|line| parse_heat_interval(line))
+            .collect::<Result<_, _>>()?,
+        beta: h.params.get("BETA").map(|v| real(v)).transpose()?,
+        timepoints: h.params.get("TIMEPOINTS").cloned(),
     };
+    heat.valid()
+        .then_some(heat)
+        .ok_or("HEAT requires intervals, a valid TIMEPOINTS name and BETA in [0,1]")
+}
+
+pub(super) fn time_points(h: &KeywordHeader, rows: &[&str]) -> Result<TimePoints, &'static str> {
+    let name = h.params.get("NAME").ok_or("Missing TIME_POINTS name")?;
+    let basis = h.params.get("TIME").map(String::as_str).unwrap_or("");
+    if h.params.contains_key("TIME") && basis.is_empty() {
+        return Err("Expected STEP or TOTAL");
+    }
+    let generated = h.params.contains_key("GENERATE");
+    let values = if generated {
+        if rows.len() != 1 || !h.params["GENERATE"].is_empty() {
+            return Err("GENERATE requires one start, end, interval row");
+        }
+        rows[0].split(',').collect()
+    } else {
+        rows.to_vec()
+    };
+    parse_heat_times(name, basis, generated, &values)
+}
+
+pub fn parse_heat_times(
+    name: &str,
+    basis: &str,
+    generated: bool,
+    values: &[&str],
+) -> Result<TimePoints, &'static str> {
+    let basis = match basis.to_ascii_uppercase().as_str() {
+        "" => None,
+        "STEP" => Some(TimeBasis::Step),
+        "TOTAL" => Some(TimeBasis::Total),
+        _ => return Err("TIME must be STEP or TOTAL"),
+    };
+    let schedule = if generated {
+        let [start, end, interval] = values else {
+            return Err("Expected start, end, interval");
+        };
+        TimeSchedule::Generate {
+            start: real(start)?,
+            end: real(end)?,
+            interval: real(interval)?,
+        }
+    } else {
+        TimeSchedule::Explicit(values.iter().map(|t| real(t)).collect::<Result<_, _>>()?)
+    };
+    let table = TimePoints {
+        name: name.into(),
+        basis,
+        schedule,
+    };
+    table
+        .valid()
+        .then_some(table)
+        .ok_or("Check name, ascending nonnegative times or positive interval")
+}
+
+pub fn parse_heat_interval(line: &str) -> Result<HeatInterval, &'static str> {
     let fields: Vec<_> = line.split(',').map(str::trim).collect();
     if fields.len() > 6 {
         return Err("Too many HEAT columns");
     }
     let col = |i: usize| fields.get(i).copied().filter(|s| !s.is_empty());
-    let step = HeatControl {
+    let step = HeatInterval {
         increment: real(fields[0])?,
         duration: col(1).map(real).transpose()?,
         minimum_increment: col(2).map(real).transpose()?,
@@ -28,9 +94,10 @@ pub(super) fn control(h: &KeywordHeader, rows: &[&str]) -> Result<HeatControl, &
             .map(|s| s.parse().map_err(|_| "Invalid HEAT iteration limit"))
             .transpose()?,
         tolerance: col(5).map(real).transpose()?,
-        beta: h.params.get("BETA").map(|v| real(v)).transpose()?,
     };
-    step.valid().then_some(step).ok_or("HEAT needs zero for steady or a positive increment and duration, valid limits and BETA in [0,1]")
+    step.valid()
+        .then_some(step)
+        .ok_or("HEAT needs zero for steady or a positive increment and duration and valid limits")
 }
 
 pub(super) fn fluxes(h: &KeywordHeader, rows: &[&str]) -> Result<Vec<HeatFlux>, &'static str> {

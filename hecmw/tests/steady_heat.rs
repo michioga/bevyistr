@@ -138,7 +138,7 @@ fn transient_flux_round_trip_and_invalid_targets() {
     assert!(again.import_issues.is_empty());
     assert_eq!(again.solver.heat, s.solver.heat);
     assert_eq!(again.solver.heat_fluxes, s.solver.heat_fluxes);
-    assert_eq!(s.solver.heat.iterations, Some(30));
+    assert_eq!(s.solver.heat.rows[0].iterations, Some(30));
     assert_eq!(s.solver.heat_fluxes.len(), 4);
     for (from, to) in [
         ("BETA=0.5", "BETA=1.2"),
@@ -286,5 +286,67 @@ fn radiation_validates_targets_coefficients_and_references() {
     for bad in ["NaN", "1\n2", "0\n!ZERO\n1", ""] {
         let (m, s) = project(&RAD_MESH.replace("-273.16", bad), RAD_CNT);
         assert!(validate_frontistr_project(&m, &s).has_errors(), "{bad}");
+    }
+}
+
+const INTERVAL_CNT: &str = include_str!("fixtures/heat_intervals/block.cnt");
+
+#[test]
+fn heat_rows_keep_local_limits_and_named_schedules() {
+    let cnt = INTERVAL_CNT
+        .replace("\r\n", "\n")
+        .replace("!TIME_POINTS", "!TIMEPOINTS")
+        .replace(
+            "!HEAT,",
+            "!TIME_POINTS,NAME=GRID,TIME=STEP,GENERATE\n0,1,0.125\n!HEAT,",
+        )
+        .replace("0.2,0.5,0.001,100,30", "0.2,0.5,0,,30");
+    let (m, s) = project(FILM_MESH, &cnt);
+    assert!(s.import_issues.is_empty(), "{:?}", s.import_issues);
+    let out = tempfile::tempdir().unwrap();
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let text = fs::read_to_string(out.path().join("block.cnt")).unwrap();
+    assert_eq!(text.matches("!HEAT").count(), 1);
+    assert_eq!(text.matches("!TIME_POINTS").count(), 2);
+    assert!(text.find("!TIME_POINTS").unwrap() < text.find("!HEAT").unwrap());
+    let (_, again) = read(out.path());
+    assert!(again.import_issues.is_empty(), "{:?}", again.import_issues);
+    assert_eq!(again.solver.heat, s.solver.heat);
+    assert_eq!(again.solver.heat_timepoints, s.solver.heat_timepoints);
+    let h = &again.solver.heat;
+    assert_eq!(h.timepoints.as_deref(), Some("CHECK"));
+    assert_eq!(h.rows.len(), 2);
+    assert_eq!(h.rows[0].iterations, None);
+    assert_eq!(h.rows[0].tolerance, Some(1e-6));
+    assert_eq!(h.rows[1].minimum_increment, Some(0.));
+    assert_eq!(h.rows[1].max_temperature_change, None);
+    assert_eq!(h.rows[1].iterations, Some(30));
+    assert_eq!(h.rows[1].tolerance, None);
+    assert!(matches!(
+        again.solver.heat_timepoints[1].schedule,
+        fem_core::TimeSchedule::Generate { .. }
+    ));
+}
+
+#[test]
+fn invalid_heat_intervals_and_time_tables_block_publication() {
+    let cnt = INTERVAL_CNT.replace("\r\n", "\n");
+    for (from, to) in [
+        ("0.2,0.5", "0.2,-1"),
+        ("0.2,0.5", "0.2,0.5,1"),
+        ("TIMEPOINTS=CHECK", "TIMEPOINTS=MISSING"),
+        ("0.375", "0.125"),
+        ("0.375", "NaN"),
+        ("0.375", "0.3,0.4"),
+        ("TIME=TOTAL", "TIME=DAY"),
+        ("TIME=TOTAL", "TIME=STEP,GENERATE"),
+        ("!HEAT,", "!TIME_POINTS,NAME=check\n0.2\n!HEAT,"),
+        ("!HEAT,", "!TIME_POINTS,NAME=X,GENERATE\n0,1,0\n!HEAT,"),
+        ("!HEAT,", "!TIME_POINTS,NAME=X,GENERATE\n1,0,1\n!HEAT,"),
+        ("!HEAT,", "!TIME_POINTS,NAME=X,GENERATE\n0,1,1e-30\n!HEAT,"),
+        ("!HEAT,", "!TIME_POINTS,NAME=X\n!HEAT,"),
+    ] {
+        let (m, s) = project(FILM_MESH, &cnt.replace(from, to));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
     }
 }

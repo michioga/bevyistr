@@ -1,15 +1,14 @@
 /// One FrontISTR !HEAT interval. Zero increment denotes steady state.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct HeatControl {
+pub struct HeatInterval {
     pub increment: f64,
     pub duration: Option<f64>,
     pub minimum_increment: Option<f64>,
     pub max_temperature_change: Option<f64>,
     pub iterations: Option<u32>,
     pub tolerance: Option<f64>,
-    pub beta: Option<f64>,
 }
-impl HeatControl {
+impl HeatInterval {
     pub fn valid(&self) -> bool {
         self.increment.is_finite()
             && self.increment >= 0.
@@ -29,7 +28,104 @@ impl HeatControl {
                 .iterations
                 .is_none_or(|n| (1..=i32::MAX as u32).contains(&n))
             && self.tolerance.is_none_or(|v| v.is_finite() && v > 0.)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeBasis {
+    Step,
+    Total,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimeSchedule {
+    Explicit(Vec<f64>),
+    Generate { start: f64, end: f64, interval: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimePoints {
+    pub name: String,
+    pub basis: Option<TimeBasis>,
+    pub schedule: TimeSchedule,
+}
+
+impl TimePoints {
+    pub fn valid(&self) -> bool {
+        group_name(&self.name)
+            && match &self.schedule {
+                TimeSchedule::Explicit(times) => {
+                    !times.is_empty()
+                        && times.iter().all(|t| t.is_finite() && *t >= 0.)
+                        && times.windows(2).all(|t| t[0] < t[1])
+                }
+                TimeSchedule::Generate {
+                    start,
+                    end,
+                    interval,
+                } => {
+                    *start >= 0.
+                        && end >= start
+                        && interval.is_finite()
+                        && *interval > 0.
+                        && (end - start) / interval < i32::MAX as f64 - 1.
+                }
+            }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeatControl {
+    pub rows: Vec<HeatInterval>,
+    pub beta: Option<f64>,
+    pub timepoints: Option<String>,
+}
+
+impl Default for HeatControl {
+    fn default() -> Self {
+        Self {
+            rows: vec![HeatInterval::default()],
+            beta: None,
+            timepoints: None,
+        }
+    }
+}
+
+impl HeatControl {
+    pub fn valid(&self) -> bool {
+        !self.rows.is_empty()
+            && self.rows.iter().all(HeatInterval::valid)
             && self.beta.is_none_or(|v| (0.0..=1.0).contains(&v))
+            && self.timepoints.as_deref().is_none_or(group_name)
+    }
+    pub fn has_steady(&self) -> bool {
+        self.rows.iter().any(|r| r.increment == 0.)
+    }
+    pub fn mode(&self) -> &'static str {
+        match (
+            self.has_steady(),
+            self.rows.iter().any(|r| r.increment > 0.),
+        ) {
+            (true, true) => "MIXED",
+            (false, true) => "TRANSIENT",
+            _ => "STEADY",
+        }
+    }
+    pub fn validate_tables(&self, tables: &[TimePoints]) -> Result<(), &'static str> {
+        let mut names = std::collections::HashSet::new();
+        for table in tables {
+            if !table.valid() || !names.insert(table.name.to_ascii_uppercase()) {
+                return Err("TIME_POINTS requires valid times and unique table names");
+            }
+        }
+        if self
+            .timepoints
+            .as_ref()
+            .is_some_and(|name| !names.contains(&name.to_ascii_uppercase()))
+        {
+            return Err("HEAT TIMEPOINTS references an undefined TIME_POINTS table");
+        }
+        Ok(())
     }
 }
 

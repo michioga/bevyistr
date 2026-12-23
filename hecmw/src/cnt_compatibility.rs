@@ -81,6 +81,7 @@ pub(super) fn audit(
             name,
             "WRITE"
                 | "HEAT"
+                | "TIME_POINTS"
                 | "CFLUX"
                 | "DFLUX"
                 | "INITIAL_CONDITION"
@@ -243,7 +244,7 @@ pub(super) fn audit(
         && (!seen.contains("HEAT")
             || (!seen.contains("FIXTEMP")
                 && data.solver.as_ref().is_some_and(|s| {
-                    s.heat.increment == 0. && !s.heat_exchanges.iter().any(|f| f.coefficient > 0.)
+                    s.heat.has_steady() && !s.heat_exchanges.iter().any(|f| f.coefficient > 0.)
                 })))
     {
         let (index, line) = lines
@@ -304,6 +305,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             "VERSION"
                 | "SOLUTION"
                 | "HEAT"
+                | "TIME_POINTS"
                 | "CFLUX"
                 | "DFLUX"
                 | "INITIAL_CONDITION"
@@ -378,12 +380,19 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
-        "HEAT" | "CFLUX" | "DFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM" | "RADIATE" | "SRADIATE" if !heat => {
+        "TIME_POINTS" | "HEAT" | "CFLUX" | "DFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM"
+        | "RADIATE" | "SRADIATE"
+            if !heat =>
+        {
             Some("Requires SOLUTION TYPE=HEAT")
         }
         "INITIAL_CONDITION" => super::heat::initial(h, body).err(),
         "FILM" | "SFILM" | "RADIATE" | "SRADIATE" => super::heat::exchanges(h, body).err(),
-        "HEAT" => super::heat::control(h, body).err(),
+        "TIME_POINTS" => super::heat::time_points(h, body).err(),
+        "HEAT" => super::heat::control(h, body).err().or_else(|| {
+            let solver = data.solver.as_ref()?;
+            solver.heat.validate_tables(&solver.heat_timepoints).err()
+        }),
         "CFLUX" | "DFLUX" => super::heat::fluxes(h, body).err(),
         "FIXTEMP" => (!heat || super::fixed_temperatures(body).is_none()).then(|| {
             "FIXTEMP requires HEAT, distinct nodes or node groups and finite temperatures".into()

@@ -769,6 +769,7 @@ impl ContactAlgorithm {
 pub struct SolverSettings {
     pub frequency: Option<FrequencyResponse>,
     pub heat: crate::HeatControl,
+    pub heat_timepoints: Vec<crate::TimePoints>,
     pub initial_temperatures: Vec<crate::InitialTemperature>,
     pub heat_exchanges: Vec<crate::HeatExchange>,
     pub heat_fluxes: Vec<crate::HeatFlux>,
@@ -839,6 +840,7 @@ impl Default for SolverSettings {
             initial_velocity: None,
             frequency: None,
             heat: Default::default(),
+            heat_timepoints: Vec::new(),
             initial_temperatures: Vec::new(),
             heat_exchanges: Vec::new(),
             heat_fluxes: Vec::new(),

@@ -890,7 +890,7 @@ fn validate_analysis_setup(
     if setup.boundary_conditions.is_empty()
         && setup.solver.fixed_temperatures.is_empty()
         && setup.solver.heat_exchanges.is_empty()
-        && setup.solver.heat.increment == 0.
+        && setup.solver.heat.has_steady()
     {
         report.warning("Setup", "no boundary conditions are defined");
     }

@@ -2416,8 +2416,13 @@ fn installed_transient_heat_fluxes() {
         let mut worst = 0.0_f64;
         for (i, frame) in frames.iter().enumerate() {
             assert_eq!(frame.step, i as u32);
-            assert!((frame.time - i as f32 * before.solver.heat.increment as f32).abs() < 1e-6);
-            let Some(ResultField::NodeScalar { values, .. }) = frame.fields.iter().find(|field| field.name().eq_ignore_ascii_case("TEMPERATURE"))
+            assert!(
+                (frame.time - i as f32 * before.solver.heat.rows[0].increment as f32).abs() < 1e-6
+            );
+            let Some(ResultField::NodeScalar { values, .. }) = frame
+                .fields
+                .iter()
+                .find(|field| field.name().eq_ignore_ascii_case("TEMPERATURE"))
             else {
                 panic!("missing temperature")
             };
@@ -2461,16 +2466,24 @@ fn installed_transient_heat_fluxes() {
 #[test]
 #[ignore = "Requires installed FrontISTR"]
 fn installed_heat_films() {
-    check_heat_exchange("heat_film", false);
+    check_heat_project("heat_film");
 }
 
 #[test]
 #[ignore = "Requires installed FrontISTR"]
 fn installed_heat_radiation() {
-    check_heat_exchange("heat_radiation", true);
+    check_heat_project("heat_radiation");
 }
 
-fn check_heat_exchange(fixture: &str, radiation: bool) {
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_heat_intervals() {
+    check_heat_project("heat_intervals");
+}
+
+fn check_heat_project(fixture: &str) {
+    let radiation = fixture == "heat_radiation";
+    let intervals = fixture == "heat_intervals";
     use std::fs;
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../hecmw/tests/fixtures")
@@ -2483,7 +2496,16 @@ fn check_heat_exchange(fixture: &str, radiation: bool) {
             fs::copy(input.join(name), baseline.path().join(name)).unwrap();
         }
         let mut control = fs::read_to_string(input.join("block.cnt")).unwrap();
-        if edit {
+        if edit && intervals {
+            control = control
+                .replace("\r\n", "\n")
+                .replace(
+                    "!TIME_POINTS,NAME=CHECK,TIME=TOTAL\n0.125\n0.375\n0.625\n0.875",
+                    "!TIME_POINTS,NAME=GRID,TIME=TOTAL,GENERATE\n0.25,1,0.25",
+                )
+                .replace("TIMEPOINTS=CHECK", "TIMEPOINTS=GRID")
+                .replace("0.2,0.5", "0.125,0.5");
+        } else if edit {
             control = control
                 .replace("LOWER,30", "LOWER,25")
                 .replace("UPPER,40", "UPPER,45")
@@ -2510,7 +2532,9 @@ fn check_heat_exchange(fixture: &str, radiation: bool) {
             "block",
             installed_run(SolverLaunchMode::Direct),
         );
-        if edit {
+        if edit && intervals {
+            crate::solver_editor::dynamic_tests::edit_heat_intervals(&mut app);
+        } else if edit {
             crate::solver_editor::dynamic_tests::edit_heat_exchanges(&mut app, radiation);
         }
         let before = app.world().resource::<AnalysisSetup>().clone();
@@ -2540,6 +2564,8 @@ fn check_heat_exchange(fixture: &str, radiation: bool) {
             solver.initial_temperatures,
             before.solver.initial_temperatures
         );
+        assert_eq!(solver.heat, before.solver.heat);
+        assert_eq!(solver.heat_timepoints, before.solver.heat_timepoints);
         assert_eq!(solver.heat_exchanges, before.solver.heat_exchanges);
         wait_until(&mut app, 60, |world| {
             let run = world.resource::<FrontistrRunState>();
@@ -2553,11 +2579,24 @@ fn check_heat_exchange(fixture: &str, radiation: bool) {
             *world.resource::<SidebarPage>() == SidebarPage::Results
         });
         let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
-        assert_eq!(frames.len(), 5);
+        let expected: &[(u32, f64)] = match (intervals, edit) {
+            (true, false) => &[
+                (0, 0.),
+                (1, 0.125),
+                (2, 0.375),
+                (3, 0.5),
+                (4, 0.625),
+                (5, 0.875),
+                (6, 1.),
+            ],
+            (true, true) => &[(0, 0.), (1, 0.25), (2, 0.5), (4, 0.75), (5, 1.)],
+            _ => &[(0, 0.), (1, 0.1), (2, 0.2), (3, 0.3), (4, 0.4)],
+        };
+        assert_eq!(frames.len(), expected.len());
         let mut worst = 0.0_f64;
-        for (i, frame) in frames.iter().enumerate() {
-            assert_eq!(frame.step, i as u32);
-            assert!((frame.time - i as f32 * 0.1).abs() < 1e-6);
+        for (frame, &(i, time)) in frames.iter().zip(expected) {
+            assert_eq!(frame.step, i);
+            assert!((frame.time - time as f32).abs() < 1e-6);
             let Some(ResultField::NodeScalar { values, .. }) = frame
                 .fields
                 .iter()
@@ -2568,6 +2607,16 @@ fn check_heat_exchange(fixture: &str, radiation: bool) {
             assert_eq!(values.len(), 8);
             let read = |dir: &Path| {
                 let text = fs::read_to_string(dir.join(format!("block.res.0.{i}"))).unwrap();
+                let t: f64 = text
+                    .split_once("TOTALTIME")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!((t - time).abs() < 1e-10);
                 let mut tokens = text.split_once("TEMPERATURE").unwrap().1.split_whitespace();
                 let mut map = std::collections::HashMap::new();
                 while let Some(id) = tokens.next() {
@@ -2592,10 +2641,12 @@ fn check_heat_exchange(fixture: &str, radiation: bool) {
                     );
                 }
             }
-            if i == 4 {
+            if i == expected.last().unwrap().0 {
                 println!(
-                    "edited={edit} frames=5 nodes=8 final temperatures={} / {} max error={worst:e}",
-                    b[&1], b[&5]
+                    "edited={edit} frames={} nodes=8 final temperatures={} / {} max error={worst:e}",
+                    frames.len(),
+                    b[&1],
+                    b[&5]
                 );
             }
         }
