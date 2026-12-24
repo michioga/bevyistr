@@ -653,7 +653,7 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Film / rad. no.", ExchangeIndex, "ExchangeIndex"),
         ("Type, ID, k, temp.", ExchangeEntry, "ExchangeEntry"),
         ("Flux no.", FluxIndex, "FluxIndexInput"),
-        ("Type, ID, value", FluxEntry, "FluxEntryInput"),
+        ("Type, target, value", FluxEntry, "FluxEntryInput"),
         ("Group no.", FixedGroup, "FixedGroupInput"),
         ("ID, temp., AMP", FixedEntry, "FixedEntryInput"),
         ("Fixed temperature", FixedValue, "FixedValueInput"),
@@ -1058,7 +1058,7 @@ pub(crate) fn solver_numeric_input_system(
                     let mode = heat.mode();
                     let rows = &setup.solver.heat_fluxes;
                     let mut label = format!(
-                        "{mode} HEAT | Enter to apply\nFlux {} | {} | {} to add\nN / BF / S0-S6, ID/group, value[, AMP]\nEnter - to remove a selected row",
+                        "{mode} HEAT | Enter to apply\nFlux {} | {} | {} to add\nN / BF / S0-S6, ID/group, value[, AMP]\nSF, surface group, value[, AMP]\nEnter - to remove a selected row",
                         state.flux + 1,
                         rows.get(state.flux)
                             .map(flux_text)
@@ -1678,9 +1678,14 @@ impl SolverEditorState {
             }
             (_, value) => apply_solver_value(&mut setup.solver, field, value),
         }
-        if matches!(field, SolverField::FixedGroup | SolverField::FixedEntry)
-            && let Some(name) = setup.solver.fixed_temperatures.get(self.fixed)
-                .and_then(|bc| bc.amplitude.as_deref())
+        let amplitude = match field {
+            SolverField::FixedGroup | SolverField::FixedEntry => setup.solver.fixed_temperatures
+                .get(self.fixed).and_then(|bc| bc.amplitude.as_deref()),
+            SolverField::FluxIndex | SolverField::FluxEntry => setup.solver.heat_fluxes
+                .get(self.flux).and_then(|flux| flux.amplitude.as_deref()),
+            _ => None,
+        };
+        if let Some(name) = amplitude
             && let Some(index) = setup.amplitudes.iter()
                 .position(|table| table.name.eq_ignore_ascii_case(name))
             && index != self.table
@@ -2091,6 +2096,7 @@ fn flux_text(flux: &fem_core::HeatFlux) -> String {
     use fem_core::HeatFluxKind::*;
     let kind = match flux.kind {
         Node => "N".into(),
+        Surface => "SF".into(),
         Body => "BF".into(),
         Face(n) => format!("S{n}"),
     };
@@ -2105,13 +2111,14 @@ fn parse_flux(text: &str) -> Result<fem_core::HeatFlux, String> {
     use fem_core::HeatFluxKind::*;
     let cols: Vec<_> = text.split(',').map(str::trim).collect();
     if !(3..=4).contains(&cols.len()) {
-        return Err("enter N/BF/S1, target, value[, AMP]".into());
+        return Err("enter N/BF/S1/SF, target, value[, AMP]".into());
     }
     let kind = match cols[0].to_ascii_uppercase().as_bytes() {
         b"N" => Node,
+        b"SF" => Surface,
         b"BF" => Body,
         [b'S', n @ b'0'..=b'6'] => Face(n - b'0'),
-        _ => return Err("expected N, BF or S0-S6".into()),
+        _ => return Err("expected N, BF, S0-S6 or SF".into()),
     };
     let flux = fem_core::HeatFlux {
         kind,

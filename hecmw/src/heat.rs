@@ -110,6 +110,8 @@ pub(super) fn fluxes(h: &KeywordHeader, rows: &[&str]) -> Result<Vec<HeatFlux>, 
             let target = cols.next().unwrap_or_default().to_owned();
             let kind = if h.name == "CFLUX" {
                 HeatFluxKind::Node
+            } else if h.name == "SFLUX" {
+                HeatFluxKind::Surface
             } else {
                 match cols
                     .next()

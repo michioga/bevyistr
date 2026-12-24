@@ -2487,7 +2487,14 @@ fn installed_heat_fixtemp() {
     check_heat_project("heat_fixtemp");
 }
 
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_heat_sflux() {
+    check_heat_project("heat_sflux");
+}
+
 fn check_heat_project(fixture: &str) {
+    let sflux = fixture == "heat_sflux";
     let fixtemp = fixture == "heat_fixtemp";
     let radiation = fixture == "heat_radiation";
     let intervals = fixture == "heat_intervals";
@@ -2503,7 +2510,9 @@ fn check_heat_project(fixture: &str) {
             fs::copy(input.join(name), baseline.path().join(name)).unwrap();
         }
         let mut control = fs::read_to_string(input.join("block.cnt")).unwrap();
-        if edit && fixtemp {
+        if edit && sflux {
+            control = control.replace("TOP,100", "TOP,150").replace("BOTTOM,-20", "BOTTOM,-30");
+        } else if edit && fixtemp {
             let mesh = baseline.path().join("block.msh");
             let content = fs::read_to_string(&mesh).unwrap().replace("1,0.2", "0.875,0.25");
             fs::write(mesh,content).unwrap();
@@ -2548,7 +2557,9 @@ fn check_heat_project(fixture: &str) {
             "block",
             installed_run(SolverLaunchMode::Direct),
         );
-        if edit && fixtemp {
+        if edit && sflux {
+            crate::solver_editor::dynamic_tests::edit_heat_sflux(&mut app);
+        } else if edit && fixtemp {
             crate::solver_editor::dynamic_tests::edit_heat_fixtemp(&mut app);
         } else if edit && intervals {
             crate::solver_editor::dynamic_tests::edit_heat_intervals(&mut app);
@@ -2588,6 +2599,7 @@ fn check_heat_project(fixture: &str) {
         assert_eq!(solver.heat, before.solver.heat);
         assert_eq!(solver.heat_timepoints, before.solver.heat_timepoints);
         assert_eq!(solver.heat_exchanges, before.solver.heat_exchanges);
+        assert_eq!(solver.heat_fluxes, before.solver.heat_fluxes);
         wait_until(&mut app, 60, |world| {
             let run = world.resource::<FrontistrRunState>();
             let status = &world.resource::<SolveResultsState>().status;
@@ -2649,6 +2661,12 @@ fn check_heat_project(fixture: &str) {
             };
             let a = read(baseline.path());
             let b = read(out);
+            if sflux {
+                // Unit cube, capacity 20, beta=1. Integrate the two signed face loads.
+                let energy: f64 = (1..=i).map(|k| 0.1 * (80. + 5. * k as f64)).sum();
+                let mean = 35. + energy * if edit { 1.5 } else { 1. } / 20.;
+                assert!((b.values().sum::<f64>() / 8. - mean).abs() < 1e-8);
+            }
             if fixtemp && i > 0 {
                 let lower = if edit { [52.,64.,200./3.,60.] } else { [45.,60.,52.5,45.] };
                 assert!((b[&1] - lower[i as usize-1]).abs() < 1e-8);

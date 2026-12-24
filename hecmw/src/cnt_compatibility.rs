@@ -85,6 +85,7 @@ pub(super) fn audit(
                 | "FIXTEMP"
                 | "CFLUX"
                 | "DFLUX"
+                | "SFLUX"
                 | "INITIAL_CONDITION"
                 | "FILM"
                 | "SFILM"
@@ -305,6 +306,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 | "TIME_POINTS"
                 | "CFLUX"
                 | "DFLUX"
+                | "SFLUX"
                 | "INITIAL_CONDITION"
                 | "FILM"
                 | "SFILM"
@@ -377,7 +379,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
-        "TIME_POINTS" | "HEAT" | "CFLUX" | "DFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM"
+        "TIME_POINTS" | "HEAT" | "CFLUX" | "DFLUX" | "SFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM"
         | "RADIATE" | "SRADIATE"
             if !heat =>
         {
@@ -390,7 +392,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             let solver = data.solver.as_ref()?;
             solver.heat.validate_tables(&solver.heat_timepoints).err()
         }),
-        "CFLUX" | "DFLUX" => super::heat::fluxes(h, body).err(),
+        "CFLUX" | "DFLUX" | "SFLUX" => super::heat::fluxes(h, body).err(),
         "FIXTEMP" => (!heat || super::fixed_temperatures(h, body).is_none()).then(|| {
             "FIXTEMP requires HEAT, a node or group, a finite temperature and an optional AMP name".into()
         }),

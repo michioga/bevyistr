@@ -388,3 +388,31 @@ fn invalid_fixed_temperature_cards_cannot_be_published() {
         assert!(validate_frontistr_project(&m,&s).has_errors(),"{b}");
     }
 }
+
+#[test]
+fn surface_flux_round_trip_and_invalid_targets() {
+    let mesh = include_str!("fixtures/heat_sflux/block.msh").replace("\r\n", "\n");
+    let cnt = include_str!("fixtures/heat_sflux/block.cnt").replace("\r\n", "\n")
+        .replace("TOP,100", "TOP,100\nBOTTOM,0")
+        .replace("!SOLVER", "!DFLUX\n1,S2,10\n!SOLVER");
+    let (m, s) = project(&mesh, &cnt);
+    assert!(s.import_issues.is_empty(), "{:?}", s.import_issues);
+    let rows = &s.solver.heat_fluxes;
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].kind, fem_core::HeatFluxKind::Surface);
+    assert_eq!(rows[1].amplitude.as_deref(), Some("HT"));
+    assert_eq!(rows[1].value, 0.);
+    assert_eq!(rows[2].amplitude, None);
+    let out = tempfile::tempdir().unwrap();
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let (again, setup) = read(out.path());
+    assert!(setup.import_issues.is_empty());
+    assert_eq!(&setup.solver.heat_fluxes, rows);
+    assert_eq!(again.meshes[0].surface_sets, m.meshes[0].surface_sets);
+    for bad in ["1,100", "LOWER,100", "BLOCK1,100", "TOP,NaN", "TOP,100,1", "TOP"] {
+        let (m, s) = project(&mesh, &cnt.replace("TOP,100", bad));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{bad}");
+    }
+    let (m, s) = project(&mesh, &cnt.replace("AMP=HT", "AMP=UNKNOWN"));
+    assert!(validate_frontistr_project(&m, &s).has_errors());
+}

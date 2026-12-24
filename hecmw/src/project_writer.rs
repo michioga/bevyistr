@@ -986,9 +986,28 @@ fn validate_heat_targets(
             }) && sets.next().is_none()
         }
     };
+    let surface_ok = |target: &str| {
+        let mut sets = mesh
+            .surface_sets
+            .iter()
+            .filter(|g| g.name.eq_ignore_ascii_case(target));
+        sets.next().is_some_and(|set| {
+            !set.surfaces.is_empty()
+                && set.surfaces.iter().all(|r| {
+                    r.local_face.0 > 0
+                        && by_id()
+                            .get(&r.element)
+                            .is_some_and(|el| valid_face(el, r.local_face.0))
+                })
+        }) && sets.next().is_none()
+    };
     for flux in &s.heat_fluxes {
         let target = &flux.target;
-        if flux.kind == HeatFluxKind::Node {
+        if flux.kind == HeatFluxKind::Surface {
+            if !surface_ok(target) {
+                report.error("SFLUX", format!("Invalid surface group or local face in {target}"));
+            }
+        } else if flux.kind == HeatFluxKind::Node {
             if !node_ok(target) {
                 report.error("CFLUX", format!("Invalid node or group {target}"));
             }
@@ -1017,26 +1036,11 @@ fn validate_heat_targets(
                     format!("Invalid element or group {target} for {}{n}", exchange.kind.prefix()),
                 );
             }
-        } else {
-            let mut sets = mesh
-                .surface_sets
-                .iter()
-                .filter(|g| g.name.eq_ignore_ascii_case(target));
-            let ok = sets.next().is_some_and(|set| {
-                !set.surfaces.is_empty()
-                    && set.surfaces.iter().all(|r| {
-                        r.local_face.0 > 0
-                            && by_id()
-                                .get(&r.element)
-                                .is_some_and(|el| valid_face(el, r.local_face.0))
-                    })
-            }) && sets.next().is_none();
-            if !ok {
-                report.error(
-                    exchange.keyword(),
-                    format!("Invalid surface group or local face in {target}"),
-                );
-            }
+        } else if !surface_ok(target) {
+            report.error(
+                exchange.keyword(),
+                format!("Invalid surface group or local face in {target}"),
+            );
         }
     }
 }

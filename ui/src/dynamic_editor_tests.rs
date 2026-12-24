@@ -448,6 +448,22 @@ fn heat_intervals_edit_selected_row_and_protect_referenced_tables() {
     assert_eq!(solver.heat.rows.len(), 1);
 }
 
+pub(crate) fn edit_heat_sflux(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (FluxIndex, "1"),
+        (FluxEntry, "SF, TOP, 150, HT"),
+        (FluxIndex, "2"),
+        (FluxEntry, "SF, BOTTOM, -30"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{field:?} {:?}", state.error);
+    }
+}
+
 pub(crate) fn edit_heat_fixtemp(app: &mut App) {
     use SolverField::*;
     attach(app);

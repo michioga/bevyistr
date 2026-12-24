@@ -134,6 +134,8 @@ pub enum HeatFluxKind {
     Node,
     Body,
     Face(u8),
+    /// Named MSH surface group (!SFLUX).
+    Surface,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeatFlux {
@@ -146,7 +148,8 @@ pub struct HeatFlux {
 
 impl HeatFlux {
     pub fn valid(&self) -> bool {
-        (group_name(&self.target) || self.target.parse::<i32>().is_ok_and(|n| n > 0))
+        (group_name(&self.target)
+            || (self.kind != HeatFluxKind::Surface && self.target.parse::<i32>().is_ok_and(|n| n > 0)))
             && self.value.is_finite()
             && !matches!(self.kind, HeatFluxKind::Face(7..))
             && self.amplitude.as_deref().is_none_or(group_name)

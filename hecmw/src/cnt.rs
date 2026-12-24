@@ -816,7 +816,7 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 }
                 i += 1;
             }
-            "HEAT" | "CFLUX" | "DFLUX" => {
+            "HEAT" | "CFLUX" | "DFLUX" | "SFLUX" => {
                 let rows = card_rows(&lines[i + 1..]);
                 let solver = data.solver.get_or_insert_with(SolverSettings::default);
                 if header.name == "HEAT" {

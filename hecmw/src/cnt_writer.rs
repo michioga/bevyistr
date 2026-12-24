@@ -746,10 +746,10 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
     }
     let mut previous = None;
     for flux in &solver.heat_fluxes {
-        let card = if flux.kind == HeatFluxKind::Node {
-            "CFLUX"
-        } else {
-            "DFLUX"
+        let card = match flux.kind {
+            HeatFluxKind::Node => "CFLUX",
+            HeatFluxKind::Surface => "SFLUX",
+            HeatFluxKind::Body | HeatFluxKind::Face(_) => "DFLUX",
         };
         let key = (card, flux.amplitude.as_deref());
         if previous != Some(key) {
@@ -762,7 +762,7 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
         }
         write!(o, " {}, ", flux.target).unwrap();
         match flux.kind {
-            HeatFluxKind::Node => {}
+            HeatFluxKind::Node | HeatFluxKind::Surface => {}
             HeatFluxKind::Body => write!(o, "BF, ").unwrap(),
             HeatFluxKind::Face(id) => write!(o, "S{id}, ").unwrap(),
         }
