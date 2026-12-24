@@ -2481,7 +2481,14 @@ fn installed_heat_intervals() {
     check_heat_project("heat_intervals");
 }
 
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_heat_fixtemp() {
+    check_heat_project("heat_fixtemp");
+}
+
 fn check_heat_project(fixture: &str) {
+    let fixtemp = fixture == "heat_fixtemp";
     let radiation = fixture == "heat_radiation";
     let intervals = fixture == "heat_intervals";
     use std::fs;
@@ -2496,7 +2503,16 @@ fn check_heat_project(fixture: &str) {
             fs::copy(input.join(name), baseline.path().join(name)).unwrap();
         }
         let mut control = fs::read_to_string(input.join("block.cnt")).unwrap();
-        if edit && intervals {
+        if edit && fixtemp {
+            let mesh = baseline.path().join("block.msh");
+            let content = fs::read_to_string(&mesh).unwrap().replace("1,0.2", "0.875,0.25");
+            fs::write(mesh,content).unwrap();
+            control = control.replace("\r\n","\n")
+                .replace("LOWER,60", "LOWER,80")
+                .replace("20,0.4","24,0.4")
+                .replace("!INITIAL_CONDITION","!AMPLITUDE,NAME=BOOST\n1,0\n1.25,0.4\n!INITIAL_CONDITION")
+                .replace("!FIXTEMP\n6,40","!FIXTEMP,AMP=BOOST\n6,40");
+        } else if edit && intervals {
             control = control
                 .replace("\r\n", "\n")
                 .replace(
@@ -2532,7 +2548,9 @@ fn check_heat_project(fixture: &str) {
             "block",
             installed_run(SolverLaunchMode::Direct),
         );
-        if edit && intervals {
+        if edit && fixtemp {
+            crate::solver_editor::dynamic_tests::edit_heat_fixtemp(&mut app);
+        } else if edit && intervals {
             crate::solver_editor::dynamic_tests::edit_heat_intervals(&mut app);
         } else if edit {
             crate::solver_editor::dynamic_tests::edit_heat_exchanges(&mut app, radiation);
@@ -2558,12 +2576,15 @@ fn check_heat_project(fixture: &str) {
         assert_eq!(msh.mesh.surface_sets[0].name, "TOP");
         let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
         assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
-        assert_eq!(cnt.amplitudes, before.amplitudes);
+        let mut tables = msh.amplitudes;
+        tables.extend(cnt.amplitudes);
+        assert_eq!(tables, before.amplitudes);
         let solver = cnt.solver.unwrap();
         assert_eq!(
             solver.initial_temperatures,
             before.solver.initial_temperatures
         );
+        assert_eq!(solver.fixed_temperatures, before.solver.fixed_temperatures);
         assert_eq!(solver.heat, before.solver.heat);
         assert_eq!(solver.heat_timepoints, before.solver.heat_timepoints);
         assert_eq!(solver.heat_exchanges, before.solver.heat_exchanges);
@@ -2628,6 +2649,12 @@ fn check_heat_project(fixture: &str) {
             };
             let a = read(baseline.path());
             let b = read(out);
+            if fixtemp && i > 0 {
+                let lower = if edit { [52.,64.,200./3.,60.] } else { [45.,60.,52.5,45.] };
+                assert!((b[&1] - lower[i as usize-1]).abs() < 1e-8);
+                assert!((b[&5] - (40. - time * if edit {40.} else {50.})).abs() < 1e-8);
+                assert!((b[&6] - (40. + time * if edit {25.} else {0.})).abs() < 1e-8);
+            }
             for (node, &loaded) in msh.mesh.nodes.iter().zip(values.iter()) {
                 let id = node.id.0;
                 let err = (a[&id] - b[&id]).abs();

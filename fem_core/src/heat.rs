@@ -219,3 +219,11 @@ impl HeatExchange {
             && self.ambient_amp.as_deref().is_none_or(group_name)
     }
 }
+
+impl crate::FixedTemperature {
+    pub fn valid(&self) -> bool {
+        (group_name(&self.node_group) || self.node_group.parse::<i32>().is_ok_and(|id| id > 0))
+            && self.temperature.is_finite()
+            && self.amplitude.as_deref().is_none_or(group_name)
+    }
+}

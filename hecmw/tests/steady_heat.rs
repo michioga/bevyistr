@@ -43,6 +43,7 @@ COLD,0
 fn read(dir: &Path) -> (FemModel, AnalysisSetup) {
     let input = load_mesh_project(dir.join("block.msh")).unwrap();
     let mut setup = AnalysisSetup {
+        amplitudes: input.amplitudes,
         materials: input.materials,
         sections: input.sections,
         import_issues: input.import_issues,
@@ -348,5 +349,42 @@ fn invalid_heat_intervals_and_time_tables_block_publication() {
     ] {
         let (m, s) = project(FILM_MESH, &cnt.replace(from, to));
         assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
+    }
+}
+
+const FIXED_MESH: &str = include_str!("fixtures/heat_fixtemp/block.msh");
+const FIXED_CNT: &str = include_str!("fixtures/heat_fixtemp/block.cnt");
+
+#[test]
+fn fixed_cards_keep_boundaries_amp_scope_and_both_table_sources() {
+    let cnt = FIXED_CNT.replace("\r\n", "\n").replace("6,40\n", "6,40\n7,0\n!FIXTEMP\n8,20\n");
+    let (m,s) = project(FIXED_MESH, &cnt);
+    assert!(s.import_issues.is_empty(), "{:?}",s.import_issues);
+    let rows = &s.solver.fixed_temperatures;
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0].amplitude.as_deref(), Some("RAMP"));
+    assert_eq!(rows[1].amplitude.as_deref(), Some("COOL"));
+    assert!(rows[2..].iter().all(|bc| bc.amplitude.is_none()));
+    assert!(!rows[3].starts_card && rows[4].starts_card);
+    let out = tempfile::tempdir().unwrap();
+    write_frontistr_project(out.path(),"block",&m,&s).unwrap();
+    let text = fs::read_to_string(out.path().join("block.cnt")).unwrap();
+    assert_eq!(text.matches("!FIXTEMP").count(),4);
+    assert!(text.find("!AMPLITUDE").unwrap() < text.find("!FIXTEMP").unwrap());
+    let (_,again) = read(out.path());
+    assert!(again.import_issues.is_empty());
+    assert_eq!(again.solver.fixed_temperatures, *rows);
+    assert_eq!(again.amplitudes,s.amplitudes);
+}
+
+#[test]
+fn invalid_fixed_temperature_cards_cannot_be_published() {
+    for (a,b) in [
+        ("AMP=COOL","AMP=NONE"),("AMP=COOL","AMP="),("AMP=COOL","AMP=COOL,AMP=RAMP"),
+        ("AMP=COOL","AMP1=COOL"),("6,40","5,30"),("6,40","LOWER,30"),
+        ("6,40","999,40"),("6,40","6,NaN"),("5,40","5,40,1"),
+    ] {
+        let (m,s) = project(FIXED_MESH,&FIXED_CNT.replace(a,b));
+        assert!(validate_frontistr_project(&m,&s).has_errors(),"{b}");
     }
 }

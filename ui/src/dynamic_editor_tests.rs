@@ -201,6 +201,8 @@ fn heat_edits_target_the_selected_row_and_reject_unordered_temperatures() {
     setup.solver.fixed_temperatures.push(fem_core::FixedTemperature {
         node_group: "HOT".into(),
         temperature: 100.,
+        amplitude: None,
+        starts_card: true,
     });
     let mut material = fem_core::FemMaterial::new("AL");
     material.thermal = Some(fem_core::ThermalProperties {
@@ -444,4 +446,76 @@ fn heat_intervals_edit_selected_row_and_protect_referenced_tables() {
     let solver = &app.world().resource::<AnalysisSetup>().solver;
     assert!(solver.heat.timepoints.is_none() && solver.heat_timepoints.is_empty());
     assert_eq!(solver.heat.rows.len(), 1);
+}
+
+pub(crate) fn edit_heat_fixtemp(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (FixedGroup, "1"),
+        (FixedValue, "80"),
+        (TableNumber, "1"),
+        (TableRow, "2"),
+        (TableValue, "0.875"),
+        (TableTime, "0.25"),
+        (TableNumber, "2"),
+        (TableRow, "2"),
+        (TableValue, "24"),
+        (NewHeatAmp, "BOOST, RELATIVE, 1, 0, 1.25, 0.4"),
+        (FixedGroup, "3"),
+        (FixedEntry, "6, 40, BOOST"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{field:?} {:?}", state.error);
+    }
+}
+
+#[test]
+fn fixed_temperature_rows_can_be_created_reassigned_and_removed() {
+    use SolverField::*;
+    let mut setup = AnalysisSetup::default();
+    setup.solver.analysis_type = AnalysisType::Heat;
+    let mut app = App::new();
+    app.insert_resource(setup);
+    attach(&mut app);
+    for (field,value) in [
+        (NewHeatAmp,"COOL, ABSOLUTE, 50, 0, 20, 1"),
+        (FixedEntry,"TOP, 50, COOL"),
+        (FixedGroup,"2"),
+        (FixedEntry,"3, 40"),
+        (NewHeatAmp,"WARM, RELATIVE, 1, 0, 2, 1"),
+        (TableRow,"2"),
+        (FixedGroup,"1"),
+    ] {
+        type_value(&mut app, field, value);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<SolverEditorState>().error.is_none(), "{field:?}");
+    }
+    let state = app.world().resource::<SolverEditorState>();
+    assert_eq!((state.table, state.row), (0, 0));
+    type_value(&mut app, FixedGroup, "2");
+    key(&mut app, KeyCode::Enter);
+    for (field, value) in [
+        (FixedEntry,"TOP, 60"), (FixedEntry,"3, 40, UNKNOWN"),
+        (FixedEntry,"0, 10"), (FixedEntry,"3, NaN"),
+        (NewHeatAmp,"cool, RELATIVE, 1, 0"), (NewHeatAmp,"X, RELATIVE, 1, 1, 2, 1"),
+    ] {
+        type_value(&mut app, field, value);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<SolverEditorState>().error.is_some(), "{value}");
+        key(&mut app, KeyCode::Escape);
+    }
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert!(setup.amplitudes[0].absolute);
+    assert_eq!(setup.solver.fixed_temperatures[0].amplitude.as_deref(), Some("COOL"));
+    for (field, value) in [(FixedEntry, "-"), (FixedGroup, "1"), (FixedEntry, "TOP, 30")] {
+        type_value(&mut app, field, value);
+        key(&mut app, KeyCode::Enter);
+    }
+    let rows = &app.world().resource::<AnalysisSetup>().solver.fixed_temperatures;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].amplitude, None);
+    assert_eq!(rows[0].temperature, 30.);
 }

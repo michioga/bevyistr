@@ -114,14 +114,18 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
                 .iter()
                 .any(|f| f.coefficient > 0.))
             || fixed.iter().any(|bc| {
-                !bc.temperature.is_finite()
-                    || bc.node_group.trim().is_empty()
-                    || bc.node_group.contains([',', '\n', '\r', '#', '!'])
-                    || bc.node_group.parse::<i64>().is_ok_and(|n| n <= 0)
+                !bc.valid()
                     || !names.insert(bc.node_group.to_ascii_uppercase())
             })
         {
             blockers.push("FIXTEMP needs distinct nodes or groups and finite temperatures".into());
+        }
+        for bc in fixed {
+            if let Some(amp) = &bc.amplitude
+                && !setup.amplitudes.iter().any(|table| table.name.eq_ignore_ascii_case(amp))
+            {
+                blockers.push(format!("FIXTEMP on {} references unknown AMP={amp}", bc.node_group));
+            }
         }
         if !setup.boundary_conditions.is_empty()
             || !setup.nodal_loads.is_empty()
@@ -727,11 +731,18 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
         }
         writeln!(o, "{:e}, {:e}", row.coefficient, row.ambient).unwrap();
     }
-    if !solver.fixed_temperatures.is_empty() {
-        writeln!(o, "!FIXTEMP").unwrap();
-        for bc in &solver.fixed_temperatures {
-            writeln!(o, " {}, {:e}", bc.node_group, bc.temperature).unwrap();
+    let mut previous_amp = None;
+    for bc in &solver.fixed_temperatures {
+        let amp = bc.amplitude.as_deref();
+        if bc.starts_card || previous_amp != Some(amp) {
+            write!(o, "!FIXTEMP").unwrap();
+            if let Some(name) = amp {
+                write!(o, ", AMP={name}").unwrap();
+            }
+            writeln!(o).unwrap();
+            previous_amp = Some(amp);
         }
+        writeln!(o, " {}, {:e}", bc.node_group, bc.temperature).unwrap();
     }
     let mut previous = None;
     for flux in &solver.heat_fluxes {

@@ -615,29 +615,23 @@ fn condition_group_id(header: &KeywordHeader) -> u32 {
         .unwrap_or(1)
 }
 
-fn fixed_temperatures(rows: &[&str]) -> Option<Vec<fem_core::FixedTemperature>> {
+fn fixed_temperatures(
+    header: &KeywordHeader,
+    rows: &[&str],
+) -> Option<Vec<fem_core::FixedTemperature>> {
     if rows.is_empty() {
         return None;
     }
-    let mut names = std::collections::HashSet::new();
-    rows.iter()
-        .map(|line| {
-            let (name, value) = line.split_once(',')?;
-            let name = name.trim();
-            let temperature = value.trim().replace(['D', 'd'], "e").parse::<f64>().ok()?;
-            if name.is_empty()
-                || name.parse::<i64>().is_ok_and(|id| id <= 0)
-                || !names.insert(name.to_ascii_uppercase())
-                || !temperature.is_finite()
-            {
-                return None;
-            }
-            Some(fem_core::FixedTemperature {
-                node_group: name.to_owned(),
-                temperature,
-            })
-        })
-        .collect()
+    rows.iter().enumerate().map(|(i, line)| {
+        let (name, value) = line.split_once(',')?;
+        let row = fem_core::FixedTemperature {
+            node_group: name.trim().to_owned(),
+            temperature: value.trim().replace(['D', 'd'], "e").parse().ok()?,
+            amplitude: header.params.get("AMP").cloned(),
+            starts_card: i == 0,
+        };
+        row.valid().then_some(row)
+    }).collect()
 }
 
 fn card_rows<'a>(lines: &[&'a str]) -> Vec<&'a str> {
@@ -835,10 +829,10 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
             }
             "FIXTEMP" => {
-                if let Some(groups) = fixed_temperatures(&card_rows(&lines[i + 1..])) {
+                if let Some(groups) = fixed_temperatures(&header, &card_rows(&lines[i + 1..])) {
                     data.solver
                         .get_or_insert_with(SolverSettings::default)
-                        .fixed_temperatures = groups;
+                        .fixed_temperatures.extend(groups);
                 }
                 i += 1;
             }

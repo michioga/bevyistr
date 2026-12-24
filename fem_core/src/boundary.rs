@@ -381,6 +381,9 @@ impl ThermalProperties {
 pub struct FixedTemperature {
     pub node_group: String,
     pub temperature: f64,
+    pub amplitude: Option<String>,
+    /// Preserve adjacent !FIXTEMP cards even when they use the same AMP.
+    pub starts_card: bool,
 }
 
 /// Material properties from the FrontISTR material cards.

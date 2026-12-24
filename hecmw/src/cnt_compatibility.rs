@@ -82,6 +82,7 @@ pub(super) fn audit(
             "WRITE"
                 | "HEAT"
                 | "TIME_POINTS"
+                | "FIXTEMP"
                 | "CFLUX"
                 | "DFLUX"
                 | "INITIAL_CONDITION"
@@ -125,7 +126,6 @@ pub(super) fn audit(
             "SOLUTION"
                 | "SOLVER"
                 | "HEAT"
-                | "FIXTEMP"
                 | "INITIAL_CONDITION"
                 | "STATIC"
                 | "EIGEN"
@@ -237,16 +237,13 @@ pub(super) fn audit(
             time_law_seen |= matches!(name, "VISCOELASTIC" | "CREEP");
         }
     }
-    if data
-        .solver
-        .as_ref()
-        .is_some_and(|s| s.analysis_type == AnalysisType::Heat)
-        && (!seen.contains("HEAT")
-            || (!seen.contains("FIXTEMP")
-                && data.solver.as_ref().is_some_and(|s| {
-                    s.heat.has_steady() && !s.heat_exchanges.iter().any(|f| f.coefficient > 0.)
-                })))
-    {
+    if data.solver.as_ref().is_some_and(|s| {
+        s.analysis_type == AnalysisType::Heat
+            && (!seen.contains("HEAT")
+                || (s.fixed_temperatures.is_empty()
+                    && s.heat.has_steady()
+                    && !s.heat_exchanges.iter().any(|f| f.coefficient > 0.)))
+    }) {
         let (index, line) = lines
             .iter()
             .copied()
@@ -394,8 +391,8 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             solver.heat.validate_tables(&solver.heat_timepoints).err()
         }),
         "CFLUX" | "DFLUX" => super::heat::fluxes(h, body).err(),
-        "FIXTEMP" => (!heat || super::fixed_temperatures(body).is_none()).then(|| {
-            "FIXTEMP requires HEAT, distinct nodes or node groups and finite temperatures".into()
+        "FIXTEMP" => (!heat || super::fixed_temperatures(h, body).is_none()).then(|| {
+            "FIXTEMP requires HEAT, a node or group, a finite temperature and an optional AMP name".into()
         }),
         "DYNAMIC" => {
             if data.solver.as_ref().is_none_or(|solver| solver.analysis_type != AnalysisType::Dynamic) {

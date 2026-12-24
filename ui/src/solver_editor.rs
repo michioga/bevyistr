@@ -81,6 +81,8 @@ pub(crate) enum SolverField {
     FluxIndex,
     FluxEntry,
     FixedGroup,
+    FixedEntry,
+    NewHeatAmp,
     FixedValue,
     HeatTable,
     HeatPoint,
@@ -154,6 +156,8 @@ impl SolverField {
             Self::ExchangeEntry => "Heat transfer",
             Self::FluxIndex => "Heat flux number",
             Self::FluxEntry => "Heat flux",
+            Self::FixedEntry => "Fixed node/group, temperature, AMP",
+            Self::NewHeatAmp => "New heat amplitude",
             Self::FixedGroup => "FIXTEMP group",
             Self::FixedValue => "Fixed temperature",
             Self::HeatTable => "Thermal table",
@@ -237,7 +241,8 @@ impl SolverField {
             | Self::ExchangeEntry
             | Self::FluxIndex
             | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
-            Self::FixedGroup | Self::FixedValue => {
+            Self::FixedGroup | Self::FixedEntry | Self::NewHeatAmp => settings.analysis_type == AnalysisType::Heat,
+            Self::FixedValue => {
                 settings.analysis_type == AnalysisType::Heat
                     && !settings.fixed_temperatures.is_empty()
             }
@@ -264,12 +269,15 @@ impl SolverField {
             | Self::DynamicIncrement
             | Self::DynamicEnd
             | Self::DynamicLog
-            | Self::DynamicUtable
-            | Self::TableNumber
+            | Self::DynamicUtable => {
+                settings.analysis_type == AnalysisType::Dynamic && settings.dynamic.is_some()
+            }
+            Self::TableNumber
             | Self::TableRow
             | Self::TableValue
             | Self::TableTime => {
-                settings.analysis_type == AnalysisType::Dynamic && settings.dynamic.is_some()
+                settings.analysis_type == AnalysisType::Heat
+                    || (settings.analysis_type == AnalysisType::Dynamic && settings.dynamic.is_some())
             }
             Self::ContactAugmentationIterations => {
                 settings.analysis_type == AnalysisType::NlStatic
@@ -422,6 +430,8 @@ pub(crate) struct SolverEditorState {
 
 #[derive(Debug, Clone, PartialEq)]
 enum ParsedSolverValue {
+    Fixed(Option<fem_core::FixedTemperature>),
+    NewAmp(fem_core::Amplitude),
     Initial(Option<fem_core::InitialTemperature>),
     Exchange(Option<fem_core::HeatExchange>),
     HeatRow(Option<fem_core::HeatInterval>),
@@ -645,6 +655,7 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Flux no.", FluxIndex, "FluxIndexInput"),
         ("Type, ID, value", FluxEntry, "FluxEntryInput"),
         ("Group no.", FixedGroup, "FixedGroupInput"),
+        ("ID, temp., AMP", FixedEntry, "FixedEntryInput"),
         ("Fixed temperature", FixedValue, "FixedValueInput"),
         ("Property no.", HeatTable, "HeatTableInput"),
         ("Point no.", HeatPoint, "HeatPointInput"),
@@ -659,6 +670,7 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         .spawn_scene(solver_hint("", 10.0))
         .insert((ChildOf(panel), SolverControlGroup::AmplitudeInfo));
     for (label, field, name) in [
+        ("New AMP (CSV)", NewHeatAmp, "NewHeatAmpInput"),
         ("Table no.", TableNumber, "AmplitudeTableInput"),
         ("Point no.", TableRow, "AmplitudeRowInput"),
         ("Value", TableValue, "AmplitudeValueInput"),
@@ -775,13 +787,15 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
         SolverField::FluxEntry
             | SolverField::InitialEntry
             | SolverField::ExchangeEntry
+            | SolverField::FixedEntry
+            | SolverField::NewHeatAmp
             | SolverField::HeatRowEntry
             | SolverField::TimeSetEntry
             | SolverField::HeatTimeName
     );
     let editable = EditableText {
         visible_width: Some(12.0),
-        max_characters: if field == SolverField::TimeSetEntry {
+        max_characters: if matches!(field, SolverField::TimeSetEntry | SolverField::NewHeatAmp) {
             None
         } else {
             Some(if row_input { 256 } else { 32 })
@@ -889,7 +903,7 @@ pub(crate) fn solver_numeric_input_system(
     if state.flux > setup.solver.heat_fluxes.len() {
         state.flux = 0;
     }
-    if state.fixed != 0 && state.fixed >= setup.solver.fixed_temperatures.len() {
+    if state.fixed > setup.solver.fixed_temperatures.len() {
         state.fixed = 0;
     }
     if state.heat_table != 0 && state.heat_table >= setup.materials.len() * 3 {
@@ -1088,14 +1102,13 @@ pub(crate) fn solver_numeric_input_system(
                         exchanges.len() + 1,
                     ));
                     let fixed = &setup.solver.fixed_temperatures;
-                    if let Some(bc) = fixed.get(state.fixed) {
-                        label.push_str(&format!(
-                            "\nFIXTEMP {}/{} | {}",
-                            state.fixed + 1,
-                            fixed.len(),
-                            bc.node_group
-                        ));
-                    }
+                    label.push_str(&format!(
+                        "\nFIXTEMP {} | {} | {} to add\nNode/group, temperature[, AMP]\
+                         \nNew AMP: name, RELATIVE/ABSOLUTE,\nvalue, time, ...",
+                        state.fixed + 1,
+                        fixed.get(state.fixed).map(fixed_text).unwrap_or_else(|| "new".into()),
+                        fixed.len() + 1,
+                    ));
                     if SolverField::HeatTable.visible(&setup) {
                         label.push_str(&format!(
                             "\n{} | {} ({}/{}) | point {}/{}",
@@ -1271,6 +1284,9 @@ impl SolverEditorState {
                 .get(self.flux)
                 .map(flux_text)
                 .unwrap_or_default(),
+            SolverField::NewHeatAmp => String::new(),
+            SolverField::FixedEntry => setup.solver.fixed_temperatures.get(self.fixed)
+                .map(fixed_text).unwrap_or_default(),
             SolverField::FixedGroup => (self.fixed + 1).to_string(),
             SolverField::FixedValue => format_optional_real(
                 setup
@@ -1319,6 +1335,42 @@ impl SolverEditorState {
     ) -> Result<ParsedSolverValue, String> {
         let heat = &setup.solver.heat;
         let tables = &setup.solver.heat_timepoints;
+        let fixed = &setup.solver.fixed_temperatures;
+        if field == SolverField::NewHeatAmp {
+            let table = parse_new_heat_amp(text)?;
+            if setup.amplitudes.iter().any(|a| a.name.eq_ignore_ascii_case(&table.name)) {
+                return Err("amplitude name already used".into());
+            }
+            return Ok(ParsedSolverValue::NewAmp(table));
+        }
+        if field == SolverField::FixedValue && self.fixed >= fixed.len() {
+            return Err("add the new row with ID, temp., AMP first".into());
+        }
+        if field == SolverField::FixedEntry {
+            if text.trim() == "-" && self.fixed < fixed.len() {
+                return Ok(ParsedSolverValue::Fixed(None));
+            }
+            let cols: Vec<_> = text.split(',').map(str::trim).collect();
+            if !(2..=3).contains(&cols.len()) {
+                return Err("enter node/group, temperature[, AMP]".into());
+            }
+            let amplitude = cols.get(2).filter(|a| !a.is_empty()).map(|a| a.to_string());
+            if let Some(name) = &amplitude
+                && !setup.amplitudes.iter().any(|a| a.name.eq_ignore_ascii_case(name))
+            {
+                return Err("unknown AMP, add the amplitude table first".into());
+            }
+            let row = fem_core::FixedTemperature {
+                node_group: cols[0].into(),
+                temperature: cols[1].parse().map_err(|_| "invalid temperature")?,
+                starts_card: fixed.get(self.fixed).is_none_or(|old| old.starts_card || old.amplitude != amplitude),
+                amplitude,
+            };
+            if !row.valid() || fixed.iter().enumerate().any(|(i,r)| i != self.fixed && r.node_group.eq_ignore_ascii_case(cols[0])) {
+                return Err("check target, duplicate group and finite temperature".into());
+            }
+            return Ok(ParsedSolverValue::Fixed(Some(row)));
+        }
         if field == SolverField::HeatRowEntry {
             if text.trim() == "-" {
                 if heat.rows.len() <= 1 || self.interval >= heat.rows.len() {
@@ -1448,7 +1500,7 @@ impl SolverEditorState {
                 return Err("load number out of range".into());
             }
             (SolverField::FixedGroup, ParsedSolverValue::Integer(n))
-                if n as usize > setup.solver.fixed_temperatures.len() =>
+                if n as usize > setup.solver.fixed_temperatures.len() + 1 =>
             {
                 return Err("group out of range".into());
             }
@@ -1562,6 +1614,22 @@ impl SolverEditorState {
             (SolverField::FluxEntry, ParsedSolverValue::Flux(entry)) => {
                 update_heat_row(&mut setup.solver.heat_fluxes, self.flux, entry)
             }
+            (SolverField::NewHeatAmp, ParsedSolverValue::NewAmp(table)) => {
+                self.table = setup.amplitudes.len();
+                self.row = 0;
+                setup.amplitudes.push(table);
+            }
+            (SolverField::FixedEntry, ParsedSolverValue::Fixed(entry)) => {
+                let rows = &mut setup.solver.fixed_temperatures;
+                if let Some(old) = rows.get(self.fixed)
+                    && entry.as_ref().map_or(old.starts_card, |new| new.amplitude != old.amplitude)
+                    && let Some(next) = rows.get_mut(self.fixed + 1)
+                {
+                    next.starts_card = true;
+                }
+                update_heat_row(rows, self.fixed, entry);
+                self.fixed = self.fixed.min(rows.len().saturating_sub(1));
+            }
             (SolverField::FixedGroup, ParsedSolverValue::Integer(n)) => self.fixed = n as usize - 1,
             (SolverField::FixedValue, ParsedSolverValue::Double(v)) => {
                 setup.solver.fixed_temperatures[self.fixed].temperature = v
@@ -1609,6 +1677,16 @@ impl SolverEditorState {
                 }
             }
             (_, value) => apply_solver_value(&mut setup.solver, field, value),
+        }
+        if matches!(field, SolverField::FixedGroup | SolverField::FixedEntry)
+            && let Some(name) = setup.solver.fixed_temperatures.get(self.fixed)
+                .and_then(|bc| bc.amplitude.as_deref())
+            && let Some(index) = setup.amplitudes.iter()
+                .position(|table| table.name.eq_ignore_ascii_case(name))
+            && index != self.table
+        {
+            self.table = index;
+            self.row = 0;
         }
     }
 }
@@ -1710,6 +1788,8 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         | SolverField::ExchangeEntry
         | SolverField::FluxIndex
         | SolverField::FluxEntry
+        | SolverField::FixedEntry
+        | SolverField::NewHeatAmp
         | SolverField::FixedGroup
         | SolverField::FixedValue
         | SolverField::HeatTable
@@ -1918,6 +1998,40 @@ fn time_set_text(table: &fem_core::TimePoints) -> String {
         } => format!("GENERATE, {start}, {end}, {interval}"),
     };
     format!("{}, {basis}, {data}", table.name)
+}
+
+fn fixed_text(row: &fem_core::FixedTemperature) -> String {
+    let mut text = format!("{}, {:e}", row.node_group, row.temperature);
+    if let Some(amp) = &row.amplitude {
+        text.push_str(&format!(", {amp}"));
+    }
+    text
+}
+
+fn parse_new_heat_amp(text: &str) -> Result<fem_core::Amplitude, String> {
+    let cols: Vec<_> = text.split(',').map(str::trim).collect();
+    let [name, mode, data @ ..] = cols.as_slice() else {
+        return Err("enter name, RELATIVE/ABSOLUTE, value, time, ...".into());
+    };
+    let absolute = match mode.to_ascii_uppercase().as_str() {
+        "RELATIVE" => false,
+        "ABSOLUTE" => true,
+        _ => return Err("use RELATIVE or ABSOLUTE".into()),
+    };
+    let mut points = Vec::new();
+    for pair in data.chunks(2) {
+        let [value, time] = pair else { return Err("enter value, time pairs".into()); };
+        points.push((value.parse().map_err(|_| "invalid amplitude")?,
+                     time.parse().map_err(|_| "invalid time")?));
+    }
+    let table = fem_core::Amplitude {
+        name: (*name).into(),
+        source: fem_core::AmplitudeSource::Cnt,
+        absolute,
+        points: points.into(),
+    };
+    table.validate()?;
+    Ok(table)
 }
 
 fn initial_text(row: &fem_core::InitialTemperature) -> String {
