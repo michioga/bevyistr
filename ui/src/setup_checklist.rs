@@ -141,9 +141,12 @@ pub(crate) fn update(
 
     let materials = material_status(model.as_deref(), &setup);
     let heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat;
+    let temperatures = setup.solver.applied_temperatures.len();
+    let temperature_only = temperatures > 0 && setup.nodal_loads.is_empty()
+        && setup.distributed_loads.is_empty();
     for (item, mut button) in &mut buttons {
         if *item == ChecklistItem::Loads {
-            *button = SidebarPageButton::Page(if heat || setup.solver.frequency.is_some() {
+            *button = SidebarPageButton::Page(if heat || temperature_only || setup.solver.frequency.is_some() {
                 SidebarPage::Solve
             } else {
                 item.page()
@@ -178,7 +181,12 @@ pub(crate) fn update(
     } else {
         format!("{constraints} defined")
     };
-    let load_status = format!("{nodal} nodal · {distributed} distributed");
+    let mut load_status = format!("{nodal} nodal · {distributed} distributed");
+    if temperature_only {
+        load_status = format!("{temperatures} temperature rows");
+    } else if temperatures > 0 {
+        load_status.push_str(&format!(" · {temperatures} temp."));
+    }
     let (contact_status, contact_color) = match model.as_deref() {
         None => ("No model".into(), TEXT_MUTED),
         Some(model) => match model.contacts.len() {
@@ -198,7 +206,7 @@ pub(crate) fn update(
                 (flux_status.as_str(), DEFINED)
             }
             ChecklistItem::Loads if harmonic.is_some() => (harmonic.as_deref().unwrap(), DEFINED),
-            ChecklistItem::Loads if nodal + distributed > 0 => (load_status.as_str(), DEFINED),
+            ChecklistItem::Loads if nodal + distributed + temperatures > 0 => (load_status.as_str(), DEFINED),
             ChecklistItem::Loads if heat => ("Not required", TEXT_MUTED),
             ChecklistItem::Loads | ChecklistItem::BoundaryConditions => ("None defined", REVIEW),
             ChecklistItem::Contact => (contact_status.as_str(), contact_color),

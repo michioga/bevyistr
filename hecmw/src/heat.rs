@@ -138,6 +138,11 @@ pub(super) fn fluxes(h: &KeywordHeader, rows: &[&str]) -> Result<Vec<HeatFlux>, 
         .collect()
 }
 
+pub(super) fn scalar(rows: &[&str]) -> Result<f64, &'static str> {
+    let [value] = rows else { return Err("Expected one scalar row") };
+    real(value)
+}
+
 pub(super) fn initial(
     h: &KeywordHeader,
     rows: &[&str],
@@ -150,18 +155,25 @@ pub(super) fn initial(
     {
         return Err("Expected INITIAL_CONDITION, TYPE=TEMPERATURE with node group rows");
     }
+    temperatures(rows, false)
+}
+
+pub(super) fn temperatures(rows: &[&str], applied: bool) -> Result<Vec<fem_core::InitialTemperature>, &'static str> {
+    if rows.is_empty() {
+        return Err("Expected node or group temperature rows");
+    }
     rows.iter()
         .map(|line| {
             let (name, value) = line
                 .split_once(',')
-                .ok_or("Expected node group, initial temperature")?;
+                .ok_or("Expected target, temperature")?;
             let row = fem_core::InitialTemperature {
                 node_group: name.trim().to_owned(),
                 temperature: real(value)?,
             };
-            row.valid()
+            (if applied { row.valid_applied() } else { row.valid() })
                 .then_some(row)
-                .ok_or("Initial temperature requires a named node group")
+                .ok_or("Invalid temperature target or value")
         })
         .collect()
 }

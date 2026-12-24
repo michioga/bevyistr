@@ -416,3 +416,42 @@ fn surface_flux_round_trip_and_invalid_targets() {
     let (m, s) = project(&mesh, &cnt.replace("AMP=HT", "AMP=UNKNOWN"));
     assert!(validate_frontistr_project(&m, &s).has_errors());
 }
+
+#[test]
+fn static_temperature_targets_and_expansion_round_trip() {
+    let mesh = include_str!("fixtures/thermal_stress/block.msh").replace("\r\n", "\n");
+    let cnt = include_str!("fixtures/thermal_stress/block.cnt").replace("\r\n", "\n");
+    for in_mesh in [true, false] {
+        let mut mesh = mesh.clone();
+        let mut cnt = cnt.replace("UPPER,120", "5,120").replace("!REFTEMP\n20", "!REFTEMP\n0");
+        if !in_mesh {
+            mesh = mesh.replace("ITEM=3\n!ITEM=1", "ITEM=2\n!ITEM=1").replace("!ITEM=3\n1.2e-5\n", "");
+            cnt = cnt.replace("!SOLVER", "!MATERIAL,NAME=MAT\n!ELASTIC\n200000,0.3\n!DENSITY\n7.85e-9\n!EXPANSION_COEF,TYPE=ISOTROPIC\n1.2d-5\n!SOLVER");
+        }
+        let (model, setup) = project(&mesh, &cnt);
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        assert_eq!(setup.materials[0].expansion, Some(1.2e-5));
+        assert_eq!(setup.materials[0].expansion_in_mesh, in_mesh);
+        assert_eq!(setup.solver.reference_temperature, Some(0.));
+        assert_eq!(setup.solver.applied_temperatures[1].node_group, "5");
+        let out = tempfile::tempdir().unwrap();
+        write_frontistr_project(out.path(), "block", &model, &setup).unwrap();
+        let (_, again) = read(out.path());
+        assert!(again.import_issues.is_empty(), "{:?}", again.import_issues);
+        assert_eq!(again.materials, setup.materials);
+        assert_eq!(again.solver.reference_temperature, Some(0.));
+        assert_eq!(again.solver.applied_temperatures, setup.solver.applied_temperatures);
+        assert_eq!(again.solver.initial_temperatures, setup.solver.initial_temperatures);
+    }
+    for (from, to) in [
+        ("UPPER,120", "UNKNOWN,120"), ("UPPER,120", "999,120"),
+        ("UPPER,120", "UPPER,NaN"), ("UPPER,120", "UPPER,120,0"),
+        ("!TEMPERATURE", "!TEMPERATURE,READRESULT=1"),
+        ("!REFTEMP\n20", "!REFTEMP\n20\n10"), ("!REFTEMP\n20", "!REFTEMP\nNaN"),
+        ("!REFTEMP", "!REFTEMP\n10\n!REFTEMP"),
+        ("TYPE=STATIC", "TYPE=EIGEN"),
+    ] {
+        let (m, s) = project(&mesh, &cnt.replace(from, to));
+        assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
+    }
+}

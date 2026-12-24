@@ -726,13 +726,16 @@ fn write_mesh_materials(out: &mut String, materials: &[FemMaterial]) {
                 material.poisson_ratio.unwrap_or(0.0),
                 material.density,
             ));
-        let item_count = if density.is_some() { 2 } else { 1 };
+        let item_count = if material.expansion_in_mesh { 3 } else if density.is_some() { 2 } else { 1 };
         writeln!(out, "!MATERIAL,NAME={},ITEM={item_count}", material.name,).unwrap();
         writeln!(out, "!ITEM=1,SUBITEM=2").unwrap();
         writeln!(out, " {},{}", young, poisson,).unwrap();
         if let Some(density) = density {
             writeln!(out, "!ITEM=2,SUBITEM=1").unwrap();
             writeln!(out, " {density}").unwrap();
+        }
+        if material.expansion_in_mesh && let Some(alpha) = material.expansion {
+            writeln!(out, "!ITEM=3,SUBITEM=1\n {alpha:e}").unwrap();
         }
     }
 }

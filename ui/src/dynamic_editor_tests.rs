@@ -535,3 +535,22 @@ fn fixed_temperature_rows_can_be_created_reassigned_and_removed() {
     assert_eq!(rows[0].amplitude, None);
     assert_eq!(rows[0].temperature, 30.);
 }
+
+pub(crate) fn edit_thermal_stress(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (ReferenceTemp, "10"),
+        (InitialIndex, "1"),
+        (InitialEntry, "ALL, 10"),
+        (AppliedIndex, "2"),
+        (AppliedEntry, "UPPER, 150"),
+        (ExpansionMaterial, "1"),
+        (ExpansionValue, "1.4e-5"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{field:?} {:?}", state.error);
+    }
+}

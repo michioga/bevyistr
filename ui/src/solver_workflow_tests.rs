@@ -2697,3 +2697,194 @@ fn check_heat_project(fixture: &str) {
         }
     }
 }
+
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_thermal_stress() {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hecmw/tests/fixtures")
+        .join("thermal_stress");
+    for edit in [false, true] {
+        check_thermal_stress(&input, edit, false);
+    }
+}
+
+#[test]
+#[ignore = "Requires installed FrontISTR and BEVYISTR_TUTORIAL_DIR"]
+fn installed_thermal_stress_f361() {
+    let tutorial = std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap();
+    let source = Path::new(&tutorial).join("../tests/feature/analysis/static/exF");
+    let input = tempfile::tempdir().unwrap();
+    for ext in ["cnt", "msh"] {
+        std::fs::copy(
+            source.join(format!("F361.{ext}")),
+            input.path().join(format!("block.{ext}")),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        input.path().join("hecmw_ctrl.dat"),
+        include_str!("../../hecmw/tests/fixtures/thermal_stress/hecmw_ctrl.dat"),
+    )
+    .unwrap();
+    check_thermal_stress(input.path(), false, true);
+}
+
+fn check_thermal_stress(input: &Path, edit: bool, f361: bool) {
+    use std::fs;
+    let baseline = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let out = output.path();
+    for name in ["block.msh", "hecmw_ctrl.dat"] {
+        fs::copy(input.join(name), baseline.path().join(name)).unwrap();
+    }
+    let mut control = fs::read_to_string(input.join("block.cnt")).unwrap();
+    if edit {
+        control = control
+            .replace("\r\n", "\n")
+            .replace("!REFTEMP\n20", "!REFTEMP\n10")
+            .replace("ALL,20", "ALL,10")
+            .replace("UPPER,120", "UPPER,150");
+        let path = baseline.path().join("block.msh");
+        let raw = fs::read_to_string(&path)
+            .unwrap()
+            .replace("1.2e-5", "1.4e-5");
+        fs::write(path, raw).unwrap();
+    }
+    fs::write(baseline.path().join("block.cnt"), control).unwrap();
+    let direct = std::process::Command::new(
+        std::env::var_os("FRONTISTR_EXECUTABLE").unwrap_or_else(|| "fistr1".into()),
+    )
+    .args(["-t", "1"])
+    .current_dir(baseline.path())
+    .output()
+    .unwrap();
+    assert!(
+        direct.status.success()
+            && String::from_utf8_lossy(&direct.stdout).contains("FrontISTR Completed")
+    );
+    let (mut app, button, _) =
+        load_workflow_project(input, out, "block", installed_run(SolverLaunchMode::Direct));
+    if edit {
+        crate::solver_editor::dynamic_tests::edit_thermal_stress(&mut app);
+    }
+    let before = app.world().resource::<AnalysisSetup>().clone();
+    assert!(
+        before.import_issues.is_empty(),
+        "{:?}",
+        before.import_issues
+    );
+    click(&mut app, button);
+    let run = app.world().resource::<FrontistrRunState>();
+    assert!(
+        run.is_running() && run.original_directory.is_none(),
+        "{} {}",
+        run.status_label(),
+        run.log_label()
+    );
+    let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
+    assert!(msh.import_issues.is_empty());
+    let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
+    assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
+    let solver = cnt.solver.unwrap();
+    assert_eq!(
+        solver.reference_temperature,
+        Some(if edit { 10. } else { 20. })
+    );
+    assert_eq!(
+        solver.applied_temperatures,
+        before.solver.applied_temperatures
+    );
+    assert_eq!(
+        solver.initial_temperatures,
+        before.solver.initial_temperatures
+    );
+    assert_eq!(
+        msh.materials[0].expansion,
+        Some(if f361 {
+            1e-5
+        } else if edit {
+            1.4e-5
+        } else {
+            1.2e-5
+        })
+    );
+    wait_until(&mut app, 60, |world| {
+        let run = world.resource::<FrontistrRunState>();
+        let status = &world.resource::<SolveResultsState>().status;
+        assert!(
+            run.is_running()
+                || (run.completed_results().is_some() && !status.starts_with("Could not")),
+            "{status} {}",
+            run.log_label()
+        );
+        *world.resource::<SidebarPage>() == SidebarPage::Results
+    });
+    let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+    // F361 includes unused nodes. FrontISTR emits only element nodes in RES.
+    let used: std::collections::HashSet<_> = msh.mesh.elements.iter()
+        .flat_map(|el| el.nodes.iter().copied()).collect();
+    let raw = fs::read_to_string(baseline.path().join("block.res.0.1")).unwrap();
+    let expected = hecmw::native_result::NativeResult::parse(&raw).unwrap()
+        .step_for_mesh(&msh.mesh, 1).unwrap();
+    let loaded = frames.last().unwrap();
+    let read = |dir: &Path| {
+        let raw = fs::read_to_string(dir.join("block.res.0.1")).unwrap();
+        let (_, data) = raw.split_once("NodalMISES").unwrap();
+        data.split_whitespace()
+            .map(|v| v.parse::<f64>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let reference = read(baseline.path());
+    let actual = read(out);
+    assert_eq!(actual.len(), used.len() * 11);
+    assert_eq!(actual.len(), reference.len());
+    let mut worst = [0.0_f64; 3];
+    for (a, b) in actual.chunks_exact(11).zip(reference.chunks_exact(11)) {
+        assert_eq!(a[0], b[0]);
+        for j in 1..=10 {
+            let k = match j {
+                1..=3 => 0,
+                4..=9 => 1,
+                _ => 2,
+            };
+            let diff = (a[j] - b[j]).abs();
+            assert!(
+                diff < 1e-8,
+                "edit={edit} node={} column={j}: {} vs {}",
+                a[0],
+                a[j],
+                b[j]
+            );
+            worst[k] = worst[k].max(diff);
+        }
+    }
+    if f361 {
+        assert_eq!(used.len(), 99);
+        println!(
+            "F361 nodes={} max errors [disp,stress,mises]={worst:?}",
+            used.len()
+        );
+    } else {
+        assert!(actual[10] > 1.);
+        assert!(actual[47].abs() > 1e-6);
+        println!(
+            "edit={edit} node5 uz={} node1 mises={} max errors [disp,stress,mises]={worst:?}",
+            actual[47], actual[10]
+        );
+    }
+    assert_eq!(loaded.fields.len(), expected.fields.len());
+    for field in &expected.fields {
+        let actual = loaded.field_by_name(field.name()).unwrap();
+        let bits = |field: &ResultField| -> Vec<u32> {
+            match field {
+                ResultField::NodeVector { values, .. } => values.iter()
+                    .flat_map(|v| v.to_array().map(f32::to_bits)).collect(),
+                ResultField::NodeScalar { values, .. } => values.iter().map(|v| v.to_bits()).collect(),
+                _ => panic!("unexpected element result"),
+            }
+        };
+        // Bit comparison also verifies the NaN markers on unused nodes.
+        assert_eq!(bits(actual), bits(field), "{}", field.name());
+    }
+}

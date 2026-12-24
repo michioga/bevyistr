@@ -79,7 +79,11 @@ pub(crate) fn audit(
                         Some("3")
                             if !name.is_empty() && known_parameters(header, &["NAME", "ITEM"]) =>
                         {
-                            if let Some(properties) = thermal_items(&mut lines) {
+                            let mut structural = lines.clone();
+                            if elastic_expansion_items(&mut structural) {
+                                lines = structural;
+                                None
+                            } else if let Some(properties) = thermal_items(&mut lines) {
                                 thermal.insert(name, properties);
                                 None
                             } else {
@@ -276,6 +280,26 @@ fn known_parameters(header: &str, allowed: &[&str]) -> bool {
                 allowed.contains(&key.as_str()) && fields.insert(key)
             })
         })
+}
+
+// Structural ITEM=1 has two columns (E, nu), unlike a heat property table.
+fn elastic_expansion_items<'a>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>,
+) -> bool {
+    if !data_rows(lines).is_empty() {
+        return false;
+    }
+    for (index, width) in [2, 1, 1].into_iter().enumerate() {
+        let Some((_, header)) = lines.next() else { return false };
+        if !header.split('=').next().unwrap_or("").trim().eq_ignore_ascii_case("!ITEM")
+            || super::keyword_assignment_value(header).and_then(|n| n.parse().ok()) != Some(index + 1)
+            || !known_parameters(header, &["SUBITEM"])
+            || !constant_material_row(header, &data_rows(lines), width)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn thermal_items<'a>(

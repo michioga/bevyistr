@@ -22,6 +22,7 @@ pub(super) fn audit(
     let mut step_seen = false;
     let mut material = false;
     let mut fluid_seen = false;
+    let mut expansion_seen = false;
     let mut elastic_seen = false;
     let mut plastic_seen = false;
     let mut time_law_seen = false;
@@ -87,6 +88,7 @@ pub(super) fn audit(
                 | "DFLUX"
                 | "SFLUX"
                 | "INITIAL_CONDITION"
+                | "TEMPERATURE" | "REFTEMP" | "EXPANSION_COEF" | "EXPANSION_COEFF" | "EXPANSION"
                 | "FILM"
                 | "SFILM"
                 | "RADIATE"
@@ -128,6 +130,7 @@ pub(super) fn audit(
                 | "SOLVER"
                 | "HEAT"
                 | "INITIAL_CONDITION"
+                | "TEMPERATURE" | "REFTEMP"
                 | "STATIC"
                 | "EIGEN"
                 | "VERSION"
@@ -137,6 +140,10 @@ pub(super) fn audit(
         ) && !seen.insert(header.name.clone())
         {
             Some("Repeated control cards cannot be preserved".to_string())
+        } else if matches!(name, "EXPANSION_COEF" | "EXPANSION_COEFF" | "EXPANSION")
+            && (!material || !elastic_seen || std::mem::replace(&mut expansion_seen, true))
+        {
+            Some("Expected one expansion coefficient after ELASTIC in a material".into())
         } else if matches!(name, "VISCOELASTIC" | "CREEP") && (!material || !elastic_seen) {
             Some(format!(
                 "{name} requires a preceding ELASTIC card within the same material"
@@ -216,6 +223,7 @@ pub(super) fn audit(
                     name,
                     "ELASTIC"
                         | "DENSITY"
+                        | "EXPANSION_COEF" | "EXPANSION_COEFF" | "EXPANSION"
                         | "FLUID"
                         | "PLASTIC"
                         | "HYPERELASTIC"
@@ -224,6 +232,7 @@ pub(super) fn audit(
                 ) || name.starts_with("ITEM")));
         if !material || name == "MATERIAL" {
             fluid_seen = false;
+            expansion_seen = false;
             elastic_seen = false;
             plastic_seen = false;
             time_law_seen = false;
@@ -379,11 +388,25 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
                 None
             }
         }
-        "TIME_POINTS" | "HEAT" | "CFLUX" | "DFLUX" | "SFLUX" | "INITIAL_CONDITION" | "FILM" | "SFILM"
+        "TIME_POINTS" | "HEAT" | "CFLUX" | "DFLUX" | "SFLUX" | "FILM" | "SFILM"
         | "RADIATE" | "SRADIATE"
             if !heat =>
         {
             Some("Requires SOLUTION TYPE=HEAT")
+        }
+        "TEMPERATURE" | "REFTEMP" | "INITIAL_CONDITION"
+            if !heat && data.solver.as_ref().is_some_and(|s| s.analysis_type != AnalysisType::Static) =>
+        {
+            Some("Structural temperatures require STATIC")
+        }
+        "TEMPERATURE" => super::heat::temperatures(body, true).err(),
+        "REFTEMP" => super::heat::scalar(body).err(),
+        "EXPANSION_COEF" | "EXPANSION_COEFF" | "EXPANSION" => {
+            if h.params.contains_key("TYPE") && !is("TYPE", "ISOTROPIC") {
+                Some("Expected constant isotropic expansion")
+            } else {
+                super::heat::scalar(body).err()
+            }
         }
         "INITIAL_CONDITION" => super::heat::initial(h, body).err(),
         "FILM" | "SFILM" | "RADIATE" | "SRADIATE" => super::heat::exchanges(h, body).err(),

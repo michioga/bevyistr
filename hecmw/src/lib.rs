@@ -653,7 +653,7 @@ fn parse_msh_setup(
                     keyword_assignment_value(sub).and_then(|value| value.parse::<u32>().ok());
                 let elastic = sub_upper.starts_with("!ELASTIC") || item == Some(1);
                 let density = sub_upper.starts_with("!DENSITY") || item == Some(2);
-                if elastic || density {
+                if elastic || density || item == Some(3) {
                     i += 1;
                     while let Some(row) = lines.get(i).map(|line| line.trim()) {
                         if row.is_empty() || row.starts_with("!!") || row.starts_with('#') {
@@ -667,8 +667,11 @@ fn parse_msh_setup(
                         if elastic {
                             mat.young_modulus = values.next().flatten();
                             mat.poisson_ratio = values.next().flatten();
-                        } else {
+                        } else if density {
                             mat.density = values.next().flatten();
+                        } else if mat.poisson_ratio.is_some() {
+                            mat.expansion = row.split(',').next().and_then(|v| v.trim().parse().ok());
+                            mat.expansion_in_mesh = mat.expansion.is_some();
                         }
                         i += 1;
                         break;

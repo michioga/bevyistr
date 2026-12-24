@@ -391,6 +391,17 @@ impl CntData {
                         (young > 0.0).then_some((young, existing.poisson_ratio?, existing.density))
                     });
                 }
+                if existing.expansion_in_mesh {
+                    if material.expansion.is_some() {
+                        setup.import_issues.push(fem_core::SetupImportIssue {
+                            source: "CNT".into(), line: 0, keyword: "!EXPANSION_COEF".into(),
+                            message: format!("Duplicate MSH and CNT expansion on {}", material.name),
+                        });
+                    }
+                    material.expansion = existing.expansion;
+                    material.expansion_in_mesh = true;
+                    material.density = material.density.or(existing.density);
+                }
                 *existing = material;
             } else {
                 setup.materials.push(material);
@@ -795,6 +806,16 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
             }
 
+            "TEMPERATURE" | "REFTEMP" => {
+                let rows = card_rows(&lines[i + 1..]);
+                let solver = data.solver.get_or_insert_with(SolverSettings::default);
+                if header.name == "REFTEMP" {
+                    solver.reference_temperature = heat::scalar(&rows).ok();
+                } else if let Ok(entries) = heat::temperatures(&rows, true) {
+                    solver.applied_temperatures.extend(entries);
+                }
+                i += 1;
+            }
             "INITIAL_CONDITION" | "FILM" | "SFILM" | "RADIATE" | "SRADIATE" => {
                 let rows = card_rows(&lines[i + 1..]);
                 let solver = data.solver.get_or_insert_with(SolverSettings::default);
@@ -1318,6 +1339,10 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                         let plastic = parse_keyword_header(sub_trimmed);
                         let rows = card_rows(&lines[i + 1..]);
                         material.plasticity = parse_plastic(&plastic, &rows).ok();
+                        i += 1;
+                    } else if matches!(sub_trimmed.split(',').next().map(str::trim),
+                        Some("!EXPANSION_COEF" | "!EXPANSION_COEFF" | "!EXPANSION")) {
+                        material.expansion = heat::scalar(&card_rows(&lines[i + 1..])).ok();
                         i += 1;
                     } else if sub_trimmed.starts_with("!DENSITY") {
                         // Older/simpler files use a standalone !DENSITY

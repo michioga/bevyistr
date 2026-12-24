@@ -151,13 +151,37 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     } else if !fixed.is_empty()
         || !setup.solver.heat_fluxes.is_empty()
         || !setup.solver.heat_exchanges.is_empty()
-        || !setup.solver.initial_temperatures.is_empty()
+        || (!setup.solver.initial_temperatures.is_empty() && setup.solver.analysis_type != AnalysisType::Static)
         || !setup.solver.heat_timepoints.is_empty()
         || setup.solver.heat != Default::default()
         || setup.materials.iter().any(|m| m.thermal.is_some())
     {
         blockers
             .push("Thermal properties and thermal conditions require SOLUTION TYPE=HEAT".into());
+    }
+    let s = &setup.solver;
+    if s.reference_temperature.is_some() || !s.applied_temperatures.is_empty()
+        || setup.materials.iter().any(|m| m.expansion.is_some() || m.expansion_in_mesh)
+    {
+        if s.analysis_type != AnalysisType::Static {
+            blockers.push("Thermal stress requires STATIC".into());
+        }
+        if s.reference_temperature.is_some_and(|v| !v.is_finite())
+            || s.applied_temperatures.iter().any(|row| !row.valid_applied())
+        {
+            blockers.push("Invalid structural temperature".into());
+        }
+        for m in &setup.materials {
+            if (m.expansion_in_mesh && (m.density.is_none() || m.expansion.is_none()))
+                || m.expansion.is_some_and(|v| !v.is_finite() || m.is_fluid()
+                    || m.young_modulus.is_none() || m.hyperelastic.is_some())
+            {
+                blockers.push(format!("Invalid thermal expansion for {}", m.name));
+            }
+        }
+    }
+    if s.analysis_type == AnalysisType::Static && s.initial_temperatures.iter().any(|row| !row.valid()) {
+        blockers.push("Invalid structural initial temperature".into());
     }
     if let Err(reason) = crate::msh_writer::validate_amplitudes(setup) {
         blockers.push(reason);
@@ -648,6 +672,15 @@ fn validate_dynamic_controls(setup: &AnalysisSetup) -> Result<(), &'static str> 
     Ok(())
 }
 
+fn write_initial_temperatures(o: &mut String, solver: &fem_core::SolverSettings) {
+    if !solver.initial_temperatures.is_empty() {
+        writeln!(o, "!INITIAL_CONDITION, TYPE=TEMPERATURE").unwrap();
+        for row in &solver.initial_temperatures {
+            writeln!(o, " {}, {:e}", row.node_group, row.temperature).unwrap();
+        }
+    }
+}
+
 fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
     use fem_core::HeatFluxKind;
     let h = &solver.heat;
@@ -704,12 +737,7 @@ fn write_heat(o: &mut String, solver: &fem_core::SolverSettings) {
         let row = fields.map(Option::unwrap_or_default).join(",");
         writeln!(o, " {}", row.trim_end_matches(',')).unwrap();
     }
-    if !solver.initial_temperatures.is_empty() {
-        writeln!(o, "!INITIAL_CONDITION, TYPE=TEMPERATURE").unwrap();
-        for row in &solver.initial_temperatures {
-            writeln!(o, " {}, {:e}", row.node_group, row.temperature).unwrap();
-        }
-    }
+    write_initial_temperatures(o, solver);
     let mut prev = None;
     for row in &solver.heat_exchanges {
         let card = row.keyword();
@@ -823,6 +851,18 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         }
     }
 
+    if s.analysis_type == AnalysisType::Static {
+        if let Some(reference) = s.reference_temperature {
+            writeln!(o, "!REFTEMP\n {reference:e}").unwrap();
+        }
+        write_initial_temperatures(&mut o, s);
+        if !s.applied_temperatures.is_empty() {
+            writeln!(o, "!TEMPERATURE").unwrap();
+            for row in &s.applied_temperatures {
+                writeln!(o, " {}, {:e}", row.node_group, row.temperature).unwrap();
+            }
+        }
+    }
     // ── STATIC / NLSTATIC ──
     match s.analysis_type {
         AnalysisType::Heat => write_heat(&mut o, s),
@@ -1271,6 +1311,9 @@ fn write_material(o: &mut String, mat: &FemMaterial) {
                 .unwrap_or_default(),
         )
         .unwrap();
+    }
+    if !mat.expansion_in_mesh && let Some(alpha) = mat.expansion {
+        writeln!(o, "!EXPANSION_COEF\n {alpha:e}").unwrap();
     }
     match &mat.time_dependent {
         Some(fem_core::TimeDependentLaw::Viscoelastic(terms)) => {

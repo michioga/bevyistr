@@ -586,6 +586,20 @@ fn validate_analysis_setup(
             );
         }
     }
+    if setup.solver.analysis_type == AnalysisType::Static
+        && (!setup.solver.applied_temperatures.is_empty() || !setup.solver.initial_temperatures.is_empty())
+    {
+        if !setup.solver.applied_temperatures.is_empty()
+            && !setup.materials.iter().any(|m| m.expansion.is_some_and(|v| v != 0.0))
+        {
+            report.warning("TEMPERATURE", "No nonzero thermal expansion coefficient is defined");
+        }
+        if let [mesh] = model.meshes.as_slice() {
+            validate_heat_targets(report, mesh, &setup.solver);
+        } else {
+            report.error("TEMPERATURE", "Structural temperatures require a single mesh");
+        }
+    }
     if setup.solver.analysis_type == AnalysisType::Heat {
         if let [mesh] = model.meshes.as_slice() {
             validate_heat_targets(report, mesh, &setup.solver);
@@ -932,6 +946,11 @@ fn validate_heat_targets(
                     bc.node_group
                 ),
             );
+        }
+    }
+    for row in &s.applied_temperatures {
+        if !node_ok(&row.node_group) {
+            report.error("TEMPERATURE", format!("Invalid node or group {}", row.node_group));
         }
     }
     for row in &s.initial_temperatures {

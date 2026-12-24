@@ -74,6 +74,11 @@ pub(crate) enum SolverField {
     HeatIncrement,
     HeatDuration,
     HeatBeta,
+    ReferenceTemp,
+    AppliedIndex,
+    AppliedEntry,
+    ExpansionMaterial,
+    ExpansionValue,
     InitialIndex,
     InitialEntry,
     ExchangeIndex,
@@ -150,6 +155,11 @@ impl SolverField {
             Self::HeatIncrement => "Heat increment",
             Self::HeatDuration => "Heat duration",
             Self::HeatBeta => "Heat beta",
+            Self::ReferenceTemp => "Reference temperature",
+            Self::AppliedIndex => "Applied temperature number",
+            Self::AppliedEntry => "Applied temperature",
+            Self::ExpansionMaterial => "Expansion material number",
+            Self::ExpansionValue => "Expansion coefficient",
             Self::InitialIndex => "Initial temperature number",
             Self::InitialEntry => "Initial temperature",
             Self::ExchangeIndex => "Film / radiation number",
@@ -235,12 +245,13 @@ impl SolverField {
             | Self::HeatIncrement
             | Self::HeatDuration
             | Self::HeatBeta
-            | Self::InitialIndex
-            | Self::InitialEntry
             | Self::ExchangeIndex
             | Self::ExchangeEntry
             | Self::FluxIndex
             | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
+            Self::InitialIndex | Self::InitialEntry => matches!(settings.analysis_type, AnalysisType::Heat | AnalysisType::Static),
+            Self::AppliedIndex | Self::AppliedEntry | Self::ReferenceTemp
+            | Self::ExpansionMaterial | Self::ExpansionValue => settings.analysis_type == AnalysisType::Static,
             Self::FixedGroup | Self::FixedEntry | Self::NewHeatAmp => settings.analysis_type == AnalysisType::Heat,
             Self::FixedValue => {
                 settings.analysis_type == AnalysisType::Heat
@@ -310,6 +321,7 @@ impl SolverField {
                                 .is_some_and(|p| p.tables.iter().all(|t| !t.is_empty()))
                         })
                 }
+                Self::ExpansionMaterial | Self::ExpansionValue => !setup.materials.is_empty(),
                 Self::TableNumber => setup.amplitudes.len() > 1,
                 Self::TableRow | Self::TableValue | Self::TableTime => !setup.amplitudes.is_empty(),
                 _ => true,
@@ -321,6 +333,7 @@ impl SolverField {
             self,
             Self::HeatDuration
                 | Self::HeatBeta
+                | Self::ReferenceTemp | Self::ExpansionValue
                 | Self::DynamicLog
                 | Self::DynamicUtable
                 | Self::DynamicMaxIterations
@@ -359,6 +372,7 @@ impl SolverField {
                 | Self::ModeFirst
                 | Self::ModeLast
                 | Self::FloadIndex
+                | Self::AppliedIndex | Self::ExpansionMaterial
                 | Self::InitialIndex
                 | Self::HeatRowIndex
                 | Self::TimeSetIndex
@@ -417,6 +431,8 @@ pub(crate) struct SolverEditorState {
     version: u64,
     load_index: usize,
     fixed: usize,
+    applied: usize,
+    expansion_material: usize,
     initial: usize,
     exchange: usize,
     interval: usize,
@@ -648,6 +664,11 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Time table no.", TimeSetIndex, "TimeSetIndex"),
         ("Time points (CSV)", TimeSetEntry, "TimeSetEntry"),
         ("Use table", HeatTimeName, "HeatTimeName"),
+        ("Ref. temp.", ReferenceTemp, "ReferenceTemp"),
+        ("Applied temp. no.", AppliedIndex, "AppliedIndex"),
+        ("ID/group, temp.", AppliedEntry, "AppliedEntry"),
+        ("Expansion mat. no.", ExpansionMaterial, "ExpansionMaterial"),
+        ("Expansion coeff.", ExpansionValue, "ExpansionValue"),
         ("Initial temp. no.", InitialIndex, "InitialTemperatureIndex"),
         ("Group, temp.", InitialEntry, "InitialTemperatureEntry"),
         ("Film / rad. no.", ExchangeIndex, "ExchangeIndex"),
@@ -785,6 +806,7 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
     let row_input = matches!(
         field,
         SolverField::FluxEntry
+            | SolverField::AppliedEntry
             | SolverField::InitialEntry
             | SolverField::ExchangeEntry
             | SolverField::FixedEntry
@@ -896,6 +918,12 @@ pub(crate) fn solver_numeric_input_system(
     }
     if state.initial > setup.solver.initial_temperatures.len() {
         state.initial = 0;
+    }
+    if state.applied > setup.solver.applied_temperatures.len() {
+        state.applied = 0;
+    }
+    if state.expansion_material >= setup.materials.len() {
+        state.expansion_material = 0;
     }
     if state.exchange > setup.solver.heat_exchanges.len() {
         state.exchange = 0;
@@ -1047,6 +1075,19 @@ pub(crate) fn solver_numeric_input_system(
                     text.set_if_neq(Text::new(format!("DIRECT | 1. Eigen -> 2. Frequency\nModes {}-{} | Monitor node {}\nFLOAD {}/{} | {} | DOF {} | {}",f.first_mode,f.last_mode,f.monitor,state.load_index+1,f.loads.len(),l.group,l.dof,if l.case==1{"Real"}else{"Imaginary"})));
                 }
                 visible
+            }
+            SolverControlGroup::HeatInfo if setup.solver.analysis_type == AnalysisType::Static => {
+                if let Some(mut text) = summary
+                    && (text.0.is_empty() || setup.is_changed() || state.is_changed())
+                {
+                    let material = setup.materials.get(state.expansion_material)
+                        .map_or("none", |m| m.name.as_str());
+                    text.set_if_neq(Text::new(format!(
+                        "THERMAL STRESS | optional\nExpansion material: {material}\nApplied: {} | Initial: {}\nNext number adds a row; - removes it",
+                        setup.solver.applied_temperatures.len(), setup.solver.initial_temperatures.len()
+                    )));
+                }
+                true
             }
             SolverControlGroup::HeatInfo => {
                 let visible = setup.solver.analysis_type == AnalysisType::Heat;
@@ -1263,6 +1304,12 @@ impl SolverEditorState {
                 .map(time_set_text)
                 .unwrap_or_default(),
             SolverField::HeatTimeName => setup.solver.heat.timepoints.clone().unwrap_or_default(),
+            SolverField::AppliedIndex => (self.applied + 1).to_string(),
+            SolverField::AppliedEntry => setup.solver.applied_temperatures
+                .get(self.applied).map(initial_text).unwrap_or_default(),
+            SolverField::ExpansionMaterial => (self.expansion_material + 1).to_string(),
+            SolverField::ExpansionValue => format_optional_real(setup.materials
+                .get(self.expansion_material).and_then(|mat| mat.expansion)),
             SolverField::InitialIndex => (self.initial + 1).to_string(),
             SolverField::InitialEntry => setup
                 .solver
@@ -1430,8 +1477,14 @@ impl SolverEditorState {
                 .ok_or("unknown time table")?;
             return Ok(ParsedSolverValue::TimeName(Some(table.name.clone())));
         }
-        if field == SolverField::InitialEntry {
-            if text.trim() == "-" && self.initial < setup.solver.initial_temperatures.len() {
+        if matches!(field, SolverField::InitialEntry | SolverField::AppliedEntry) {
+            let applied = field == SolverField::AppliedEntry;
+            let existing = if applied {
+                self.applied < setup.solver.applied_temperatures.len()
+            } else {
+                self.initial < setup.solver.initial_temperatures.len()
+            };
+            if text.trim() == "-" && existing {
                 return Ok(ParsedSolverValue::Initial(None));
             }
             let (group, value) = text.split_once(',').ok_or("enter group, temperature")?;
@@ -1439,7 +1492,10 @@ impl SolverEditorState {
                 node_group: group.trim().into(),
                 temperature: value.trim().parse().map_err(|_| "invalid temperature")?,
             };
-            if !row.valid() {
+            if applied && !row.valid_applied() {
+                return Err("enter node ID or group and finite temperature".into());
+            }
+            if !applied && !row.valid() {
                 return Err("enter a node group and finite temperature".into());
             }
             return Ok(ParsedSolverValue::Initial(Some(row)));
@@ -1467,6 +1523,19 @@ impl SolverEditorState {
                 if n as usize > tables.len() + 1 =>
             {
                 return Err("select an existing time table or the next number".into());
+            }
+            (SolverField::AppliedIndex, ParsedSolverValue::Integer(n))
+                if n as usize > setup.solver.applied_temperatures.len() + 1 =>
+            {
+                return Err("select an existing temperature or the next number".into());
+            }
+            (SolverField::ExpansionMaterial, ParsedSolverValue::Integer(n))
+                if n as usize > setup.materials.len() =>
+            {
+                return Err("select an existing material".into());
+            }
+            (SolverField::ExpansionValue, _) if self.expansion_material >= setup.materials.len() => {
+                return Err("select an existing material".into());
             }
             (SolverField::InitialIndex, ParsedSolverValue::Integer(n))
                 if n as usize > setup.solver.initial_temperatures.len() + 1 =>
@@ -1597,6 +1666,20 @@ impl SolverEditorState {
             }
             (SolverField::HeatTimeName, ParsedSolverValue::TimeName(name)) => {
                 setup.solver.heat.timepoints = name
+            }
+            (SolverField::AppliedIndex, ParsedSolverValue::Integer(n)) => self.applied = n as usize - 1,
+            (SolverField::AppliedEntry, ParsedSolverValue::Initial(entry)) => {
+                let rows = &mut setup.solver.applied_temperatures;
+                update_heat_row(rows, self.applied, entry);
+                self.applied = self.applied.min(rows.len());
+            }
+            (SolverField::ExpansionMaterial, ParsedSolverValue::Integer(n)) => {
+                self.expansion_material = n as usize - 1;
+            }
+            (SolverField::ExpansionValue, ParsedSolverValue::OptionalDouble(value)) => {
+                let mat = &mut setup.materials[self.expansion_material];
+                mat.expansion = value;
+                mat.expansion_in_mesh &= value.is_some();
             }
             (SolverField::InitialIndex, ParsedSolverValue::Integer(n)) => {
                 self.initial = n as usize - 1
@@ -1787,7 +1870,10 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         | SolverField::HeatIncrement
         | SolverField::HeatDuration => unreachable!("project field"),
         SolverField::HeatBeta => format_optional_real(settings.heat.beta),
-        SolverField::InitialIndex
+        SolverField::ReferenceTemp => format_optional_real(settings.reference_temperature),
+        SolverField::AppliedIndex | SolverField::AppliedEntry
+        | SolverField::ExpansionMaterial | SolverField::ExpansionValue
+        | SolverField::InitialIndex
         | SolverField::InitialEntry
         | SolverField::ExchangeIndex
         | SolverField::ExchangeEntry
@@ -2309,6 +2395,7 @@ fn apply_solver_value(
         (SolverField::EigenTolerance, ParsedSolverValue::Double(value)) => {
             settings.eigen.tolerance = value
         }
+        (SolverField::ReferenceTemp, ParsedSolverValue::OptionalDouble(v)) => settings.reference_temperature = v,
         (SolverField::HeatBeta, ParsedSolverValue::OptionalDouble(v)) => settings.heat.beta = v,
         (SolverField::EigenShift, ParsedSolverValue::Double(value)) => settings.eigen.shift = value,
         (SolverField::InitialVelocity, ParsedSolverValue::Double(v)) => {

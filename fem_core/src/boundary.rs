@@ -390,6 +390,9 @@ pub struct FixedTemperature {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FemMaterial {
     pub thermal: Option<ThermalProperties>,
+    /// Constant isotropic thermal expansion per unit temperature.
+    pub expansion: Option<f64>,
+    pub expansion_in_mesh: bool,
     pub name: String,
 
     pub young_modulus: Option<f32>,
@@ -773,6 +776,8 @@ pub struct SolverSettings {
     pub frequency: Option<FrequencyResponse>,
     pub heat: crate::HeatControl,
     pub heat_timepoints: Vec<crate::TimePoints>,
+    pub reference_temperature: Option<f64>,
+    pub applied_temperatures: Vec<crate::InitialTemperature>,
     pub initial_temperatures: Vec<crate::InitialTemperature>,
     pub heat_exchanges: Vec<crate::HeatExchange>,
     pub heat_fluxes: Vec<crate::HeatFlux>,
@@ -844,6 +849,8 @@ impl Default for SolverSettings {
             frequency: None,
             heat: Default::default(),
             heat_timepoints: Vec::new(),
+            reference_temperature: None,
+            applied_temperatures: Vec::new(),
             initial_temperatures: Vec::new(),
             heat_exchanges: Vec::new(),
             heat_fluxes: Vec::new(),

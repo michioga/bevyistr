@@ -169,6 +169,11 @@ pub struct InitialTemperature {
     pub temperature: f64,
 }
 impl InitialTemperature {
+    pub fn valid_applied(&self) -> bool {
+        self.valid() || (self.node_group.parse::<i32>().is_ok_and(|id| id > 0)
+            && self.temperature.is_finite())
+    }
+
     pub fn valid(&self) -> bool {
         group_name(&self.node_group) && self.temperature.is_finite()
     }
