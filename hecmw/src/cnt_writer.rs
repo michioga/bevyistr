@@ -160,7 +160,10 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
             .push("Thermal properties and thermal conditions require SOLUTION TYPE=HEAT".into());
     }
     let s = &setup.solver;
-    if s.reference_temperature.is_some() || !s.applied_temperatures.is_empty()
+    if s.temperature_result.is_some() && !s.applied_temperatures.is_empty() {
+        blockers.push("Choose direct temperatures or READRESULT, not both".into());
+    }
+    if s.temperature_result.is_some() || s.reference_temperature.is_some() || !s.applied_temperatures.is_empty()
         || setup.materials.iter().any(|m| m.expansion.is_some() || m.expansion_in_mesh)
     {
         if s.analysis_type != AnalysisType::Static {
@@ -856,7 +859,20 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
             writeln!(o, "!REFTEMP\n {reference:e}").unwrap();
         }
         write_initial_temperatures(&mut o, s);
-        if !s.applied_temperatures.is_empty() {
+        if let Some(input) = s.temperature_result {
+            write!(o, "!TEMPERATURE, READRESULT=1").unwrap();
+            for (explicit, option) in [
+                (input.explicit_start, "SSTEP=1"),
+                (input.explicit_interval, "INTERVAL=1"),
+                (input.explicit_step, "READTYPE=STEP"),
+                (input.explicit_group, "GRPID=1"),
+            ] {
+                if explicit {
+                    write!(o, ", {option}").unwrap();
+                }
+            }
+            writeln!(o).unwrap();
+        } else if !s.applied_temperatures.is_empty() {
             writeln!(o, "!TEMPERATURE").unwrap();
             for row in &s.applied_temperatures {
                 writeln!(o, " {}, {:e}", row.node_group, row.temperature).unwrap();

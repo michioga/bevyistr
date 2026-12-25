@@ -811,6 +811,8 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 let solver = data.solver.get_or_insert_with(SolverSettings::default);
                 if header.name == "REFTEMP" {
                     solver.reference_temperature = heat::scalar(&rows).ok();
+                } else if !header.params.is_empty() {
+                    solver.temperature_result = heat::temperature_result(&header, &rows).ok();
                 } else if let Ok(entries) = heat::temperatures(&rows, true) {
                     solver.applied_temperatures.extend(entries);
                 }

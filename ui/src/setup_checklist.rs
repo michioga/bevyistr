@@ -141,7 +141,8 @@ pub(crate) fn update(
 
     let materials = material_status(model.as_deref(), &setup);
     let heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat;
-    let temperatures = setup.solver.applied_temperatures.len();
+    let heat_result = setup.solver.temperature_result.is_some();
+    let temperatures = setup.solver.applied_temperatures.len() + usize::from(heat_result);
     let temperature_only = temperatures > 0 && setup.nodal_loads.is_empty()
         && setup.distributed_loads.is_empty();
     for (item, mut button) in &mut buttons {
@@ -183,7 +184,9 @@ pub(crate) fn update(
     };
     let mut load_status = format!("{nodal} nodal · {distributed} distributed");
     if temperature_only {
-        load_status = format!("{temperatures} temperature rows");
+        load_status = if heat_result { "Heat RES (step 1)".into() } else {
+            format!("{temperatures} temperature rows")
+        };
     } else if temperatures > 0 {
         load_status.push_str(&format!(" · {temperatures} temp."));
     }

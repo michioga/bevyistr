@@ -399,6 +399,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         {
             Some("Structural temperatures require STATIC")
         }
+        "TEMPERATURE" if !h.params.is_empty() => super::heat::temperature_result(h, body).err(),
         "TEMPERATURE" => super::heat::temperatures(body, true).err(),
         "REFTEMP" => super::heat::scalar(body).err(),
         "EXPANSION_COEF" | "EXPANSION_COEFF" | "EXPANSION" => {

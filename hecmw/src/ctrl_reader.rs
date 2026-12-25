@@ -54,6 +54,9 @@ pub fn load_hecmw_ctrl(path: impl AsRef<Path>) -> io::Result<HecmwCtrlContent> {
             }),
         }
     }
+    if let Some(file) = &mut control.settings.temperature_file {
+        *file = std::path::absolute(path)?.parent().unwrap_or(Path::new(".")).join(&*file);
+    }
     for issue in &mut control.import_issues {
         issue.source = path.display().to_string();
     }
@@ -194,7 +197,19 @@ fn parse_ctrl(text: &str) -> HecmwCtrlContent {
                     }
                 }
             } else if result {
-                if name.eq_ignore_ascii_case("fstrRES") {
+                if name.eq_ignore_ascii_case("fstrTEMP") {
+                    let text = parameter("TYPE");
+                    if c.settings.temperature_file.is_none()
+                        && parameter("IO").is_some_and(|v| v.eq_ignore_ascii_case("IN"))
+                        && text.is_none_or(|v| v.eq_ignore_ascii_case("TEXT"))
+                        && line.split(',').count() == 3 + usize::from(text.is_some())
+                        && let Some(header) = filename.filter(|s| super::ctrl_writer::is_relative_output_header(s))
+                    {
+                        c.settings.temperature_file = Some(format!("{header}.0.1").into());
+                    } else {
+                        problem = Some("Expected one relative fstrTEMP input with IO=IN and text format");
+                    }
+                } else if name.eq_ignore_ascii_case("fstrRES") {
                     c.result_path = filename.map(str::to_owned);
                     problem = read_result_output(
                         line, filename, &mut seen_result,

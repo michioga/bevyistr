@@ -74,6 +74,7 @@ pub(crate) enum SolverField {
     HeatIncrement,
     HeatDuration,
     HeatBeta,
+    HeatResultFile,
     ReferenceTemp,
     AppliedIndex,
     AppliedEntry,
@@ -155,6 +156,7 @@ impl SolverField {
             Self::HeatIncrement => "Heat increment",
             Self::HeatDuration => "Heat duration",
             Self::HeatBeta => "Heat beta",
+            Self::HeatResultFile => "Heat result file",
             Self::ReferenceTemp => "Reference temperature",
             Self::AppliedIndex => "Applied temperature number",
             Self::AppliedEntry => "Applied temperature",
@@ -250,7 +252,7 @@ impl SolverField {
             | Self::FluxIndex
             | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
             Self::InitialIndex | Self::InitialEntry => matches!(settings.analysis_type, AnalysisType::Heat | AnalysisType::Static),
-            Self::AppliedIndex | Self::AppliedEntry | Self::ReferenceTemp
+            Self::AppliedIndex | Self::AppliedEntry | Self::ReferenceTemp | Self::HeatResultFile
             | Self::ExpansionMaterial | Self::ExpansionValue => settings.analysis_type == AnalysisType::Static,
             Self::FixedGroup | Self::FixedEntry | Self::NewHeatAmp => settings.analysis_type == AnalysisType::Heat,
             Self::FixedValue => {
@@ -321,6 +323,8 @@ impl SolverField {
                                 .is_some_and(|p| p.tables.iter().all(|t| !t.is_empty()))
                         })
                 }
+                Self::AppliedIndex | Self::AppliedEntry => setup.solver.temperature_result.is_none(),
+                Self::HeatResultFile => setup.solver.applied_temperatures.is_empty(),
                 Self::ExpansionMaterial | Self::ExpansionValue => !setup.materials.is_empty(),
                 Self::TableNumber => setup.amplitudes.len() > 1,
                 Self::TableRow | Self::TableValue | Self::TableTime => !setup.amplitudes.is_empty(),
@@ -423,6 +427,9 @@ pub(crate) enum SolverControlGroup {
 pub(crate) struct SolverValueInput(SolverField);
 
 #[derive(Component)]
+pub(crate) struct ChooseHeatResult;
+
+#[derive(Component)]
 pub(crate) struct SolverInputStatus;
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -446,6 +453,7 @@ pub(crate) struct SolverEditorState {
 
 #[derive(Debug, Clone, PartialEq)]
 enum ParsedSolverValue {
+    HeatFile(Option<std::path::PathBuf>),
     Fixed(Option<fem_core::FixedTemperature>),
     NewAmp(fem_core::Amplitude),
     Initial(Option<fem_core::InitialTemperature>),
@@ -655,6 +663,11 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
     commands
         .spawn_scene(solver_hint("", 10.0))
         .insert((ChildOf(panel), SolverControlGroup::HeatInfo));
+    commands
+        .spawn_scene(crate::solver_runner::execution_icon_button(
+            crate::ui_font::ButtonIcon::Open, "Choose heat RES (READRESULT=1)...", 10.5, TEXT_MAIN,
+        ))
+        .insert((ChildOf(panel), ChooseHeatResult, SolverControlGroup::Field(HeatResultFile), BackgroundColor(INPUT_BG)));
     for (label, field, name) in [
         ("Heat row no.", HeatRowIndex, "HeatRowIndex"),
         ("Interval (CSV)", HeatRowEntry, "HeatRowEntry"),
@@ -664,6 +677,7 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Time table no.", TimeSetIndex, "TimeSetIndex"),
         ("Time points (CSV)", TimeSetEntry, "TimeSetEntry"),
         ("Use table", HeatTimeName, "HeatTimeName"),
+        ("Heat RES path", HeatResultFile, "HeatResultFile"),
         ("Ref. temp.", ReferenceTemp, "ReferenceTemp"),
         ("Applied temp. no.", AppliedIndex, "AppliedIndex"),
         ("ID/group, temp.", AppliedEntry, "AppliedEntry"),
@@ -817,7 +831,7 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
     );
     let editable = EditableText {
         visible_width: Some(12.0),
-        max_characters: if matches!(field, SolverField::TimeSetEntry | SolverField::NewHeatAmp) {
+        max_characters: if matches!(field, SolverField::HeatResultFile | SolverField::TimeSetEntry | SolverField::NewHeatAmp) {
             None
         } else {
             Some(if row_input { 256 } else { 32 })
@@ -826,7 +840,8 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
         ..EditableText::new("0")
     };
     let filter = EditableTextFilter::new(move |character| {
-        (row_input && (character.is_ascii_alphanumeric() || matches!(character, '_' | ',' | ' ')))
+        (field == SolverField::HeatResultFile && !character.is_control())
+            || (row_input && (character.is_ascii_alphanumeric() || matches!(character, '_' | ',' | ' ')))
             || character.is_ascii_digit()
             || ((!field.integer() || field.signed_integer()) && matches!(character, '+' | '-'))
             || (!field.integer() && matches!(character, '.' | 'e' | 'E'))
@@ -890,6 +905,7 @@ pub(crate) fn solver_numeric_input_system(
     )>,
     mut statuses: Query<&mut Text, (With<SolverInputStatus>, Without<SolverControlGroup>)>,
     mut groups: Query<(&SolverControlGroup, &mut Node, Option<&mut Text>)>,
+    mut heat_buttons: Query<(Ref<crate::ButtonInteraction>, &mut BackgroundColor), With<ChooseHeatResult>>,
 ) {
     let version = version.map_or(0, |v| v.value);
     if state.version != version {
@@ -950,6 +966,18 @@ pub(crate) fn solver_numeric_input_system(
             .is_none_or(|a| state.row >= a.points.len())
     {
         state.row = 0;
+    }
+    if SolverField::HeatResultFile.visible(&setup) {
+        for (interaction, mut color) in &mut heat_buttons {
+            color.0 = crate::solver_runner::ordinary_button_color(*interaction, true);
+            if interaction.is_changed() && *interaction == crate::ButtonInteraction::Pressed
+                && let Some(file) = rfd::FileDialog::new()
+                    .set_title("Choose one ASCII temperature RES frame").pick_file()
+            {
+                input_focus.clear();
+                state.apply(&mut setup, SolverField::HeatResultFile, ParsedSolverValue::HeatFile(Some(file)));
+            }
+        }
     }
     let focused_entity = input_focus.get();
     if state.error.is_some() && !focused_entity.is_some_and(|entity| inputs.contains(entity)) {
@@ -1082,9 +1110,14 @@ pub(crate) fn solver_numeric_input_system(
                 {
                     let material = setup.materials.get(state.expansion_material)
                         .map_or("none", |m| m.name.as_str());
+                    let source = match &setup.frontistr_control.temperature_file {
+                        Some(path) => format!("READRESULT=1 | Direct\n{}\nEnter - to clear the heat RES", path.display()),
+                        None if setup.solver.temperature_result.is_some() => "READRESULT=1 | Select a heat RES".into(),
+                        None => format!("Applied: {} | Initial: {}\nNext number adds a row; - removes it\nClear applied rows to choose a heat RES",
+                            setup.solver.applied_temperatures.len(), setup.solver.initial_temperatures.len()),
+                    };
                     text.set_if_neq(Text::new(format!(
-                        "THERMAL STRESS | optional\nExpansion material: {material}\nApplied: {} | Initial: {}\nNext number adds a row; - removes it",
-                        setup.solver.applied_temperatures.len(), setup.solver.initial_temperatures.len()
+                        "THERMAL STRESS | optional\nExpansion material: {material}\n{source}"
                     )));
                 }
                 true
@@ -1304,6 +1337,8 @@ impl SolverEditorState {
                 .map(time_set_text)
                 .unwrap_or_default(),
             SolverField::HeatTimeName => setup.solver.heat.timepoints.clone().unwrap_or_default(),
+            SolverField::HeatResultFile => setup.frontistr_control.temperature_file.as_deref()
+                .map(|p| p.display().to_string()).unwrap_or_default(),
             SolverField::AppliedIndex => (self.applied + 1).to_string(),
             SolverField::AppliedEntry => setup.solver.applied_temperatures
                 .get(self.applied).map(initial_text).unwrap_or_default(),
@@ -1383,6 +1418,17 @@ impl SolverEditorState {
         let heat = &setup.solver.heat;
         let tables = &setup.solver.heat_timepoints;
         let fixed = &setup.solver.fixed_temperatures;
+        if field == SolverField::HeatResultFile {
+            let name = text.trim();
+            if matches!(name, "" | "-") {
+                return Ok(ParsedSolverValue::HeatFile(None));
+            }
+            let path = std::path::PathBuf::from(name);
+            if !path.is_absolute() {
+                return Err("enter a full path to a heat RES frame".into());
+            }
+            return Ok(ParsedSolverValue::HeatFile(Some(path)));
+        }
         if field == SolverField::NewHeatAmp {
             let table = parse_new_heat_amp(text)?;
             if setup.amplitudes.iter().any(|a| a.name.eq_ignore_ascii_case(&table.name)) {
@@ -1667,6 +1713,11 @@ impl SolverEditorState {
             (SolverField::HeatTimeName, ParsedSolverValue::TimeName(name)) => {
                 setup.solver.heat.timepoints = name
             }
+            (SolverField::HeatResultFile, ParsedSolverValue::HeatFile(path)) => {
+                setup.solver.temperature_result = path.as_ref()
+                    .map(|_| setup.solver.temperature_result.unwrap_or_default());
+                setup.frontistr_control.temperature_file = path;
+            }
             (SolverField::AppliedIndex, ParsedSolverValue::Integer(n)) => self.applied = n as usize - 1,
             (SolverField::AppliedEntry, ParsedSolverValue::Initial(entry)) => {
                 let rows = &mut setup.solver.applied_temperatures;
@@ -1871,7 +1922,7 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         | SolverField::HeatDuration => unreachable!("project field"),
         SolverField::HeatBeta => format_optional_real(settings.heat.beta),
         SolverField::ReferenceTemp => format_optional_real(settings.reference_temperature),
-        SolverField::AppliedIndex | SolverField::AppliedEntry
+        SolverField::HeatResultFile | SolverField::AppliedIndex | SolverField::AppliedEntry
         | SolverField::ExpansionMaterial | SolverField::ExpansionValue
         | SolverField::InitialIndex
         | SolverField::InitialEntry

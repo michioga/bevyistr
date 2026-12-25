@@ -780,7 +780,7 @@ fn execution_text(label: &'static str, size: f32, color: Color) -> impl Scene {
     }
 }
 
-fn execution_icon_button(
+pub(crate) fn execution_icon_button(
     icon: ButtonIcon,
     label: &'static str,
     size: f32,

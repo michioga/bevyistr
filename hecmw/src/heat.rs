@@ -158,6 +158,25 @@ pub(super) fn initial(
     temperatures(rows, false)
 }
 
+pub(super) fn temperature_result(
+    header: &KeywordHeader,
+    rows: &[&str],
+) -> Result<fem_core::TemperatureResult, &'static str> {
+    let p = &header.params;
+    if !rows.is_empty() || p.get("READRESULT").is_none_or(|v| v != "1")
+        || ["SSTEP", "INTERVAL", "GRPID"].iter().any(|key| p.get(*key).is_some_and(|v| v != "1"))
+        || p.get("READTYPE").is_some_and(|v| !v.eq_ignore_ascii_case("STEP"))
+    {
+        return Err("Expected READRESULT=1 without data rows, STEP mode and default start, interval and group");
+    }
+    Ok(fem_core::TemperatureResult {
+        explicit_start: p.contains_key("SSTEP"),
+        explicit_interval: p.contains_key("INTERVAL"),
+        explicit_step: p.contains_key("READTYPE"),
+        explicit_group: p.contains_key("GRPID"),
+    })
+}
+
 pub(super) fn temperatures(rows: &[&str], applied: bool) -> Result<Vec<fem_core::InitialTemperature>, &'static str> {
     if rows.is_empty() {
         return Err("Expected node or group temperature rows");

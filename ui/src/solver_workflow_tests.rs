@@ -2705,7 +2705,7 @@ fn installed_thermal_stress() {
         .join("../hecmw/tests/fixtures")
         .join("thermal_stress");
     for edit in [false, true] {
-        check_thermal_stress(&input, edit, false);
+        check_thermal_stress(&input, edit, false, None);
     }
 }
 
@@ -2727,10 +2727,37 @@ fn installed_thermal_stress_f361() {
         include_str!("../../hecmw/tests/fixtures/thermal_stress/hecmw_ctrl.dat"),
     )
     .unwrap();
-    check_thermal_stress(input.path(), false, true);
+    check_thermal_stress(input.path(), false, true, None);
 }
 
-fn check_thermal_stress(input: &Path, edit: bool, f361: bool) {
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_thermal_stress_readresult() {
+    use std::fs;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hecmw/tests/fixtures");
+    let heat = tempfile::tempdir().unwrap();
+    let input = fixtures.join("stress_readresult");
+    let (mut app, button, _) = load_workflow_project(
+        &fixtures.join("heat_sflux"), heat.path(), "block", installed_run(SolverLaunchMode::Direct),
+    );
+    click(&mut app, button);
+    wait_until(&mut app, 60, |world| {
+        let run = world.resource::<FrontistrRunState>();
+        assert!(run.original_directory.is_none());
+        assert!(run.is_running() || run.completed_results().is_some(), "{}", run.log_label());
+        *world.resource::<SidebarPage>() == SidebarPage::Results
+    });
+    let first = input.join("heat.res.0.1");
+    let original = fs::read(&first).unwrap();
+    check_thermal_stress(&input, false, false, Some(&first));
+    let last = heat.path().join("block.res.0.4");
+    let snapshot = fs::read(&last).unwrap();
+    check_thermal_stress(&input, true, false, Some(&last));
+    assert_eq!(fs::read(first).unwrap(), original);
+    assert_eq!(fs::read(last).unwrap(), snapshot);
+}
+
+fn check_thermal_stress(input: &Path, edit: bool, f361: bool, heat_file: Option<&Path>) {
     use std::fs;
     let baseline = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();
@@ -2739,7 +2766,9 @@ fn check_thermal_stress(input: &Path, edit: bool, f361: bool) {
         fs::copy(input.join(name), baseline.path().join(name)).unwrap();
     }
     let mut control = fs::read_to_string(input.join("block.cnt")).unwrap();
-    if edit {
+    if let Some(path) = heat_file {
+        fs::copy(path, baseline.path().join("heat.res.0.1")).unwrap();
+    } else if edit {
         control = control
             .replace("\r\n", "\n")
             .replace("!REFTEMP\n20", "!REFTEMP\n10")
@@ -2766,7 +2795,11 @@ fn check_thermal_stress(input: &Path, edit: bool, f361: bool) {
     let (mut app, button, _) =
         load_workflow_project(input, out, "block", installed_run(SolverLaunchMode::Direct));
     if edit {
-        crate::solver_editor::dynamic_tests::edit_thermal_stress(&mut app);
+        if let Some(path) = heat_file {
+            crate::solver_editor::dynamic_tests::edit_heat_result(&mut app, path);
+        } else {
+            crate::solver_editor::dynamic_tests::edit_thermal_stress(&mut app);
+        }
     }
     let before = app.world().resource::<AnalysisSetup>().clone();
     assert!(
@@ -2787,9 +2820,18 @@ fn check_thermal_stress(input: &Path, edit: bool, f361: bool) {
     let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
     assert!(cnt.import_issues.is_empty(), "{:?}", cnt.import_issues);
     let solver = cnt.solver.unwrap();
+    assert_eq!(solver.temperature_result, before.solver.temperature_result);
+    if let Some(path) = heat_file {
+        assert!(solver.temperature_result.is_some() && solver.applied_temperatures.is_empty());
+        let ctrl = hecmw::load_hecmw_ctrl(out.join("hecmw_ctrl.dat")).unwrap();
+        assert!(ctrl.import_issues.is_empty());
+        let staged = ctrl.settings.temperature_file.unwrap();
+        assert_eq!(staged.parent(), Some(out));
+        assert_eq!(fs::read(staged).unwrap(), fs::read(path).unwrap());
+    }
     assert_eq!(
         solver.reference_temperature,
-        Some(if edit { 10. } else { 20. })
+        Some(if edit && heat_file.is_none() { 10. } else { 20. })
     );
     assert_eq!(
         solver.applied_temperatures,
@@ -2803,7 +2845,7 @@ fn check_thermal_stress(input: &Path, edit: bool, f361: bool) {
         msh.materials[0].expansion,
         Some(if f361 {
             1e-5
-        } else if edit {
+        } else if edit && heat_file.is_none() {
             1.4e-5
         } else {
             1.2e-5

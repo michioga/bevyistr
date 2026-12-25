@@ -586,10 +586,18 @@ fn validate_analysis_setup(
             );
         }
     }
+    let from_result = setup.solver.temperature_result.is_some();
+    let control = &setup.frontistr_control;
+    if from_result != control.temperature_file.is_some() {
+        report.error("TEMPERATURE", "READRESULT=1 requires a matching fstrTEMP input. Select a heat RES or clear the reference.");
+    }
+    if from_result && control.subdirectory_limit().is_some() {
+        report.error("TEMPERATURE", "READRESULT=1 requires flat result files (SUBDIR off)");
+    }
     if setup.solver.analysis_type == AnalysisType::Static
-        && (!setup.solver.applied_temperatures.is_empty() || !setup.solver.initial_temperatures.is_empty())
+        && (from_result || !setup.solver.applied_temperatures.is_empty() || !setup.solver.initial_temperatures.is_empty())
     {
-        if !setup.solver.applied_temperatures.is_empty()
+        if (from_result || !setup.solver.applied_temperatures.is_empty())
             && !setup.materials.iter().any(|m| m.expansion.is_some_and(|v| v != 0.0))
         {
             report.warning("TEMPERATURE", "No nonzero thermal expansion coefficient is defined");
@@ -1225,6 +1233,55 @@ pub fn write_parallel_frontistr_project(
     write_project_inputs(dir.as_ref(), stem, model, setup, Some((partition_prefix, ranks)))
 }
 
+/// Stage the chosen snapshot under a local, immutable name. Never overwrite an
+/// unrelated file or use the structural result header as the temperature source.
+fn stage_temperature(
+    destination: &Path,
+    stage: &Path,
+    stem: &str,
+    mesh: &fem_core::FemMesh,
+    settings: &mut fem_core::FrontistrControlSettings,
+) -> io::Result<Option<String>> {
+    let Some(source) = settings.temperature_file.as_ref() else { return Ok(None) };
+    let input = std::fs::canonicalize(source)?;
+    if !input.is_file() {
+        return Err(io::Error::other("Select a regular temperature RES file"));
+    }
+    let output = settings.result_header(stem).into_owned();
+    let output_path = destination.join(format!("{output}.0.1"));
+    if output_path.canonicalize().is_ok_and(|path| path == input) {
+        return Err(io::Error::other("Choose another output folder: fstrRES would overwrite the selected heat RES"));
+    }
+    let text = std::fs::read_to_string(input)?;
+    crate::native_result::validate_temperature_frame(&text, mesh).map_err(io::Error::other)?;
+    for n in 1..=10000 {
+        let header = format!("bevyistr_temperature_{n}.res");
+        if output.eq_ignore_ascii_case(&header) || settings.visual_header.as_ref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(&header)) {
+            continue;
+        }
+        let name = format!("{header}.0.1");
+        let target = destination.join(&name);
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) => {
+                if !meta.is_file() || meta.len() != text.len() as u64
+                    || std::fs::read(&target)? != text.as_bytes() {
+                    continue;
+                }
+                settings.temperature_file = Some(name.into());
+                return Ok(None);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                std::fs::write(stage.join(&name), text.as_bytes())?;
+                settings.temperature_file = Some((&name).into());
+                return Ok(Some(name));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("No free temperature input name"))
+}
+
 fn write_project_inputs(
     destination: &Path,
     stem: &str,
@@ -1254,6 +1311,17 @@ fn write_project_inputs(
             io::Error::other("Choose Direct for the two-stage frequency workflow"),
         ));
     }
+    if parallel.is_some() && setup.solver.temperature_result.is_some() {
+        return Err(FrontistrExportError::new("fstrTEMP",
+            io::Error::other("Choose Direct for single-frame READRESULT=1")));
+    }
+    let mut control = setup.frontistr_control.clone();
+    let temperature = if control.temperature_file.is_some() {
+        stage_temperature(destination, dir, stem, &model.meshes[0], &mut control)
+            .map_err(|e| FrontistrExportError::new("fstrTEMP", e))?
+    } else {
+        None
+    };
     let freq_stem = format!("{stem}_freq");
     let ctrl = HecmwCtrlParams {
         mesh_name: stem,
@@ -1271,7 +1339,7 @@ fn write_project_inputs(
         )
         .map_err(|error| FrontistrExportError::new("parallel control files", error))?;
     } else {
-        write_hecmw_ctrl_with_settings(dir, &ctrl, &setup.frontistr_control)
+        write_hecmw_ctrl_with_settings(dir, &ctrl, &control)
             .map_err(|error| FrontistrExportError::new("hecmw_ctrl.dat", error))?;
     }
 
@@ -1345,6 +1413,9 @@ fn write_project_inputs(
     }
     if parallel.is_some() {
         files.push("hecmw_part_ctrl.dat");
+    }
+    if let Some(name) = temperature.as_deref() {
+        files.push(name);
     }
     files.push("hecmw_ctrl.dat");
     crate::ctrl_writer::prepare_output_directories(destination, &setup.frontistr_control)

@@ -455,3 +455,61 @@ fn static_temperature_targets_and_expansion_round_trip() {
         assert!(validate_frontistr_project(&m, &s).has_errors(), "{to}");
     }
 }
+
+#[test]
+fn temperature_result_stages_a_portable_frame_and_checks_inputs() {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stress_readresult");
+    let mesh = fs::read_to_string(input.join("block.msh")).unwrap();
+    let cnt = fs::read_to_string(input.join("block.cnt")).unwrap()
+        .replace("READRESULT=1", "READRESULT=1,SSTEP=1,INTERVAL=1,READTYPE=STEP,GRPID=1");
+    let (model, mut setup) = project(&mesh, &cnt);
+    assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+    assert!(validate_frontistr_project(&model, &setup).has_errors());
+    let ctrl = hecmw::load_hecmw_ctrl(input.join("hecmw_ctrl.dat")).unwrap();
+    assert!(ctrl.import_issues.is_empty());
+    setup.frontistr_control = ctrl.settings;
+    let source = input.join("heat.res.0.1");
+    let original = fs::read_to_string(&source).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path();
+    let occupied = dir.join("bevyistr_temperature_1.res.0.1");
+    fs::write(&occupied, "unrelated").unwrap();
+    for _ in 0..2 {
+        write_frontistr_project(dir, "block", &model, &setup).unwrap();
+        let (_, reload) = read(dir);
+        assert!(reload.import_issues.is_empty());
+        assert_eq!(reload.solver.temperature_result, setup.solver.temperature_result);
+        assert!(reload.solver.applied_temperatures.is_empty());
+        let ctrl = hecmw::load_hecmw_ctrl(dir.join("hecmw_ctrl.dat")).unwrap();
+        assert!(ctrl.import_issues.is_empty());
+        let frame = ctrl.settings.temperature_file.unwrap();
+        assert_eq!(frame, dir.join("bevyistr_temperature_2.res.0.1"));
+        assert_eq!(fs::read_to_string(frame).unwrap(), original);
+        assert_eq!(fs::read_to_string(&occupied).unwrap(), "unrelated");
+    }
+    let control = fs::read(dir.join("hecmw_ctrl.dat")).unwrap();
+    let invalid = dir.join("bad.res.0.1");
+    setup.frontistr_control.temperature_file = Some(invalid.clone());
+    assert!(write_frontistr_project(dir, "block", &model, &setup).is_err());
+    let raw = original.replace("\r\n", "\n");
+    for bad in [
+        raw.replace("TEMPERATURE", "NodalMISES"),
+        raw.replace("8 1\n", "8 2\n"),
+        raw.replace("TEMPERATURE\n1\n", "TEMPERATURE\n2\n"),
+        raw.replace("3.0118396226422576E+01", "NaN"),
+        raw.lines().take(21).collect::<Vec<_>>().join("\n"),
+    ] {
+        fs::write(&invalid, bad).unwrap();
+        assert!(write_frontistr_project(dir, "block", &model, &setup).is_err());
+        assert_eq!(fs::read(dir.join("hecmw_ctrl.dat")).unwrap(), control);
+    }
+    fs::write(&invalid, original).unwrap();
+    setup.frontistr_control.result_header = Some("bad.res".into());
+    assert!(write_frontistr_project(dir, "block", &model, &setup).is_err());
+    for bad in ["READRESULT=2", "SSTEP=2", "INTERVAL=0", "READTYPE=TIME", "GRPID=2", "GRPID=1\nALL,20"] {
+        let key = bad.split('=').next().unwrap();
+        let from = format!("{key}={}", if key == "READTYPE" { "STEP" } else { "1" });
+        let (_, broken) = project(&mesh, &cnt.replace(&from, bad));
+        assert!(!broken.import_issues.is_empty(), "{bad}");
+    }
+}

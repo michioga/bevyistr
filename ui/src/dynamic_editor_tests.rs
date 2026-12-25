@@ -554,3 +554,16 @@ pub(crate) fn edit_thermal_stress(app: &mut App) {
         assert!(state.error.is_none(), "{field:?} {:?}", state.error);
     }
 }
+
+pub(crate) fn edit_heat_result(app: &mut App, path: &std::path::Path) {
+    attach(app);
+    for text in ["-", path.to_str().unwrap()] {
+        type_value(app, SolverField::HeatResultFile, text);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{:?}", state.error);
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert_eq!(setup.solver.temperature_result.is_some(), text != "-");
+        assert_eq!(setup.frontistr_control.temperature_file.as_deref(), (text != "-").then_some(path));
+    }
+}

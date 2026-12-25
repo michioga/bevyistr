@@ -777,6 +777,7 @@ pub struct SolverSettings {
     pub heat: crate::HeatControl,
     pub heat_timepoints: Vec<crate::TimePoints>,
     pub reference_temperature: Option<f64>,
+    pub temperature_result: Option<TemperatureResult>,
     pub applied_temperatures: Vec<crate::InitialTemperature>,
     pub initial_temperatures: Vec<crate::InitialTemperature>,
     pub heat_exchanges: Vec<crate::HeatExchange>,
@@ -850,6 +851,7 @@ impl Default for SolverSettings {
             heat: Default::default(),
             heat_timepoints: Vec::new(),
             reference_temperature: None,
+            temperature_result: None,
             applied_temperatures: Vec::new(),
             initial_temperatures: Vec::new(),
             heat_exchanges: Vec::new(),
@@ -1281,8 +1283,19 @@ impl std::fmt::Display for SetupImportIssue {
     }
 }
 
+/// Explicit defaults on a one-frame STEP temperature import.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TemperatureResult {
+    pub explicit_start: bool,
+    pub explicit_interval: bool,
+    pub explicit_step: bool,
+    pub explicit_group: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FrontistrControlSettings {
+    /// Full source frame path. Export stages it as a local fstrTEMP input.
+    pub temperature_file: Option<std::path::PathBuf>,
     pub binary_result: Option<bool>,
     pub result_header: Option<String>,
     pub visual_header: Option<String>,
