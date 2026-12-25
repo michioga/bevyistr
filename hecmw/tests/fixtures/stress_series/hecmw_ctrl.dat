@@ -1,0 +1,8 @@
+!MESH, NAME=fstrMSH, TYPE=HECMW-ENTIRE
+ block.msh
+!CONTROL, NAME=fstrCNT
+ block.cnt
+!RESULT, NAME=fstrRES, IO=OUT
+ block.res
+!RESULT, NAME=fstrTEMP, IO=IN
+ heat.res

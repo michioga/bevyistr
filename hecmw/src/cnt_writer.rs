@@ -151,7 +151,7 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
     } else if !fixed.is_empty()
         || !setup.solver.heat_fluxes.is_empty()
         || !setup.solver.heat_exchanges.is_empty()
-        || (!setup.solver.initial_temperatures.is_empty() && setup.solver.analysis_type != AnalysisType::Static)
+        || (!setup.solver.initial_temperatures.is_empty() && !matches!(setup.solver.analysis_type, AnalysisType::Static | AnalysisType::NlStatic))
         || !setup.solver.heat_timepoints.is_empty()
         || setup.solver.heat != Default::default()
         || setup.materials.iter().any(|m| m.thermal.is_some())
@@ -160,14 +160,17 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
             .push("Thermal properties and thermal conditions require SOLUTION TYPE=HEAT".into());
     }
     let s = &setup.solver;
+    if s.temperature_result.is_some_and(|input| !input.valid()) {
+        blockers.push("Invalid READRESULT, SSTEP or INTERVAL".into());
+    }
     if s.temperature_result.is_some() && !s.applied_temperatures.is_empty() {
         blockers.push("Choose direct temperatures or READRESULT, not both".into());
     }
     if s.temperature_result.is_some() || s.reference_temperature.is_some() || !s.applied_temperatures.is_empty()
         || setup.materials.iter().any(|m| m.expansion.is_some() || m.expansion_in_mesh)
     {
-        if s.analysis_type != AnalysisType::Static {
-            blockers.push("Thermal stress requires STATIC".into());
+        if !matches!(s.analysis_type, AnalysisType::Static | AnalysisType::NlStatic) {
+            blockers.push("Thermal stress requires STATIC or NLSTATIC".into());
         }
         if s.reference_temperature.is_some_and(|v| !v.is_finite())
             || s.applied_temperatures.iter().any(|row| !row.valid_applied())
@@ -183,7 +186,7 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
             }
         }
     }
-    if s.analysis_type == AnalysisType::Static && s.initial_temperatures.iter().any(|row| !row.valid()) {
+    if matches!(s.analysis_type, AnalysisType::Static | AnalysisType::NlStatic) && s.initial_temperatures.iter().any(|row| !row.valid()) {
         blockers.push("Invalid structural initial temperature".into());
     }
     if let Err(reason) = crate::msh_writer::validate_amplitudes(setup) {
@@ -854,22 +857,24 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         }
     }
 
-    if s.analysis_type == AnalysisType::Static {
+    if matches!(s.analysis_type, AnalysisType::Static | AnalysisType::NlStatic) {
         if let Some(reference) = s.reference_temperature {
             writeln!(o, "!REFTEMP\n {reference:e}").unwrap();
         }
         write_initial_temperatures(&mut o, s);
         if let Some(input) = s.temperature_result {
-            write!(o, "!TEMPERATURE, READRESULT=1").unwrap();
-            for (explicit, option) in [
-                (input.explicit_start, "SSTEP=1"),
-                (input.explicit_interval, "INTERVAL=1"),
-                (input.explicit_step, "READTYPE=STEP"),
-                (input.explicit_group, "GRPID=1"),
-            ] {
-                if explicit {
-                    write!(o, ", {option}").unwrap();
-                }
+            write!(o, "!TEMPERATURE, READRESULT={}", input.last).unwrap();
+            if let Some(start) = input.start {
+                write!(o, ", SSTEP={start}").unwrap();
+            }
+            if let Some(interval) = input.interval {
+                write!(o, ", INTERVAL={interval}").unwrap();
+            }
+            if let Some(mode) = input.mode {
+                write!(o, ", READTYPE={}", mode.keyword()).unwrap();
+            }
+            if input.explicit_group {
+                write!(o, ", GRPID=1").unwrap();
             }
             writeln!(o).unwrap();
         } else if !s.applied_temperatures.is_empty() {

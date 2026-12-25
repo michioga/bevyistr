@@ -75,6 +75,10 @@ pub(crate) enum SolverField {
     HeatDuration,
     HeatBeta,
     HeatResultFile,
+    ReadResult,
+    ReadStart,
+    ReadInterval,
+    ReadType,
     ReferenceTemp,
     AppliedIndex,
     AppliedEntry,
@@ -157,6 +161,10 @@ impl SolverField {
             Self::HeatDuration => "Heat duration",
             Self::HeatBeta => "Heat beta",
             Self::HeatResultFile => "Heat result file",
+            Self::ReadResult => "Last heat step (READRESULT)",
+            Self::ReadStart => "First heat step (SSTEP)",
+            Self::ReadInterval => "Heat step interval",
+            Self::ReadType => "Heat result mode (STEP or TIME)",
             Self::ReferenceTemp => "Reference temperature",
             Self::AppliedIndex => "Applied temperature number",
             Self::AppliedEntry => "Applied temperature",
@@ -251,9 +259,12 @@ impl SolverField {
             | Self::ExchangeEntry
             | Self::FluxIndex
             | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
-            Self::InitialIndex | Self::InitialEntry => matches!(settings.analysis_type, AnalysisType::Heat | AnalysisType::Static),
+            Self::InitialIndex | Self::InitialEntry => matches!(settings.analysis_type, AnalysisType::Heat | AnalysisType::Static | AnalysisType::NlStatic),
             Self::AppliedIndex | Self::AppliedEntry | Self::ReferenceTemp | Self::HeatResultFile
-            | Self::ExpansionMaterial | Self::ExpansionValue => settings.analysis_type == AnalysisType::Static,
+            | Self::ExpansionMaterial | Self::ExpansionValue => matches!(settings.analysis_type, AnalysisType::Static | AnalysisType::NlStatic),
+            Self::ReadResult | Self::ReadStart | Self::ReadInterval | Self::ReadType =>
+                matches!(settings.analysis_type, AnalysisType::Static | AnalysisType::NlStatic)
+                    && settings.temperature_result.is_some(),
             Self::FixedGroup | Self::FixedEntry | Self::NewHeatAmp => settings.analysis_type == AnalysisType::Heat,
             Self::FixedValue => {
                 settings.analysis_type == AnalysisType::Heat
@@ -337,6 +348,7 @@ impl SolverField {
             self,
             Self::HeatDuration
                 | Self::HeatBeta
+                | Self::ReadStart | Self::ReadInterval
                 | Self::ReferenceTemp | Self::ExpansionValue
                 | Self::DynamicLog
                 | Self::DynamicUtable
@@ -376,6 +388,7 @@ impl SolverField {
                 | Self::ModeFirst
                 | Self::ModeLast
                 | Self::FloadIndex
+                | Self::ReadStart | Self::ReadInterval | Self::ReadResult
                 | Self::AppliedIndex | Self::ExpansionMaterial
                 | Self::InitialIndex
                 | Self::HeatRowIndex
@@ -454,6 +467,7 @@ pub(crate) struct SolverEditorState {
 #[derive(Debug, Clone, PartialEq)]
 enum ParsedSolverValue {
     HeatFile(Option<std::path::PathBuf>),
+    ReadMode(Option<fem_core::TemperatureReadType>),
     Fixed(Option<fem_core::FixedTemperature>),
     NewAmp(fem_core::Amplitude),
     Initial(Option<fem_core::InitialTemperature>),
@@ -665,7 +679,7 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         .insert((ChildOf(panel), SolverControlGroup::HeatInfo));
     commands
         .spawn_scene(crate::solver_runner::execution_icon_button(
-            crate::ui_font::ButtonIcon::Open, "Choose heat RES (READRESULT=1)...", 10.5, TEXT_MAIN,
+            crate::ui_font::ButtonIcon::Open, "Choose heat RES frame or series...", 10.5, TEXT_MAIN,
         ))
         .insert((ChildOf(panel), ChooseHeatResult, SolverControlGroup::Field(HeatResultFile), BackgroundColor(INPUT_BG)));
     for (label, field, name) in [
@@ -678,6 +692,10 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Time points (CSV)", TimeSetEntry, "TimeSetEntry"),
         ("Use table", HeatTimeName, "HeatTimeName"),
         ("Heat RES path", HeatResultFile, "HeatResultFile"),
+        ("READRESULT (last)", ReadResult, "ReadResult"),
+        ("SSTEP (first)", ReadStart, "ReadStart"),
+        ("INTERVAL", ReadInterval, "ReadInterval"),
+        ("READTYPE", ReadType, "ReadType"),
         ("Ref. temp.", ReferenceTemp, "ReferenceTemp"),
         ("Applied temp. no.", AppliedIndex, "AppliedIndex"),
         ("ID/group, temp.", AppliedEntry, "AppliedEntry"),
@@ -819,7 +837,7 @@ fn solver_hint(label: &'static str, font_size: f32) -> impl Scene {
 fn solver_value_row(label: &'static str, field: SolverField, name: &'static str) -> impl Scene {
     let row_input = matches!(
         field,
-        SolverField::FluxEntry
+        SolverField::ReadType | SolverField::FluxEntry
             | SolverField::AppliedEntry
             | SolverField::InitialEntry
             | SolverField::ExchangeEntry
@@ -972,7 +990,7 @@ pub(crate) fn solver_numeric_input_system(
             color.0 = crate::solver_runner::ordinary_button_color(*interaction, true);
             if interaction.is_changed() && *interaction == crate::ButtonInteraction::Pressed
                 && let Some(file) = rfd::FileDialog::new()
-                    .set_title("Choose one ASCII temperature RES frame").pick_file()
+                    .set_title("Choose an ASCII temperature RES or series member").pick_file()
             {
                 input_focus.clear();
                 state.apply(&mut setup, SolverField::HeatResultFile, ParsedSolverValue::HeatFile(Some(file)));
@@ -1104,15 +1122,21 @@ pub(crate) fn solver_numeric_input_system(
                 }
                 visible
             }
-            SolverControlGroup::HeatInfo if setup.solver.analysis_type == AnalysisType::Static => {
+            SolverControlGroup::HeatInfo if matches!(setup.solver.analysis_type, AnalysisType::Static | AnalysisType::NlStatic) => {
                 if let Some(mut text) = summary
                     && (text.0.is_empty() || setup.is_changed() || state.is_changed())
                 {
                     let material = setup.materials.get(state.expansion_material)
                         .map_or("none", |m| m.name.as_str());
                     let source = match &setup.frontistr_control.temperature_file {
-                        Some(path) => format!("READRESULT=1 | Direct\n{}\nEnter - to clear the heat RES", path.display()),
-                        None if setup.solver.temperature_result.is_some() => "READRESULT=1 | Select a heat RES".into(),
+                        Some(path) => {
+                            let r = setup.solver.temperature_result.unwrap_or_default();
+                            let mode = if r.by_time() { "TIME uses TOTALTIME; ignores INTERVAL" }
+                                else { "STEP uses INTERVAL (default 1)" };
+                            format!("Direct | {} to {} | STEP or TIME\n{mode}\n{}\nEnter - to clear the heat RES",
+                                r.start.unwrap_or(1), r.last, path.display())
+                        }
+                        None if setup.solver.temperature_result.is_some() => "READRESULT | Select a heat RES".into(),
                         None => format!("Applied: {} | Initial: {}\nNext number adds a row; - removes it\nClear applied rows to choose a heat RES",
                             setup.solver.applied_temperatures.len(), setup.solver.initial_temperatures.len()),
                     };
@@ -1337,6 +1361,11 @@ impl SolverEditorState {
                 .map(time_set_text)
                 .unwrap_or_default(),
             SolverField::HeatTimeName => setup.solver.heat.timepoints.clone().unwrap_or_default(),
+            SolverField::ReadResult => format_optional_count(setup.solver.temperature_result.map(|r| r.last)),
+            SolverField::ReadStart => format_optional_count(setup.solver.temperature_result.and_then(|r| r.start)),
+            SolverField::ReadInterval => format_optional_count(setup.solver.temperature_result.and_then(|r| r.interval)),
+            SolverField::ReadType => setup.solver.temperature_result.and_then(|r| r.mode)
+                .map_or("", |m| m.keyword()).to_owned(),
             SolverField::HeatResultFile => setup.frontistr_control.temperature_file.as_deref()
                 .map(|p| p.display().to_string()).unwrap_or_default(),
             SolverField::AppliedIndex => (self.applied + 1).to_string(),
@@ -1418,6 +1447,14 @@ impl SolverEditorState {
         let heat = &setup.solver.heat;
         let tables = &setup.solver.heat_timepoints;
         let fixed = &setup.solver.fixed_temperatures;
+        if field == SolverField::ReadType {
+            return Ok(ParsedSolverValue::ReadMode(match text.trim().to_ascii_uppercase().as_str() {
+                "" => None,
+                "STEP" => Some(fem_core::TemperatureReadType::Step),
+                "TIME" => Some(fem_core::TemperatureReadType::Time),
+                _ => return Err("enter STEP or TIME".into()),
+            }));
+        }
         if field == SolverField::HeatResultFile {
             let name = text.trim();
             if matches!(name, "" | "-") {
@@ -1713,6 +1750,18 @@ impl SolverEditorState {
             (SolverField::HeatTimeName, ParsedSolverValue::TimeName(name)) => {
                 setup.solver.heat.timepoints = name
             }
+            (SolverField::ReadResult, ParsedSolverValue::Integer(n)) => {
+                setup.solver.temperature_result.as_mut().unwrap().last = n;
+            }
+            (SolverField::ReadStart, ParsedSolverValue::OptionalInteger(n)) => {
+                setup.solver.temperature_result.as_mut().unwrap().start = n;
+            }
+            (SolverField::ReadInterval, ParsedSolverValue::OptionalInteger(n)) => {
+                setup.solver.temperature_result.as_mut().unwrap().interval = n;
+            }
+            (SolverField::ReadType, ParsedSolverValue::ReadMode(mode)) => {
+                setup.solver.temperature_result.as_mut().unwrap().mode = mode;
+            }
             (SolverField::HeatResultFile, ParsedSolverValue::HeatFile(path)) => {
                 setup.solver.temperature_result = path.as_ref()
                     .map(|_| setup.solver.temperature_result.unwrap_or_default());
@@ -1922,7 +1971,8 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         | SolverField::HeatDuration => unreachable!("project field"),
         SolverField::HeatBeta => format_optional_real(settings.heat.beta),
         SolverField::ReferenceTemp => format_optional_real(settings.reference_temperature),
-        SolverField::HeatResultFile | SolverField::AppliedIndex | SolverField::AppliedEntry
+        SolverField::ReadResult | SolverField::ReadStart | SolverField::ReadInterval | SolverField::ReadType
+        | SolverField::HeatResultFile | SolverField::AppliedIndex | SolverField::AppliedEntry
         | SolverField::ExpansionMaterial | SolverField::ExpansionValue
         | SolverField::InitialIndex
         | SolverField::InitialEntry
@@ -2283,7 +2333,7 @@ fn parse_solver_value(field: SolverField, text: &str) -> Result<ParsedSolverValu
         if optional && text.is_empty() {
             return Ok(ParsedSolverValue::OptionalInteger(None));
         }
-        let minimum = u32::from(!matches!(field, SolverField::PreconditionerReuse
+        let minimum = u32::from(!matches!(field, SolverField::ReadStart | SolverField::PreconditionerReuse
             | SolverField::PreconditionerLogLevel | SolverField::ConditionEstimatePeriod));
         let value = text.parse::<u32>().ok()
             .filter(|value| (minimum..=i32::MAX as u32).contains(value))

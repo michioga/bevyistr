@@ -1283,13 +1283,48 @@ impl std::fmt::Display for SetupImportIssue {
     }
 }
 
-/// Explicit defaults on a one-frame STEP temperature import.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemperatureReadType {
+    Step,
+    Time,
+}
+
+impl TemperatureReadType {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Step => "STEP",
+            Self::Time => "TIME",
+        }
+    }
+}
+
+/// READRESULT is the last heat step, not the number of existing files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemperatureResult {
-    pub explicit_start: bool,
-    pub explicit_interval: bool,
-    pub explicit_step: bool,
+    pub last: u32,
+    pub start: Option<u32>,
+    pub interval: Option<u32>,
+    pub mode: Option<TemperatureReadType>,
     pub explicit_group: bool,
+}
+
+impl Default for TemperatureResult {
+    fn default() -> Self {
+        Self { last: 1, start: None, interval: None, mode: None, explicit_group: false }
+    }
+}
+
+impl TemperatureResult {
+    pub fn by_time(self) -> bool {
+        self.mode == Some(TemperatureReadType::Time)
+    }
+
+    pub fn valid(self) -> bool {
+        let first = self.start.unwrap_or(1);
+        (1..i32::MAX as u32).contains(&self.last)
+            && first <= self.last && (first > 0 || self.by_time())
+            && (1..=i32::MAX as u32).contains(&self.interval.unwrap_or(1))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

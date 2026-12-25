@@ -2930,3 +2930,152 @@ fn check_thermal_stress(input: &Path, edit: bool, f361: bool, heat_file: Option<
         assert_eq!(bits(actual), bits(field), "{}", field.name());
     }
 }
+
+#[test]
+#[ignore = "Requires installed FrontISTR"]
+fn installed_thermal_stress_series() {
+    use std::fs;
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hecmw/tests/fixtures/stress_series");
+    for edit in [false, true] {
+        let baseline = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let out = output.path();
+        for name in [
+            "block.msh",
+            "hecmw_ctrl.dat",
+            "heat.res.0.1",
+            "heat.res.0.2",
+            "heat.res.0.3",
+            "heat.res.0.4",
+        ] {
+            fs::copy(input.join(name), baseline.path().join(name)).unwrap();
+        }
+        let mut cnt = fs::read_to_string(input.join("block.cnt")).unwrap();
+        if edit {
+            cnt = cnt.replace(
+                "READRESULT=4,SSTEP=2,INTERVAL=2,READTYPE=STEP",
+                "READRESULT=3,SSTEP=1,INTERVAL=3,READTYPE=TIME",
+            );
+        }
+        fs::write(baseline.path().join("block.cnt"), cnt).unwrap();
+        let direct = std::process::Command::new(
+            std::env::var_os("FRONTISTR_EXECUTABLE").unwrap_or_else(|| "fistr1".into()),
+        )
+        .args(["-t", "1"])
+        .current_dir(baseline.path())
+        .output()
+        .unwrap();
+        assert!(
+            direct.status.success()
+                && String::from_utf8_lossy(&direct.stdout).contains("FrontISTR Completed")
+        );
+        let (mut app, button, _) = load_workflow_project(
+            &input,
+            out,
+            "block",
+            installed_run(SolverLaunchMode::Direct),
+        );
+        if edit {
+            crate::solver_editor::dynamic_tests::edit_temperature_series(&mut app);
+        }
+        let before = app.world().resource::<AnalysisSetup>().clone();
+        assert!(
+            before.import_issues.is_empty(),
+            "{:?}",
+            before.import_issues
+        );
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(
+            run.is_running() && run.original_directory.is_none(),
+            "{} {}",
+            run.status_label(),
+            run.log_label()
+        );
+        let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
+        let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
+        assert!(
+            msh.import_issues.is_empty() && cnt.import_issues.is_empty(),
+            "{:?}",
+            cnt.import_issues
+        );
+        let solver = cnt.solver.unwrap();
+        assert_eq!(solver.temperature_result, before.solver.temperature_result);
+        assert_eq!(solver.nonlinear_steps, before.solver.nonlinear_steps);
+        let r = solver.temperature_result.unwrap();
+        assert_eq!(r.by_time(), edit);
+        let ctrl = hecmw::load_hecmw_ctrl(out.join("hecmw_ctrl.dat")).unwrap();
+        assert!(ctrl.import_issues.is_empty());
+        let first = ctrl.settings.temperature_file.unwrap();
+        for n in 1..=4 {
+            let staged = first.with_extension(n.to_string());
+            if if edit { n <= 3 } else { n % 2 == 0 } {
+                assert_eq!(
+                    fs::read(staged).unwrap(),
+                    fs::read(input.join(format!("heat.res.0.{n}"))).unwrap()
+                );
+            } else {
+                assert!(!staged.exists());
+            }
+        }
+        wait_until(&mut app, 60, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            assert!(
+                run.is_running() || run.completed_results().is_some(),
+                "{}",
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.len(), 5);
+        for (i, frame) in frames.iter().enumerate() {
+            let step = i as u32;
+            assert!((frame.time - 0.075 * step as f32).abs() < 1e-6);
+            let name = format!("block.res.0.{step}");
+            let reference = fs::read_to_string(baseline.path().join(&name)).unwrap();
+            let actual = fs::read_to_string(out.join(name)).unwrap();
+            let expected = hecmw::native_result::NativeResult::parse(&reference)
+                .unwrap()
+                .step_for_mesh(&msh.mesh, step)
+                .unwrap();
+            assert_eq!(frame.step, step);
+            assert_eq!(frame.time, expected.time);
+            let data = |raw: &str| {
+                raw.split_once("NodalMISES")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .map(|v| v.parse::<f64>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let a = data(&actual);
+            let b = data(&reference);
+            assert_eq!(a.len(), 88);
+            assert_eq!(a.len(), b.len());
+            let mut worst = [0.0_f64; 3];
+            for (x, y) in a.chunks_exact(11).zip(b.chunks_exact(11)) {
+                assert_eq!(x[0], y[0]);
+                for j in 1..11 {
+                    let k = match j {
+                        1..=3 => 0,
+                        4..=9 => 1,
+                        _ => 2,
+                    };
+                    let diff = (x[j] - y[j]).abs();
+                    assert!(
+                        diff < 1e-8,
+                        "step={step}, node={}, column={j}: {diff}",
+                        x[0]
+                    );
+                    worst[k] = worst[k].max(diff);
+                }
+            }
+            println!(
+                "TIME={edit} step={step} t={} uz5={} mises1={} errors={worst:?}",
+                frame.time, a[47], a[10]
+            );
+            assert_eq!(frame.fields, expected.fields);
+        }
+    }
+}

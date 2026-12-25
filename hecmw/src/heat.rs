@@ -162,19 +162,26 @@ pub(super) fn temperature_result(
     header: &KeywordHeader,
     rows: &[&str],
 ) -> Result<fem_core::TemperatureResult, &'static str> {
+    use fem_core::TemperatureReadType;
     let p = &header.params;
-    if !rows.is_empty() || p.get("READRESULT").is_none_or(|v| v != "1")
-        || ["SSTEP", "INTERVAL", "GRPID"].iter().any(|key| p.get(*key).is_some_and(|v| v != "1"))
-        || p.get("READTYPE").is_some_and(|v| !v.eq_ignore_ascii_case("STEP"))
-    {
-        return Err("Expected READRESULT=1 without data rows, STEP mode and default start, interval and group");
+    if !rows.is_empty() || p.get("GRPID").is_some_and(|v| v != "1") {
+        return Err("READRESULT requires no temperature rows and the default group");
     }
-    Ok(fem_core::TemperatureResult {
-        explicit_start: p.contains_key("SSTEP"),
-        explicit_interval: p.contains_key("INTERVAL"),
-        explicit_step: p.contains_key("READTYPE"),
+    let number = |key: &str| p.get(key).map(|v| v.parse::<u32>()
+        .map_err(|_| "Invalid heat result step or interval")).transpose();
+    let input = fem_core::TemperatureResult {
+        last: number("READRESULT")?.ok_or("Expected READRESULT")?,
+        start: number("SSTEP")?,
+        interval: number("INTERVAL")?,
+        mode: match p.get("READTYPE").map(|s| s.to_ascii_uppercase()).as_deref() {
+            None => None,
+            Some("STEP") => Some(TemperatureReadType::Step),
+            Some("TIME") => Some(TemperatureReadType::Time),
+            _ => return Err("Expected READTYPE=STEP or TIME"),
+        },
         explicit_group: p.contains_key("GRPID"),
-    })
+    };
+    input.valid().then_some(input).ok_or("Invalid READRESULT, SSTEP or INTERVAL")
 }
 
 pub(super) fn temperatures(rows: &[&str], applied: bool) -> Result<Vec<fem_core::InitialTemperature>, &'static str> {

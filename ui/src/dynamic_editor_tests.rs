@@ -567,3 +567,19 @@ pub(crate) fn edit_heat_result(app: &mut App, path: &std::path::Path) {
         assert_eq!(setup.frontistr_control.temperature_file.as_deref(), (text != "-").then_some(path));
     }
 }
+
+pub(crate) fn edit_temperature_series(app: &mut App) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (ReadResult, "3"),
+        (ReadStart, "1"),
+        (ReadInterval, "3"),
+        (ReadType, "TIME"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{field:?} {:?}", state.error);
+    }
+}

@@ -395,9 +395,9 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
             Some("Requires SOLUTION TYPE=HEAT")
         }
         "TEMPERATURE" | "REFTEMP" | "INITIAL_CONDITION"
-            if !heat && data.solver.as_ref().is_some_and(|s| s.analysis_type != AnalysisType::Static) =>
+            if !heat && data.solver.as_ref().is_some_and(|s| !matches!(s.analysis_type, AnalysisType::Static | AnalysisType::NlStatic)) =>
         {
-            Some("Structural temperatures require STATIC")
+            Some("Structural temperatures require STATIC or NLSTATIC")
         }
         "TEMPERATURE" if !h.params.is_empty() => super::heat::temperature_result(h, body).err(),
         "TEMPERATURE" => super::heat::temperatures(body, true).err(),

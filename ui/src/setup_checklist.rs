@@ -184,7 +184,7 @@ pub(crate) fn update(
     };
     let mut load_status = format!("{nodal} nodal · {distributed} distributed");
     if temperature_only {
-        load_status = if heat_result { "Heat RES (step 1)".into() } else {
+        load_status = if heat_result { format!("Heat RES through {}", setup.solver.temperature_result.unwrap().last) } else {
             format!("{temperatures} temperature rows")
         };
     } else if temperatures > 0 {

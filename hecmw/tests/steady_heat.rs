@@ -506,10 +506,70 @@ fn temperature_result_stages_a_portable_frame_and_checks_inputs() {
     fs::write(&invalid, original).unwrap();
     setup.frontistr_control.result_header = Some("bad.res".into());
     assert!(write_frontistr_project(dir, "block", &model, &setup).is_err());
-    for bad in ["READRESULT=2", "SSTEP=2", "INTERVAL=0", "READTYPE=TIME", "GRPID=2", "GRPID=1\nALL,20"] {
+    for bad in ["READRESULT=0", "SSTEP=2", "INTERVAL=0", "READTYPE=BAD", "GRPID=2", "GRPID=1\nALL,20"] {
         let key = bad.split('=').next().unwrap();
         let from = format!("{key}={}", if key == "READTYPE" { "STEP" } else { "1" });
         let (_, broken) = project(&mesh, &cnt.replace(&from, bad));
         assert!(!broken.import_issues.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn heat_series_preserves_sparse_time_inputs_and_rejects_invalid_steps() {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stress_series");
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let mesh = fs::read_to_string(input.join("block.msh")).unwrap();
+    let cnt = fs::read_to_string(input.join("block.cnt")).unwrap();
+    let (m, mut s) = project(&mesh, &cnt);
+    assert!(s.import_issues.is_empty(), "{:?}", s.import_issues);
+    let frame = |n| src.path().join(format!("heat.res.0.{n}"));
+    let copy = |n| fs::copy(input.join(format!("heat.res.0.{n}")), frame(n)).unwrap();
+    s.frontistr_control.temperature_file = Some(frame(1));
+    copy(2);
+    assert!(write_frontistr_project(out.path(), "block", &m, &s).is_err());
+    copy(4);
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let (_, again) = read(out.path());
+    assert!(again.import_issues.is_empty(), "{:?}", again.import_issues);
+    assert_eq!(s.solver.temperature_result, again.solver.temperature_result);
+    let ctrl = || {
+        hecmw::load_hecmw_ctrl(out.path().join("hecmw_ctrl.dat"))
+            .unwrap()
+            .settings
+    };
+    let mut reopened = again;
+    reopened.frontistr_control = ctrl();
+    let second = tempfile::tempdir().unwrap();
+    write_frontistr_project(second.path(), "block", &m, &reopened).unwrap();
+    let mut spec = s.solver.temperature_result.unwrap();
+    spec.start = Some(1);
+    s.solver.temperature_result = Some(spec);
+    assert!(write_frontistr_project(out.path(), "block", &m, &s).is_err());
+    spec.mode = Some(fem_core::TemperatureReadType::Time);
+    s.solver.temperature_result = Some(spec);
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let sparse = ctrl().temperature_file.unwrap();
+    assert!(!sparse.exists() && !sparse.with_extension("3").exists());
+    copy(3);
+    write_frontistr_project(out.path(), "block", &m, &s).unwrap();
+    let full = ctrl().temperature_file.unwrap();
+    assert_ne!(full, sparse);
+    assert!(full.with_extension("3").is_file());
+    fs::copy(frame(2), frame(3)).unwrap();
+    assert!(write_frontistr_project(out.path(), "block", &m, &s).is_err());
+    assert_eq!(ctrl().temperature_file.unwrap(), full);
+    for bad in [
+        "READRESULT=0",
+        "READRESULT=1,SSTEP=2",
+        "READRESULT=3,INTERVAL=0",
+        "READRESULT=4,READTYPE=UNKNOWN",
+        "READRESULT=4,READTYPE=STEP,SSTEP=0",
+    ] {
+        let (_, invalid) = project(
+            &mesh,
+            &cnt.replace("READRESULT=4,SSTEP=2,INTERVAL=2,READTYPE=STEP", bad),
+        );
+        assert!(!invalid.import_issues.is_empty(), "{bad}");
     }
 }

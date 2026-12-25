@@ -127,7 +127,7 @@ MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTA
 
 1. **Open Project** で `hecmw/tests/fixtures/heat_sflux/hecmw_ctrl.dat` を開き、**Direct → Run FrontISTR** で専用の出力先に温度結果を作成します。
 2. **Open Project** で `hecmw/tests/fixtures/stress_readresult/hecmw_ctrl.dat` を開きます。同梱の `heat.res.0.1` は時刻0.1の温度です。**Direct → Run FrontISTR** で熱伝導とは別の出力先に構造解析を実行します。
-3. **Solve → Choose heat RES (READRESULT=1)...** で手順1の `block.res.0.4`（時刻0.4）を選択して再実行します。**Heat RES path** に絶対パスを入力して **Enter** でも変更できます。
+3. **Solve → Choose heat RES frame or series...** で手順1の `block.res.0.4`（時刻0.4）を選択して再実行します。**Heat RES path** に絶対パスを入力して **Enter** でも変更できます。
 4. **Results** で節点変位と応力を比較します。時刻は元の温度結果のものです。構造解析はそれぞれ静解析の1ステップです。
 
 | 熱伝導の時刻 | 節点5のZ変位 | 節点1のミーゼス応力 |
@@ -137,9 +137,29 @@ MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTA
 
 温度の直接指定とRESの参照は併用できません。直接指定から切り替えるには、**Applied temp. no.** の各行に `-` を入力して確定します。直接指定に戻すには **Heat RES path** を空欄または `-` にして確定します。初期温度と基準温度の設定は維持されます。
 
-出力時に選択したRESを実行先の `bevyistr_temperature_番号.res.0.1` にコピーします。CNTに `!TEMPERATURE, READRESULT=1`、`hecmw_ctrl.dat` に `!RESULT, NAME=fstrTEMP, IO=IN` とファイル名の接頭部を書き出します。再読込には出力先の **hecmw_ctrl.dat** を使ってください。
+1フレーム指定（`READRESULT=1`、`SSTEP=1`）では、出力時に選択したRESを実行先の `bevyistr_temperature_番号.res.0.1` にコピーします。CNTに `!TEMPERATURE, READRESULT=1`、`hecmw_ctrl.dat` に `!RESULT, NAME=fstrTEMP, IO=IN` とファイル名の接頭部を書き出します。再読込には出力先の **hecmw_ctrl.dat** を使ってください。
 
-対象は単一メッシュ、Direct、SUBDIR無効、ASCII形式のFrontISTR 2.0 RESです。節点場はスカラーの `TEMPERATURE` のみとし、要素数・使用節点数・節点IDの順序を照合します。RESだけでは座標や要素接続の一致までは確認できません。MPI分割結果、複数時刻の補間、`READTYPE=TIME` は未対応です。
+対象は単一メッシュ、Direct、SUBDIR無効、ASCII形式のFrontISTR 2.0 RESです。節点場はスカラーの `TEMPERATURE` のみとし、要素数・使用節点数・節点IDの順序を照合します。RESだけでは座標や要素接続の一致までは確認できません。MPI分割結果には対応していません。
+
+#### 複数時刻の温度結果を使う
+
+**Solve → THERMAL STRESS** で温度RESを選択すると、次の4欄が表示されます。各欄は **Enter** で確定します。複数時刻を指定すると、選択したファイルと同じフォルダーにある同じ接頭部の `*.0.ステップ番号` が対象になります。構造側の解析時刻と出力間隔は構造側の `!STEP` と `!WRITE` で決まります。
+
+| 欄 | 内容 | 省略時 |
+|---|---|---|
+| READRESULT | 熱伝導結果を探す最終ステップ番号。欠番があっても最終番号を指定 | 必須 |
+| SSTEP | 最初のステップ番号 | 1 |
+| INTERVAL | STEPでの読み取り間隔 | 1 |
+| READTYPE | `STEP` または `TIME` | STEP |
+
+- **STEP** ではFrontISTRが荷重係数に応じて温度を補間します。`SSTEP` から `INTERVAL` ごとの結果と、その直前の結果が必要です。直前が0なら解析の初期温度を使います。負のステップを避けるため `SSTEP >= INTERVAL` とします。
+- **TIME** ではFrontISTRが構造解析時刻と温度RESの `TOTALTIME` を使って線形補間します。範囲内の欠番は飛ばし、最初の時刻より前と最後の時刻より後では端の温度を使います。`INTERVAL` はCNTに保持されますが、ファイル選択には使われません。温度結果の時刻はステップ番号順に増加している必要があります。
+
+**確認手順**
+
+1. `hecmw/tests/fixtures/stress_series/hecmw_ctrl.dat` を開き、**Direct → Run FrontISTR** で別フォルダーに出力します。元の設定は `READRESULT=4, SSTEP=2, INTERVAL=2, READTYPE=STEP` で、熱伝導結果の第2・第4ステップを使います。
+2. 元のプロジェクトで4欄を順に `3`、`1`、`3`、`TIME` に変更し、もう一度実行します。第1～第3ステップを使い、構造解析時刻0.15では時刻0.1と0.2の温度を補間します。
+3. **Results** で初期状態と構造解析時刻0.075、0.15、0.225、0.3の計5フレームを確認します。再読込時は実行先の `hecmw_ctrl.dat` を開きます。実行先には参照した温度結果だけを元のステップ番号で保存するため、範囲を広げる場合は元の温度結果を選び直します。
 
 ### 16_heat_block の定常熱伝導解析
 
@@ -303,7 +323,7 @@ Solveの最下部には元ファイル名・行番号・
 | 面グループ圧力 | [`!DLOAD` の `S`](../boundary-loads.md#面グループの圧力) は `!SGROUP` を参照します。圧力と `GRPID` を保持します。 | 参照先が不明、同名の面グループが複数ある、対象面が変わった場合 |
 | 拘束・荷重の`GRPID` | 基本の静解析・固有値では`GRPID=1`。省略時は1。非線形静解析および対応する動解析の明示的な`!STEP`では、複数の`GRPID`と`BOUNDARY`／`LOAD`参照を保持します。 | 未定義グループの参照、明示的な`!STEP`がない場合のグループ1以外の指定 |
 | `!SOLVER` | 上記の解法・前処理、標準の2データ行、ML AMG・SA-AMG・DIRECTmf の数値オプション、対応するヘッダー設定を保持します。 | 未対応の解法・前処理や、対応範囲を超えるデータ行・列 |
-| 解析方式と`!STEP` | 静解析（単一メッシュの `!REFTEMP`・`!TEMPERATURE` 直接指定と `READRESULT=1` を含む）、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の構造・流体の時刻歴解析、定常・非定常熱伝導（複数区間・時刻表・初期温度・振幅付き固定温度・`!CFLUX`・`!DFLUX`・`!SFLUX`・`!FILM`・`!SFILM`・`!RADIATE`・`!SRADIATE`）、例題17の周波数応答 | 動解析の複数ステップ、構造解析の自動増分、時間行がない `TYPE=VISCO` |
+| 解析方式と`!STEP` | 静解析（単一メッシュの `!REFTEMP`・`!TEMPERATURE` 直接指定と `READRESULT` のSTEP／TIME参照 を含む）、非線形静解析の複数ステップ（固定増分、STATIC／VISCO、各ステップの時間とグループ参照を保持）、[固有値の4設定](eigen.md)、上記の構造・流体の時刻歴解析、定常・非定常熱伝導（複数区間・時刻表・初期温度・振幅付き固定温度・`!CFLUX`・`!DFLUX`・`!SFLUX`・`!FILM`・`!SFILM`・`!RADIATE`・`!SRADIATE`）、例題17の周波数応答 | 動解析の複数ステップ、構造解析の自動増分、時間行がない `TYPE=VISCO` |
 | 材料 | 等方弾性・密度・静解析の一定等方線膨張係数。[Mooney-Rivlin・Arruda-Boyce・Neo-Hookean](../materials.md#超弾性材料)、[非圧縮ニュートン流体の一定粘度・密度](../materials.md#非圧縮ニュートン流体)、[Drucker-Pragerの二直線硬化](../materials.md#drucker-pragerの弾塑性)、[粘弾性とNortonクリープ](../materials.md#粘弾性とクリープ)と[von Misesの二直線・多直線硬化](../materials.md#von-misesの弾塑性)の読込・編集・再出力。 | 温度依存テーブル、異方弾性、その他の弾塑性・超弾性モデル |
 | 接触 | `NODE-SURF`／`SURF-SURF`、`ALAGRANGE`（`AUGITER`を含む）／`SLAGRANGE`、`SSLID`／`FSLID`／`TIED`。固定増分の非線形静解析ではステップごとの接触グループ参照を保持します。動的接触は例題14の範囲に対応します。すべり接触では摩擦係数と第2行の摩擦ペナルティを保持します。 | 複数のSlave/Master行を持つ1枚の `!CONTACT PAIR`、`SLAGRANGE`での`AUGITER`、`NPENALTY`／`TPENALTY`、`!CONTACT_PARAM` |
 | 保存間隔・出力項目 | 基本の`!WRITE`。`!OUTPUT_RES`／`!OUTPUT_VIS`のGROUP／ACTIONなどの拡張カードを保持し、複数部品の統合出力では一意の節点グループ参照を出力名に変換します。 | `!WRITE`の追加オプション、欠落・重複する名前付き出力GROUPの参照 |
