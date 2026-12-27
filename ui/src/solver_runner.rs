@@ -387,6 +387,8 @@ impl FrontistrRunState {
         let dump_only = setup.solver.exit_after_matrix_dump
             && setup.solver.matrix_dump_format != fem_core::MatrixDumpFormat::None;
         let mut config = self.process_config(target, dump_only);
+        config.resume_heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat
+            && setup.solver.restart.is_some_and(|r| r.resumes());
         config.frequency_modes = setup
             .solver
             .frequency
@@ -402,6 +404,7 @@ impl FrontistrRunState {
         dump_only: bool,
     ) -> SolverProcessConfig {
         SolverProcessConfig {
+            resume_heat: false,
             frequency_modes: None,
             dump_only,
             executable: self.executable.clone(),
@@ -1142,8 +1145,20 @@ pub(crate) fn stop_frontistr_button_system(
     }
 }
 
-pub(crate) fn poll_frontistr_process_system(mut state: ResMut<FrontistrRunState>) {
+pub(crate) fn poll_frontistr_process_system(
+    mut state: ResMut<FrontistrRunState>,
+    setup: Option<ResMut<AnalysisSetup>>,
+) {
+    let running = state.is_running();
     state.poll();
+    if running && state.phase == SolverRunPhase::Stopped && state.original_directory.is_none()
+        && let Some(mut setup) = setup
+        && setup.solver.restart.and_then(|r|r.frequency).is_some_and(|n|n!=0)
+        && let Some(project) = state.project()
+    {
+        setup.frontistr_control.restart_directory = Some(project.directory.clone());
+        state.message = "Stopped. Resume from the last complete checkpoint with a negative RESTART frequency. Check the DAT input binding first.".into();
+    }
 }
 
 pub(crate) fn update_frontistr_run_ui_system(

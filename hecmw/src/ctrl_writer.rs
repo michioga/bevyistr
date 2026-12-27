@@ -238,6 +238,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let settings = FrontistrControlSettings {
             temperature_file: None,
+            restart_directory: Some(directory.path().to_owned()),
             restart_files: vec![
                 crate::ctrl_reader::restart_binding("restart-in", "IN", "old").unwrap(),
                 crate::ctrl_reader::restart_binding("restart-out", "OUT", "new").unwrap(),

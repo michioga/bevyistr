@@ -1315,6 +1315,10 @@ fn write_project_inputs(
         (nodes, elements, model.meshes.len())
     };
 
+    let restart = crate::restart::stage(
+        destination, dir, setup, parallel.map_or(1, |(_, ranks)| ranks), node_count, &msh_path,
+    ).map_err(|e| FrontistrExportError::new("RESTART", e))?;
+
     let cnt_name = format!("{}.cnt", ctrl.cnt_name);
     let cnt_path = dir.join(&cnt_name);
     let (boundary_condition_count, load_count, material_count, section_count, contact_count) =
@@ -1361,6 +1365,7 @@ fn write_project_inputs(
     if parallel.is_some() {
         files.push("hecmw_part_ctrl.dat");
     }
+    files.extend(restart.iter().map(String::as_str));
     files.extend(temperature.iter().map(String::as_str));
     files.push("hecmw_ctrl.dat");
     crate::ctrl_writer::prepare_output_directories(destination, &setup.frontistr_control)

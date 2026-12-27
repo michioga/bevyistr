@@ -80,7 +80,7 @@ pub(super) fn audit(
         let repeated_step = name == "STEP" && std::mem::replace(&mut step_seen, true);
         let reason = if matches!(
             name,
-            "WRITE"
+            "WRITE" | "RESTART"
                 | "HEAT"
                 | "TIME_POINTS"
                 | "FIXTEMP"
@@ -126,7 +126,7 @@ pub(super) fn audit(
             Some("Multiple STEP cards are supported only for nonlinear static analysis".into())
         } else if matches!(
             name,
-            "SOLUTION"
+            "SOLUTION" | "RESTART"
                 | "SOLVER"
                 | "HEAT"
                 | "INITIAL_CONDITION"
@@ -309,7 +309,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
     if heat
         && !matches!(
             name,
-            "VERSION"
+            "VERSION" | "RESTART"
                 | "SOLUTION"
                 | "HEAT"
                 | "TIME_POINTS"
@@ -369,6 +369,8 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         return Some("AMP requires dynamic analysis".into());
     }
     let reason = match name {
+        "RESTART" if !body.is_empty() => Some("RESTART takes no data rows"),
+        "RESTART" => super::parse_restart(h).err(),
         "SOLUTION" => {
             if !matches!(
                 value("TYPE").as_deref(),

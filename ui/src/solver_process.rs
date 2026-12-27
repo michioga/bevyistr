@@ -71,6 +71,7 @@ impl RuntimeEnvironment {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SolverProcessConfig {
+    pub(crate) resume_heat: bool,
     pub(crate) frequency_modes: Option<u32>,
     pub(crate) executable: PathBuf,
     pub(crate) project_stem: String,
@@ -473,6 +474,9 @@ fn run_pipeline(
             config.mpi_ranks,
             config.control_settings.subdirectory_limit(),
         )?;
+        if config.resume_heat {
+            hecmw::restart::verify_heat_partitions(&config.working_directory, distributed, config.mpi_ranks)?;
+        }
         if config.control_settings.temperature_file.is_some() {
             hecmw::project_writer::temperature_series::verify_partitions(
                 &config.working_directory, distributed, config.mpi_ranks,

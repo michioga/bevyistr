@@ -546,6 +546,16 @@ struct KeywordHeader {
     params: HashMap<String, String>,
 }
 
+fn parse_restart(h: &KeywordHeader) -> Result<fem_core::RestartControl, &'static str> {
+    let number = |key| h.params.get(key).map(|v| v.parse::<i32>())
+        .transpose().map_err(|_| "RESTART expects integer FREQUENCY and VERSION");
+    let restart = fem_core::RestartControl {
+        frequency: number("FREQUENCY")?,
+        version: number("VERSION")?,
+    };
+    restart.valid().then_some(restart).ok_or("Invalid RESTART frequency or version")
+}
+
 fn parse_keyword_header(line: &str) -> KeywordHeader {
     let body = strip_comment(line).trim_start_matches('!');
     let mut parts = body.split(',');
@@ -739,6 +749,10 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
         let header = parse_keyword_header(trimmed);
 
         match header.name.as_str() {
+            "RESTART" => {
+                data.solver.get_or_insert_with(SolverSettings::default).restart = parse_restart(&header).ok();
+                i += 1;
+            }
             "WRITE" => {
                 if let Ok(write_settings::WriteFlags {
                     res,

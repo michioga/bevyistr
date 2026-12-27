@@ -58,6 +58,9 @@ pub(crate) fn export_blockers(setup: &AnalysisSetup) -> Vec<String> {
         .iter()
         .map(ToString::to_string)
         .collect();
+    if let Err(reason) = crate::restart::validate(setup) {
+        blockers.push(reason.into());
+    }
     let fixed = &setup.solver.fixed_temperatures;
     if setup.solver.analysis_type == AnalysisType::Heat {
         let mut names = std::collections::HashSet::new();
@@ -821,6 +824,16 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         writeln!(o, "!SOLUTION, TYPE={}", s.analysis_type.frontistr_type()).unwrap();
     }
 
+    if let Some(restart) = s.restart {
+        write!(o, "!RESTART").unwrap();
+        if let Some(n) = restart.frequency {
+            write!(o, ", FREQUENCY={n}").unwrap();
+        }
+        if let Some(v) = restart.version {
+            write!(o, ", VERSION={v}").unwrap();
+        }
+        writeln!(o).unwrap();
+    }
     crate::msh_writer::write_amplitudes(&mut o, setup, fem_core::AmplitudeSource::Cnt);
 
     // ── STEP ──

@@ -63,6 +63,7 @@ INCLUDE = "External mesh includes cannot be regenerated"
 "VELOCITY" = ["TYPE", "GRPID"]
 "VERSION" = []
 "VISCOELASTIC" = ["DEPENDENCIES"]
+"RESTART" = ["FREQUENCY", "VERSION"]
 "WRITE" = ["RESULT", "VISUAL", "LOG", "FREQUENCY", "UTABLE"]
 
 # These use separate block/analysis parsers and must not pass generic audit.
@@ -75,7 +76,6 @@ FLOAD = "Requires paired modal frequency response"
 
 [cnt.blocked]
 SECTION = "CNT section formulation/orientation is not preserved by the editor"
-RESTART = "Restart state and files cannot be regenerated"
 MPC = "CNT MPC constraints cannot be regenerated"
 NONLINEAR_SOLVER = "Nonlinear solver controls cannot be regenerated"
 ELEMOPT = "Element options cannot be regenerated"

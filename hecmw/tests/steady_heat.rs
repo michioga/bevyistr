@@ -573,3 +573,32 @@ fn heat_series_preserves_sparse_time_inputs_and_rejects_invalid_steps() {
         assert!(!invalid.import_issues.is_empty(), "{bad}");
     }
 }
+
+#[test]
+fn restart_controls_preserve_omission_and_reject_ambiguous_or_incomplete_state() {
+    let base = CNT.replace("0.0\n!FIXTEMP", "0.1,1.0\n!FIXTEMP");
+    let with = |card: &str| project(MESH, &base.replace("!HEAT", &format!("{card}\n!HEAT")));
+    for card in ["!RESTART", "!RESTART,FREQUENCY=0", "!RESTART,VERSION=6", "!RESTART,FREQUENCY=2,VERSION=6"] {
+        let (model, mut setup) = with(card);
+        assert!(setup.import_issues.is_empty(), "{:?}", setup.import_issues);
+        setup.frontistr_control.restart_files.push(hecmw::ctrl_reader::restart_binding("save","INOUT","state").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        write_frontistr_project(dir.path(), "block", &model, &setup).unwrap();
+        let (_,again)=read(dir.path());
+        assert_eq!(again.solver.restart,setup.solver.restart);
+        assert!(again.solver.restart.is_some());
+    }
+    for card in ["!RESTART,FREQUENCY=x", "!RESTART,VERSION=0", "!RESTART,FREQUENCY=-2147483648",
+        "!RESTART,FREQUENCY=1,FREQUENCY=2","!RESTART\n!RESTART","!RESTART,READ","!RESTART\n1,2"] {
+        assert!(!with(card).1.import_issues.is_empty(), "{card}");
+    }
+    let (model,mut setup)=with("!RESTART,FREQUENCY=-2");
+    let dir=tempfile::tempdir().unwrap();
+    assert!(validate_frontistr_project(&model,&setup).has_errors());
+    setup.frontistr_control.restart_files.push(hecmw::ctrl_reader::restart_binding("save","INOUT","state").unwrap());
+    assert!(!validate_frontistr_project(&model,&setup).has_errors());
+    assert!(write_frontistr_project(dir.path(),"block",&model,&setup).is_err());
+    fs::write(dir.path().join("state.0"),[4,0,0]).unwrap();
+    assert!(write_frontistr_project(dir.path(),"block",&model,&setup).is_err());
+    assert!(!dir.path().join("hecmw_ctrl.dat").exists());
+}

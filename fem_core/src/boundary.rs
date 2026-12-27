@@ -773,6 +773,7 @@ impl ContactAlgorithm {
 /// `!SOLVER` / `!EIGEN` keywords in the `.cnt` file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolverSettings {
+    pub restart: Option<RestartControl>,
     pub frequency: Option<FrequencyResponse>,
     pub heat: crate::HeatControl,
     pub heat_timepoints: Vec<crate::TimePoints>,
@@ -851,6 +852,7 @@ impl Default for SolverSettings {
             heat: Default::default(),
             heat_timepoints: Vec::new(),
             reference_temperature: None,
+            restart: None,
             temperature_result: None,
             applied_temperatures: Vec::new(),
             initial_temperatures: Vec::new(),
@@ -1331,6 +1333,8 @@ impl TemperatureResult {
 pub struct FrontistrControlSettings {
     /// Global DAT file bindings only. Restarting a solve also requires CNT directives.
     pub restart_files: Vec<RestartFile>,
+    /// Source directory for a resume. Never serialized into the solver inputs.
+    pub restart_directory: Option<std::path::PathBuf>,
     /// Full source frame path. Export stages it as a local fstrTEMP input.
     pub temperature_file: Option<std::path::PathBuf>,
     pub binary_result: Option<bool>,
@@ -1347,6 +1351,22 @@ pub struct FrontistrControlSettings {
 pub struct FrontistrSubdirectories {
     pub enabled: bool,
     pub limit: Option<std::num::NonZeroU32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RestartControl {
+    pub frequency: Option<i32>,
+    pub version: Option<i32>,
+}
+
+impl RestartControl {
+    pub fn valid(self) -> bool {
+        self.frequency != Some(i32::MIN) && self.version.is_none_or(|v| v > 0)
+    }
+
+    pub fn resumes(self) -> bool {
+        self.frequency.is_some_and(|v| v < 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

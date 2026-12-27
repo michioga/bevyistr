@@ -9,6 +9,7 @@ mod keywords;
 pub mod msh_writer;
 pub mod original_project;
 pub mod project_writer;
+pub mod restart;
 pub mod result;
 pub mod native_result;
 pub mod distributed_nodes;

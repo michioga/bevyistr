@@ -602,3 +602,22 @@ pub(crate) fn edit_mpi_temperature(app: &mut App, path: &std::path::Path, layout
         assert!(state.error.is_none(), "{field:?} {:?}", state.error);
     }
 }
+
+pub(crate) fn edit_restart(app: &mut App, resume: Option<&std::path::Path>) {
+    use SolverField::*;
+    attach(app);
+    let mut fields = vec![
+        (DatRestart, "restart-out,INOUT,state"),
+        (RestartFrequency, if resume.is_some() { "-1024" } else { "1024" }),
+        (RestartVersion, "6"),
+    ];
+    if let Some(dir) = resume {
+        fields.push((RestartDirectory, dir.to_str().unwrap()));
+    }
+    for (field, value) in fields {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{field:?} {:?}", state.error);
+    }
+}

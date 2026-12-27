@@ -54,6 +54,9 @@ pub fn load_hecmw_ctrl(path: impl AsRef<Path>) -> io::Result<HecmwCtrlContent> {
             }),
         }
     }
+    if control.settings.restart_files.iter().any(|b| b.io != fem_core::RestartIo::Out) {
+        control.settings.restart_directory = std::path::absolute(path)?.parent().map(Path::to_owned);
+    }
     let nested = control.settings.subdirectory_limit().is_some();
     if let Some(file) = &mut control.settings.temperature_file {
         if nested {

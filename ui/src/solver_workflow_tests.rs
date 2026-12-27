@@ -3323,3 +3323,170 @@ fn installed_thermal_stress_mpi() {
         );
     }
 }
+
+#[test]
+#[ignore = "Requires FrontISTR, partitioner and MPI launcher"]
+fn installed_restart_stop_resume() {
+    use std::{fs, process::Command};
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../hecmw/tests/fixtures/mpi_temperature/heat");
+    for mode in [SolverLaunchMode::Direct, SolverLaunchMode::Mpi] {
+        let mpi = mode == SolverLaunchMode::Mpi;
+        let ranks = if mpi { 2 } else { 1 };
+        let baseline = tempfile::tempdir().unwrap();
+        let input = baseline.path();
+        let interrupted = tempfile::tempdir().unwrap();
+        let saved = interrupted.path();
+        let resumed = tempfile::tempdir().unwrap();
+        let out = resumed.path();
+        for name in ["block.msh", "hecmw_ctrl.dat", "hecmw_part_ctrl.dat"] {
+            fs::copy(fixtures.join(name), input.join(name)).unwrap();
+        }
+        let cnt = fs::read_to_string(fixtures.join("block.cnt"))
+            .unwrap()
+            .replace("0.1,0.4", "0.0001220703125,1.0")
+            .replace("!WRITE,RESULT", "!WRITE,RESULT,FREQUENCY=1024");
+        fs::write(input.join("block.cnt"), cnt).unwrap();
+        if !mpi {
+            fs::write(input.join("hecmw_ctrl.dat"),"!MESH,NAME=fstrMSH,TYPE=HECMW-ENTIRE\n block.msh\n!CONTROL,NAME=fstrCNT\n block.cnt\n!RESULT,NAME=fstrRES,IO=OUT\n heat.res\n").unwrap();
+        }
+        let exe = std::env::var_os("FRONTISTR_EXECUTABLE").unwrap();
+        let mut cmd = if mpi {
+            let status = Command::new(std::env::var_os("FRONTISTR_PARTITIONER").unwrap())
+                .current_dir(input)
+                .output()
+                .unwrap();
+            assert!(status.status.success());
+            let mut c = Command::new(std::env::var_os("FRONTISTR_MPI_LAUNCHER").unwrap());
+            c.args(["-n", "2"]).arg(&exe);
+            c
+        } else {
+            Command::new(&exe)
+        };
+        let log = cmd.args(["-t", "1"]).current_dir(input).output().unwrap();
+        assert!(
+            log.status.success()
+                && String::from_utf8_lossy(&log.stdout).contains("FrontISTR Completed")
+        );
+        let state = |rank| {
+            if mpi {
+                format!("restart-out/TRUNK{rank}/state.{rank}")
+            } else {
+                format!("state.{rank}")
+            }
+        };
+        let result = |rank, step| {
+            if mpi {
+                format!("fstrRES/STEP{step}/TRUNK{rank}/heat.res.{rank}.{step}")
+            } else {
+                format!("heat.res.{rank}.{step}")
+            }
+        };
+        let (mut app, button, stop) =
+            load_workflow_project(input, saved, "block", installed_run(mode));
+        crate::solver_editor::dynamic_tests::edit_restart(&mut app, None);
+        click(&mut app, button);
+        wait_until(&mut app, 60, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            assert!(
+                run.is_running(),
+                "{} {}",
+                run.status_label(),
+                run.log_label()
+            );
+            (0..ranks).all(|rank| fs::metadata(saved.join(state(rank))).is_ok_and(|m| m.len() > 48))
+        });
+        click(&mut app, stop);
+        wait_until(&mut app, 20, |w| {
+            !w.resource::<FrontistrRunState>().is_running()
+        });
+        assert_eq!(
+            app.world().resource::<FrontistrRunState>().phase,
+            SolverRunPhase::Stopped
+        );
+        drop(app);
+        let snapshots = (0..ranks)
+            .map(|rank| fs::read(saved.join(state(rank))).unwrap())
+            .collect::<Vec<_>>();
+        let offset = 2 * size_of::<usize>() + 4;
+        let step = i32::from_ne_bytes(snapshots[0][offset..offset + 4].try_into().unwrap());
+        assert!(step > 0 && step < 8192);
+        println!("ranks={ranks} interrupted after checkpoint {step}");
+        let (mut app, button, _) = load_workflow_project(saved, out, "block", installed_run(mode));
+        assert_eq!(
+            app.world()
+                .resource::<AnalysisSetup>()
+                .solver
+                .restart
+                .unwrap()
+                .frequency,
+            Some(1024)
+        );
+        crate::solver_editor::dynamic_tests::edit_restart(&mut app, Some(saved));
+        click(&mut app, button);
+        wait_until(&mut app, 90, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            assert!(run.original_directory.is_none());
+            assert!(
+                run.is_running() || run.completed_results().is_some(),
+                "{} {}",
+                run.status_label(),
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
+        let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
+        let ctrl = hecmw::load_hecmw_ctrl(out.join("hecmw_ctrl.dat")).unwrap();
+        assert!(
+            msh.import_issues.is_empty()
+                && cnt.import_issues.is_empty()
+                && ctrl.import_issues.is_empty()
+        );
+        assert_eq!(
+            ctrl.settings.restart_files[0].io,
+            fem_core::RestartIo::InOut
+        );
+        let r = cnt.solver.unwrap().restart.unwrap();
+        assert_eq!((r.frequency, r.version), (Some(-1024), Some(6)));
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.last().unwrap().step, 8192);
+        let mut worst = 0.0_f64;
+        for rank in 0..ranks {
+            assert_eq!(
+                fs::read(saved.join(state(rank))).unwrap(),
+                snapshots[rank as usize]
+            );
+            assert!(!out.join(result(rank, 0)).exists());
+            for n in (1024..=8192).step_by(1024) {
+                let file = result(rank, n);
+                let dir = if n <= step { saved } else { out };
+                let data = |path: &Path| {
+                    fs::read_to_string(path.join(&file))
+                        .unwrap()
+                        .split_once("TEMPERATURE")
+                        .unwrap()
+                        .1
+                        .split_whitespace()
+                        .map(|s| s.parse::<f64>().unwrap())
+                        .collect::<Vec<_>>()
+                };
+                let a = data(input);
+                let b = data(dir);
+                assert_eq!(a.len(), if mpi { 32 } else { 40 });
+                assert_eq!(a.len(), b.len());
+                for (x, y) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+                    assert_eq!(x[0], y[0]);
+                    let diff = (x[1] - y[1]).abs();
+                    assert!(diff < 1e-8, "{file} node {} error={diff}", x[0]);
+                    worst = worst.max(diff);
+                }
+            }
+        }
+        println!(
+            "ranks={ranks} resumed frames={} final={} max temperature error={worst}",
+            frames.len(),
+            frames.last().unwrap().time
+        );
+    }
+}

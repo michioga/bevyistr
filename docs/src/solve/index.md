@@ -175,7 +175,26 @@ MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTA
 - **SUBDIR ON/OFF** に `OFF`、`ON` または `ON,LIMIT=1` などを入力し、Enterで確定します。ONでは温度入力を `fstrTEMP/STEP番号`、構造解析結果を `fstrRES/STEP番号` に配置します。ランク数がLIMIT（既定5000）を超える場合は、さらに `TRUNK番号` に分けます。入力元と出力先のフォルダー構成は変えられます。[FrontISTR !SUBDIR](https://source-docs.frontistr.com/keyword_reference/dat/subdir.html?h=subdir)
 - **RESTART (DAT)** は `名前,IO,相対ファイル接頭部` の順です。例は `restart-in,IN,old;restart-out,OUT,new` または `restart-data,INOUT,state` です。複数指定は `;` で区切り、欄全体を消すには `-` を入力します。再出力先の外を指す絶対パスと親フォルダー参照は使用できません。[FrontISTR !RESTART](https://source-docs.frontistr.com/keyword_reference/dat/restart.html?h=restart)
 
-ここで保存するのは `hecmw_ctrl.dat` のファイル指定です。温度RESの入力には `fstrTEMP` を使います。CNTの再開指示、再開データの自動転送、途中からの解析再開には対応していません。
+#### !RESTART で解析を中断・再開する
+
+**Stop はその時点の状態を保存しません。** FrontISTRが最後に書き終えた再開ファイルから計算を続けます。中断前に保存間隔を設定してください。RESの出力間隔は別の設定です。
+
+1. **Solve → RESTART (DAT)** に `restart-out,INOUT,state` を入力します。**+Save / -Resume** に正の整数（例 `1024`）を入力し、Enterで確定します。DAT欄が空のときは `restart,INOUT,restart` が補われます。**Restart version** を空にするとFrontISTRの既定値を使います。
+2. **Run FrontISTR** を押します。再開ファイルの保存が完了した後に **Stop** で停止します。ファイルの書き込み中に終了すると再開できない場合があります。
+3. 再開元のファイルを残すには、**Open Project** で中断した実行先の `hecmw_ctrl.dat` を開き、**+Save / -Resume** に `-1024` を入力します。**Resume folder** が中断した実行先の絶対パスになっていることを確認します。空欄は今回の実行先を使います。
+4. ランク数、分割方法、メッシュ、材料、解析履歴、VERSION、SUBDIRを維持し、**Run FrontISTR** で新しい空の出力先を指定します。再開データをコピーし、続きの計算を実行します。**Results** には今回新しく出力したフレームが読み込まれます。
+
+**同じフォルダーでの再開** では、INOUTの再開ファイルは次の保存で更新されます。別々のファイルを使う場合はDAT欄に `restart-in,IN,old;restart-out,OUT,new` と入力し、入力側に対応するファイルをあらかじめ配置します。出力だけのOUT指定では再開できません。
+
+| CNTの指定 | 動作 |
+|---|---|
+| `!RESTART,FREQUENCY=1024` | 1024増分ごとに保存 |
+| `!RESTART,FREQUENCY=-1024,VERSION=6` | 保存状態を読み込んで再開し、以降も1024増分ごとに保存 |
+| `FREQUENCY=0` または省略 | 再開も定期保存もしない |
+
+[FrontISTR CNT !RESTART](https://source-docs.frontistr.com/keyword_reference/cnt/restart.html) の指定は非定常熱伝導、非線形静解析、時刻歴動解析で編集できます。再開データは同じFrontISTRビルドと分割条件で使用してください。バイナリから材料や境界条件の一致は確認できません。
+
+**動作確認例** は `hecmw/tests/fixtures/mpi_temperature/heat` を使った非定常熱伝導です。時間増分を `0.0001220703125`、終了時刻を `1`、RES出力間隔を `1024` にします。Directでは `state.0`（SUBDIR OFF）、MPI 2ランクで `SUBDIR,ON,LIMIT=1` なら `restart-out/TRUNK0/state.0` と `restart-out/TRUNK1/state.1` が必要です。第1024増分からの再開では第2048～8192増分の7フレームを確認します。
 
 ### 16_heat_block の定常熱伝導解析
 
