@@ -3079,3 +3079,247 @@ fn installed_thermal_stress_series() {
         }
     }
 }
+
+#[test]
+#[ignore = "Requires FrontISTR, partitioner and MPI launcher"]
+fn installed_thermal_stress_mpi() {
+    use std::{fs, process::Command};
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../hecmw/tests/fixtures/mpi_temperature");
+    let prepare = |name: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        for file in [
+            "block.msh",
+            "block.cnt",
+            "hecmw_ctrl.dat",
+            "hecmw_part_ctrl.dat",
+        ] {
+            fs::copy(fixtures.join(name).join(file), dir.path().join(file)).unwrap();
+        }
+        dir
+    };
+    let solve = |dir: &Path| {
+        let run = |cmd: &mut Command| {
+            let output = cmd.current_dir(dir).output().unwrap();
+            let log = String::from_utf8_lossy(&output.stdout).to_string()
+                + &String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{log}");
+            log
+        };
+        run(&mut Command::new(
+            std::env::var_os("FRONTISTR_PARTITIONER").unwrap(),
+        ));
+        let log = run(
+            Command::new(std::env::var_os("FRONTISTR_MPI_LAUNCHER").unwrap())
+                .args(["-n", "2"])
+                .arg(std::env::var_os("FRONTISTR_EXECUTABLE").unwrap())
+                .args(["-t", "1"]),
+        );
+        assert!(log.contains("FrontISTR Completed"), "{log}");
+    };
+    let heat = prepare("heat");
+    solve(heat.path());
+    let gui_heat = tempfile::tempdir().unwrap();
+    let (mut app, button, _) = load_workflow_project(
+        &fixtures.join("heat"), gui_heat.path(), "block", installed_run(SolverLaunchMode::Mpi),
+    );
+    click(&mut app, button);
+    wait_until(&mut app, 60, |world| {
+        let run = world.resource::<FrontistrRunState>();
+        assert!(run.original_directory.is_none());
+        assert!(run.is_running() || run.completed_results().is_some(),
+            "{} {}", run.status_label(), run.log_label());
+        *world.resource::<SidebarPage>() == SidebarPage::Results
+    });
+    assert_eq!(app.world().resource::<FemResultSet>().by_mesh[0].len(), 5);
+    let mut max_heat_error = 0.0_f64;
+    for step in 0..=4 {
+        for rank in 0..2 {
+            let file = format!("fstrRES/STEP{step}/TRUNK{rank}/heat.res.{rank}.{step}");
+            let read = |dir: &Path| {
+                fs::read_to_string(dir.join(&file)).unwrap().split_once("TEMPERATURE").unwrap().1
+                    .split_whitespace().map(|v| v.parse::<f64>().unwrap()).collect::<Vec<_>>()
+            };
+            let a = read(heat.path());
+            let b = read(gui_heat.path());
+            assert_eq!(a.len(), 32);
+            assert_eq!(a.len(), b.len());
+            for (x, y) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+                assert_eq!(x[0], y[0]);
+                let diff = (x[1] - y[1]).abs();
+                assert!(diff < 1e-8, "{file} node {}: {diff}", x[0]);
+                max_heat_error = max_heat_error.max(diff);
+            }
+        }
+    }
+    println!("MPI 2 heat frames=5 max absolute temperature error={max_heat_error}");
+    for (time, layout) in [
+        (false, "ON,LIMIT=1"),
+        (true, "ON,LIMIT=1"),
+        (true, "OFF"),
+        (true, "ON"),
+    ] {
+        let source = prepare("stress");
+        let input = source.path();
+        let output = tempfile::tempdir().unwrap();
+        let out = output.path();
+        for step in 1..=4 {
+            for rank in 0..2 {
+                let name = format!("STEP{step}/TRUNK{rank}/heat.res.{rank}.{step}");
+                let path = input.join("fstrTEMP").join(&name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::copy(heat.path().join("fstrRES").join(name), path).unwrap();
+            }
+        }
+        let (mut app, button, _) =
+            load_workflow_project(input, out, "block", installed_run(SolverLaunchMode::Mpi));
+        if time {
+            let cnt = input.join("block.cnt");
+            fs::write(
+                &cnt,
+                fs::read_to_string(&cnt).unwrap().replace(
+                    "READRESULT=4,SSTEP=2,INTERVAL=2,READTYPE=STEP",
+                    "READRESULT=3,SSTEP=1,INTERVAL=3,READTYPE=TIME",
+                ),
+            )
+            .unwrap();
+            crate::solver_editor::dynamic_tests::edit_mpi_temperature(
+                &mut app,
+                &gui_heat.path().join("fstrRES/STEP2/TRUNK1/heat.res.1.2"),
+                layout,
+            );
+        }
+        solve(input);
+        let before = app.world().resource::<AnalysisSetup>().clone();
+        assert!(
+            before.import_issues.is_empty(),
+            "{:?}",
+            before.import_issues
+        );
+        click(&mut app, button);
+        let run = app.world().resource::<FrontistrRunState>();
+        assert!(
+            run.is_running() && run.original_directory.is_none(),
+            "{} {}",
+            run.status_label(),
+            run.log_label()
+        );
+        let msh = hecmw::load_mesh_project(out.join("block.msh")).unwrap();
+        let cnt = hecmw::load_cnt_file(out.join("block.cnt"), &msh.mesh, 0).unwrap();
+        let ctrl = hecmw::load_hecmw_ctrl(out.join("hecmw_ctrl.dat")).unwrap();
+        assert!(
+            ctrl.import_issues.is_empty()
+                && msh.import_issues.is_empty()
+                && cnt.import_issues.is_empty()
+        );
+        assert_eq!(
+            ctrl.settings.subdirectory_limit(),
+            match layout {
+                "ON" => Some(5000),
+                "OFF" => None,
+                _ => Some(1),
+            }
+        );
+        assert_eq!(
+            ctrl.settings.restart_files[0].header,
+            if time { "newstate" } else { "state" }
+        );
+        let spec = cnt.solver.unwrap().temperature_result.unwrap();
+        assert_eq!(Some(spec), before.solver.temperature_result);
+        assert_eq!(spec.by_time(), time);
+        wait_until(&mut app, 60, |world| {
+            let run = world.resource::<FrontistrRunState>();
+            assert!(
+                run.is_running() || run.completed_results().is_some(),
+                "{} {}",
+                run.status_label(),
+                run.log_label()
+            );
+            *world.resource::<SidebarPage>() == SidebarPage::Results
+        });
+        let frames = &app.world().resource::<FemResultSet>().by_mesh[0];
+        assert_eq!(frames.len(), 5);
+        let owners = hecmw::distributed_nodes::read_partition_owners(&[
+            input.join("MESH/TRUNK0/parts.0"),
+            input.join("MESH/TRUNK1/parts.1"),
+        ])
+        .unwrap();
+        let mut worst = [0.0_f64; 3];
+        for (step, frame) in frames.iter().enumerate() {
+            let files = [0, 1].map(|rank| {
+                input.join(format!(
+                    "fstrRES/STEP{step}/TRUNK{rank}/block.res.{rank}.{step}"
+                ))
+            });
+            let reference = hecmw::distributed_nodes::read_partitioned_step(
+                &[files[0].as_path(), files[1].as_path()],
+                Some(&owners),
+            )
+            .unwrap()
+            .step_for_mesh(&msh.mesh, step as u32)
+            .unwrap();
+            assert_eq!(frame.fields, reference.fields);
+            assert_eq!(frame.step, step as u32);
+            assert!((frame.time - step as f32 * 0.075).abs() < 1e-6);
+            for rank in 0..2 {
+                let name = format!("fstrRES/STEP{step}/TRUNK{rank}/block.res.{rank}.{step}");
+                let data = |path: std::path::PathBuf| {
+                    fs::read_to_string(path)
+                        .unwrap()
+                        .split_once("NodalMISES")
+                        .unwrap()
+                        .1
+                        .split_whitespace()
+                        .map(|v| v.parse::<f64>().unwrap())
+                        .collect::<Vec<_>>()
+                };
+                let a = data(input.join(&name));
+                let b = data(out.join(match layout {
+                    "OFF" => format!("block.res.{rank}.{step}"),
+                    "ON" => format!("fstrRES/STEP{step}/block.res.{rank}.{step}"),
+                    _ => name,
+                }));
+                assert_eq!(a.len(), b.len());
+                assert_eq!(a.len(), 16 * 11);
+                for (x, y) in a.chunks_exact(11).zip(b.chunks_exact(11)) {
+                    assert_eq!(x[0], y[0]);
+                    for j in 1..11 {
+                        let k = match j {
+                            1..=3 => 0,
+                            4..=9 => 1,
+                            _ => 2,
+                        };
+                        let diff = (x[j] - y[j]).abs();
+                        assert!(diff < 1e-8, "{step}/{rank}/{j}: {diff}");
+                        worst[k] = worst[k].max(diff);
+                    }
+                }
+            }
+        }
+        if !time {
+            let verify = || {
+                hecmw::project_writer::temperature_series::verify_partitions(
+                    out,
+                    ctrl.distributed_mesh_path.as_deref().unwrap(),
+                    2,
+                )
+            };
+            let file = out.join("fstrTEMP/STEP2/TRUNK0/bevyistr_temperature_1.res.0.2");
+            let text = fs::read_to_string(&file).unwrap();
+            let mut lines: Vec<_> = text.lines().collect();
+            let start = lines
+                .iter()
+                .position(|s| s.trim() == "TEMPERATURE")
+                .unwrap()
+                + 1;
+            lines.swap(start, start + 2);
+            fs::write(&file, lines.join("\n")).unwrap();
+            assert!(verify().unwrap_err().contains("node order"));
+            fs::remove_file(file).unwrap();
+            assert!(verify().unwrap_err().contains("Incomplete"));
+        }
+        println!(
+            "MPI 2 SUBDIR={layout} TIME={time} frames=5 max abs [disp,stress,mises]={worst:?}"
+        );
+    }
+}

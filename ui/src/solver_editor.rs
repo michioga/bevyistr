@@ -74,6 +74,8 @@ pub(crate) enum SolverField {
     HeatIncrement,
     HeatDuration,
     HeatBeta,
+    DatSubdir,
+    DatRestart,
     HeatResultFile,
     ReadResult,
     ReadStart,
@@ -160,6 +162,8 @@ impl SolverField {
             Self::HeatIncrement => "Heat increment",
             Self::HeatDuration => "Heat duration",
             Self::HeatBeta => "Heat beta",
+            Self::DatSubdir => "SUBDIR: ON or OFF, optional LIMIT=n",
+            Self::DatRestart => "RESTART: name,IO,header (separate entries with ;)",
             Self::HeatResultFile => "Heat result file",
             Self::ReadResult => "Last heat step (READRESULT)",
             Self::ReadStart => "First heat step (SSTEP)",
@@ -259,6 +263,7 @@ impl SolverField {
             | Self::ExchangeEntry
             | Self::FluxIndex
             | Self::FluxEntry => settings.analysis_type == AnalysisType::Heat,
+            Self::DatSubdir | Self::DatRestart => true,
             Self::InitialIndex | Self::InitialEntry => matches!(settings.analysis_type, AnalysisType::Heat | AnalysisType::Static | AnalysisType::NlStatic),
             Self::AppliedIndex | Self::AppliedEntry | Self::ReferenceTemp | Self::HeatResultFile
             | Self::ExpansionMaterial | Self::ExpansionValue => matches!(settings.analysis_type, AnalysisType::Static | AnalysisType::NlStatic),
@@ -466,6 +471,8 @@ pub(crate) struct SolverEditorState {
 
 #[derive(Debug, Clone, PartialEq)]
 enum ParsedSolverValue {
+    Subdir(Option<fem_core::FrontistrSubdirectories>),
+    Restarts(Vec<fem_core::RestartFile>),
     HeatFile(Option<std::path::PathBuf>),
     ReadMode(Option<fem_core::TemperatureReadType>),
     Fixed(Option<fem_core::FixedTemperature>),
@@ -691,6 +698,8 @@ pub(crate) fn spawn_solver_exact_editor(parent: &mut ChildSpawnerCommands) {
         ("Time table no.", TimeSetIndex, "TimeSetIndex"),
         ("Time points (CSV)", TimeSetEntry, "TimeSetEntry"),
         ("Use table", HeatTimeName, "HeatTimeName"),
+        ("SUBDIR ON/OFF", DatSubdir, "DatSubdir"),
+        ("RESTART (DAT)", DatRestart, "DatRestart"),
         ("Heat RES path", HeatResultFile, "HeatResultFile"),
         ("READRESULT (last)", ReadResult, "ReadResult"),
         ("SSTEP (first)", ReadStart, "ReadStart"),
@@ -849,7 +858,7 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
     );
     let editable = EditableText {
         visible_width: Some(12.0),
-        max_characters: if matches!(field, SolverField::HeatResultFile | SolverField::TimeSetEntry | SolverField::NewHeatAmp) {
+        max_characters: if matches!(field, SolverField::DatSubdir | SolverField::DatRestart | SolverField::HeatResultFile | SolverField::TimeSetEntry | SolverField::NewHeatAmp) {
             None
         } else {
             Some(if row_input { 256 } else { 32 })
@@ -858,7 +867,7 @@ fn solver_value_row(label: &'static str, field: SolverField, name: &'static str)
         ..EditableText::new("0")
     };
     let filter = EditableTextFilter::new(move |character| {
-        (field == SolverField::HeatResultFile && !character.is_control())
+        (matches!(field,SolverField::HeatResultFile | SolverField::DatSubdir | SolverField::DatRestart) && !character.is_control())
             || (row_input && (character.is_ascii_alphanumeric() || matches!(character, '_' | ',' | ' ')))
             || character.is_ascii_digit()
             || ((!field.integer() || field.signed_integer()) && matches!(character, '+' | '-'))
@@ -1133,7 +1142,7 @@ pub(crate) fn solver_numeric_input_system(
                             let r = setup.solver.temperature_result.unwrap_or_default();
                             let mode = if r.by_time() { "TIME uses TOTALTIME; ignores INTERVAL" }
                                 else { "STEP uses INTERVAL (default 1)" };
-                            format!("Direct | {} to {} | STEP or TIME\n{mode}\n{}\nEnter - to clear the heat RES",
+                            format!("Direct / MPI | {} to {} | match heat partition\n{mode}\n{}\nEnter - to clear the heat RES",
                                 r.start.unwrap_or(1), r.last, path.display())
                         }
                         None if setup.solver.temperature_result.is_some() => "READRESULT | Select a heat RES".into(),
@@ -1361,6 +1370,13 @@ impl SolverEditorState {
                 .map(time_set_text)
                 .unwrap_or_default(),
             SolverField::HeatTimeName => setup.solver.heat.timepoints.clone().unwrap_or_default(),
+            SolverField::DatSubdir => setup.frontistr_control.subdirectories.map(|v| {
+                let mode = if v.enabled { "ON" } else { "OFF" };
+                v.limit.map_or_else(|| mode.to_string(), |n| format!("{mode},LIMIT={n}"))
+            }).unwrap_or_default(),
+            SolverField::DatRestart => setup.frontistr_control.restart_files.iter()
+                .map(|v| format!("{},{},{}", v.name, v.io.keyword(), v.header))
+                .collect::<Vec<_>>().join(";"),
             SolverField::ReadResult => format_optional_count(setup.solver.temperature_result.map(|r| r.last)),
             SolverField::ReadStart => format_optional_count(setup.solver.temperature_result.and_then(|r| r.start)),
             SolverField::ReadInterval => format_optional_count(setup.solver.temperature_result.and_then(|r| r.interval)),
@@ -1447,6 +1463,31 @@ impl SolverEditorState {
         let heat = &setup.solver.heat;
         let tables = &setup.solver.heat_timepoints;
         let fixed = &setup.solver.fixed_temperatures;
+        if field == SolverField::DatSubdir {
+            let value = text.trim();
+            if matches!(value, "" | "-") { return Ok(ParsedSolverValue::Subdir(None)); }
+            return hecmw::ctrl_reader::parse_subdir(&format!("!SUBDIR,{value}"))
+                .map(|v| ParsedSolverValue::Subdir(Some(v)))
+                .ok_or_else(|| "enter OFF or ON,LIMIT=5000".into());
+        }
+        if field == SolverField::DatRestart {
+            let mut files = Vec::<fem_core::RestartFile>::new();
+            if !matches!(text.trim(), "" | "-") {
+                for row in text.split(';') {
+                    let fields = row.split(',').map(str::trim).collect::<Vec<_>>();
+                    let [name, io, header] = fields.as_slice() else {
+                        return Err("enter name,IN/OUT/INOUT,relative_header".into());
+                    };
+                    let file = hecmw::ctrl_reader::restart_binding(name, io, header)
+                        .ok_or("invalid restart binding")?;
+                    if files.iter().any(|f| f.name.eq_ignore_ascii_case(name)) {
+                        return Err("duplicate restart name".into());
+                    }
+                    files.push(file);
+                }
+            }
+            return Ok(ParsedSolverValue::Restarts(files));
+        }
         if field == SolverField::ReadType {
             return Ok(ParsedSolverValue::ReadMode(match text.trim().to_ascii_uppercase().as_str() {
                 "" => None,
@@ -1762,6 +1803,12 @@ impl SolverEditorState {
             (SolverField::ReadType, ParsedSolverValue::ReadMode(mode)) => {
                 setup.solver.temperature_result.as_mut().unwrap().mode = mode;
             }
+            (SolverField::DatSubdir, ParsedSolverValue::Subdir(value)) => {
+                setup.frontistr_control.subdirectories = value;
+            }
+            (SolverField::DatRestart, ParsedSolverValue::Restarts(files)) => {
+                setup.frontistr_control.restart_files = files;
+            }
             (SolverField::HeatResultFile, ParsedSolverValue::HeatFile(path)) => {
                 setup.solver.temperature_result = path.as_ref()
                     .map(|_| setup.solver.temperature_result.unwrap_or_default());
@@ -1972,6 +2019,7 @@ fn solver_value_text(settings: &SolverSettings, field: SolverField) -> String {
         SolverField::HeatBeta => format_optional_real(settings.heat.beta),
         SolverField::ReferenceTemp => format_optional_real(settings.reference_temperature),
         SolverField::ReadResult | SolverField::ReadStart | SolverField::ReadInterval | SolverField::ReadType
+        | SolverField::DatSubdir | SolverField::DatRestart
         | SolverField::HeatResultFile | SolverField::AppliedIndex | SolverField::AppliedEntry
         | SolverField::ExpansionMaterial | SolverField::ExpansionValue
         | SolverField::InitialIndex

@@ -583,3 +583,22 @@ pub(crate) fn edit_temperature_series(app: &mut App) {
         assert!(state.error.is_none(), "{field:?} {:?}", state.error);
     }
 }
+
+pub(crate) fn edit_mpi_temperature(app: &mut App, path: &std::path::Path, layout: &str) {
+    use SolverField::*;
+    attach(app);
+    for (field, value) in [
+        (HeatResultFile, path.to_str().unwrap()),
+        (ReadResult, "3"),
+        (ReadStart, "1"),
+        (ReadInterval, "3"),
+        (ReadType, "TIME"),
+        (DatSubdir, layout),
+        (DatRestart, "restart-out,OUT,newstate"),
+    ] {
+        type_value(app, field, value);
+        key(app, KeyCode::Enter);
+        let state = app.world().resource::<SolverEditorState>();
+        assert!(state.error.is_none(), "{field:?} {:?}", state.error);
+    }
+}

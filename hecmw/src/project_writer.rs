@@ -591,9 +591,6 @@ fn validate_analysis_setup(
     if from_result != control.temperature_file.is_some() {
         report.error("TEMPERATURE", "READRESULT requires a matching fstrTEMP input. Select a heat RES or clear the reference.");
     }
-    if from_result && control.subdirectory_limit().is_some() {
-        report.error("TEMPERATURE", "READRESULT requires flat result files (SUBDIR off)");
-    }
     if matches!(setup.solver.analysis_type, AnalysisType::Static | AnalysisType::NlStatic)
         && (from_result || !setup.solver.applied_temperatures.is_empty() || !setup.solver.initial_temperatures.is_empty())
     {
@@ -1234,7 +1231,7 @@ pub fn write_parallel_frontistr_project(
 }
 
 #[path = "temperature_series.rs"]
-mod temperature_series;
+pub mod temperature_series;
 
 fn write_project_inputs(
     destination: &Path,
@@ -1265,13 +1262,9 @@ fn write_project_inputs(
             io::Error::other("Choose Direct for the two-stage frequency workflow"),
         ));
     }
-    if parallel.is_some() && setup.solver.temperature_result.is_some() {
-        return Err(FrontistrExportError::new("fstrTEMP",
-            io::Error::other("Choose Direct for temperature result input")));
-    }
     let mut control = setup.frontistr_control.clone();
     let temperature = if let Some(input) = setup.solver.temperature_result {
-        temperature_series::stage(destination, dir, stem, &model.meshes[0], &mut control, input)
+        temperature_series::stage(destination, dir, stem, &model.meshes[0], &mut control, input, parallel.map_or(1, |(_, ranks)| ranks))
             .map_err(|e| FrontistrExportError::new("fstrTEMP", e))?
     } else {
         Vec::new()
@@ -1288,7 +1281,7 @@ fn write_project_inputs(
             &ctrl,
             prefix,
             ranks,
-            &setup.frontistr_control,
+            &control,
             setup.frontistr_partition.as_ref(),
         )
         .map_err(|error| FrontistrExportError::new("parallel control files", error))?;

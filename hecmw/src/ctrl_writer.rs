@@ -26,13 +26,6 @@ pub fn write_hecmw_ctrl_with_settings(
     )
     .unwrap();
     writeln!(out, "!CONTROL, NAME=fstrCNT\n {}.cnt", p.cnt_name).unwrap();
-    if let Some(file) = &settings.temperature_file {
-        let header = file.file_name().and_then(|v| v.to_str())
-            .and_then(|v| v.strip_suffix(".0.1"))
-            .filter(|v| is_relative_output_header(v))
-            .ok_or_else(|| io::Error::other("Expected staged fstrTEMP input ending in .0.1"))?;
-        writeln!(out, "!RESULT, NAME=fstrTEMP, IO=IN\n {header}").unwrap();
-    }
     write_result_controls(&mut out, p, settings)?;
     std::fs::write(path, out.as_bytes())
 }
@@ -107,6 +100,20 @@ fn write_result_controls(
     p: &HecmwCtrlParams<'_>,
     settings: &FrontistrControlSettings,
 ) -> io::Result<()> {
+    if let Some(file) = &settings.temperature_file {
+        let header = file.file_name().and_then(|v| v.to_str())
+            .and_then(|v| v.strip_suffix(".0.1"))
+            .filter(|v| is_relative_output_header(v))
+            .ok_or_else(|| io::Error::other("Expected staged fstrTEMP input ending in .0.1"))?;
+        writeln!(out, "!RESULT, NAME=fstrTEMP, IO=IN\n {header}").unwrap();
+    }
+    for (i, file) in settings.restart_files.iter().enumerate() {
+        if crate::ctrl_reader::restart_binding(&file.name, file.io.keyword(), &file.header).as_ref() != Some(file)
+            || settings.restart_files[..i].iter().any(|r| r.name.eq_ignore_ascii_case(&file.name)) {
+            return Err(io::Error::other("Invalid or duplicate RESTART file"));
+        }
+        writeln!(out, "!RESTART, NAME={}, IO={}\n {}", file.name, file.io.keyword(), file.header).unwrap();
+    }
     for (role, header) in [
         ("fstrRES", settings.result_header.as_deref()),
         ("vis_out", settings.visual_header.as_deref()),
@@ -231,6 +238,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let settings = FrontistrControlSettings {
             temperature_file: None,
+            restart_files: vec![
+                crate::ctrl_reader::restart_binding("restart-in", "IN", "old").unwrap(),
+                crate::ctrl_reader::restart_binding("restart-out", "OUT", "new").unwrap(),
+            ],
             binary_result: Some(true),
             result_header: Some("results/analysis.out".into()),
             visual_header: Some("view/shape".into()),

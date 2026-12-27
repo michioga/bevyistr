@@ -473,6 +473,11 @@ fn run_pipeline(
             config.mpi_ranks,
             config.control_settings.subdirectory_limit(),
         )?;
+        if config.control_settings.temperature_file.is_some() {
+            hecmw::project_writer::temperature_series::verify_partitions(
+                &config.working_directory, distributed, config.mpi_ranks,
+            )?;
+        }
     }
     if cancelled(stop) {
         return Ok(StepResult::Stopped);

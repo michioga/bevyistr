@@ -139,11 +139,11 @@ MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTA
 
 1フレーム指定（`READRESULT=1`、`SSTEP=1`）では、出力時に選択したRESを実行先の `bevyistr_temperature_番号.res.0.1` にコピーします。CNTに `!TEMPERATURE, READRESULT=1`、`hecmw_ctrl.dat` に `!RESULT, NAME=fstrTEMP, IO=IN` とファイル名の接頭部を書き出します。再読込には出力先の **hecmw_ctrl.dat** を使ってください。
 
-対象は単一メッシュ、Direct、SUBDIR無効、ASCII形式のFrontISTR 2.0 RESです。節点場はスカラーの `TEMPERATURE` のみとし、要素数・使用節点数・節点IDの順序を照合します。RESだけでは座標や要素接続の一致までは確認できません。MPI分割結果には対応していません。
+対象は単一メッシュのDirectまたはMPI解析で出力したASCII形式のFrontISTR 2.0 RESです。節点場はスカラーの `TEMPERATURE` のみとし、要素数・使用節点数・節点IDの順序を照合します。RESだけでは座標や要素接続の一致までは確認できません。MPIでは熱伝導と熱応力で同じメッシュ、ランク数、分割設定を使用してください。
 
 #### 複数時刻の温度結果を使う
 
-**Solve → THERMAL STRESS** で温度RESを選択すると、次の4欄が表示されます。各欄は **Enter** で確定します。複数時刻を指定すると、選択したファイルと同じフォルダーにある同じ接頭部の `*.0.ステップ番号` が対象になります。構造側の解析時刻と出力間隔は構造側の `!STEP` と `!WRITE` で決まります。
+**Solve → THERMAL STRESS** で温度RESを選択すると、次の4欄が表示されます。各欄は **Enter** で確定します。複数時刻を指定すると、同じ接頭部の `*.ランク番号.ステップ番号`（SUBDIR使用時は各STEP・TRUNK内） が対象になります。構造側の解析時刻と出力間隔は構造側の `!STEP` と `!WRITE` で決まります。
 
 | 欄 | 内容 | 省略時 |
 |---|---|---|
@@ -160,6 +160,22 @@ MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTA
 1. `hecmw/tests/fixtures/stress_series/hecmw_ctrl.dat` を開き、**Direct → Run FrontISTR** で別フォルダーに出力します。元の設定は `READRESULT=4, SSTEP=2, INTERVAL=2, READTYPE=STEP` で、熱伝導結果の第2・第4ステップを使います。
 2. 元のプロジェクトで4欄を順に `3`、`1`、`3`、`TIME` に変更し、もう一度実行します。第1～第3ステップを使い、構造解析時刻0.15では時刻0.1と0.2の温度を補間します。
 3. **Results** で初期状態と構造解析時刻0.075、0.15、0.225、0.3の計5フレームを確認します。再読込時は実行先の `hecmw_ctrl.dat` を開きます。実行先には参照した温度結果だけを元のステップ番号で保存するため、範囲を広げる場合は元の温度結果を選び直します。
+
+#### MPIの温度結果を使う
+
+1. **Open Project** で `hecmw/tests/fixtures/mpi_temperature/heat/hecmw_ctrl.dat` を開きます。**MPI** の2ランク、NODE-BASED、PMETISで **Run FrontISTR** を実行します。温度RESの出力先を控えます。
+2. `mpi_temperature/stress/hecmw_ctrl.dat` を開きます。**Choose heat RES frame or series...** から手順1の出力先にある `fstrRES/STEP2/TRUNK1/heat.res.1.2` を選びます。どのランクを選んでも必要な全ランクを読み込みます。
+3. STEPで第2・第4ステップを使う場合はサンプルの設定を保ちます。時刻で補間する場合は `READRESULT=3`、`SSTEP=1`、`INTERVAL=3`、`READTYPE=TIME` に変更します。
+4. 熱伝導と同じMPI設定で **Run FrontISTR** を実行し、熱伝導とは別の出力先を選びます。**Results** で初期状態を含む5フレームを確認します。再度開くには熱応力側の出力先の `hecmw_ctrl.dat` を指定します。
+
+分割後にゴースト節点を含む各ランクの節点IDの並びと要素数を照合します。分割結果が異なる場合はソルバー起動前に停止します。異なるランク数への再分配や座標からの温度補間は行いません。
+
+#### 全体制御ファイルの設定
+
+- **SUBDIR ON/OFF** に `OFF`、`ON` または `ON,LIMIT=1` などを入力し、Enterで確定します。ONでは温度入力を `fstrTEMP/STEP番号`、構造解析結果を `fstrRES/STEP番号` に配置します。ランク数がLIMIT（既定5000）を超える場合は、さらに `TRUNK番号` に分けます。入力元と出力先のフォルダー構成は変えられます。[FrontISTR !SUBDIR](https://source-docs.frontistr.com/keyword_reference/dat/subdir.html?h=subdir)
+- **RESTART (DAT)** は `名前,IO,相対ファイル接頭部` の順です。例は `restart-in,IN,old;restart-out,OUT,new` または `restart-data,INOUT,state` です。複数指定は `;` で区切り、欄全体を消すには `-` を入力します。再出力先の外を指す絶対パスと親フォルダー参照は使用できません。[FrontISTR !RESTART](https://source-docs.frontistr.com/keyword_reference/dat/restart.html?h=restart)
+
+ここで保存するのは `hecmw_ctrl.dat` のファイル指定です。温度RESの入力には `fstrTEMP` を使います。CNTの再開指示、再開データの自動転送、途中からの解析再開には対応していません。
 
 ### 16_heat_block の定常熱伝導解析
 

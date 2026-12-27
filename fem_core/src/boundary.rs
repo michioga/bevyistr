@@ -1329,6 +1329,8 @@ impl TemperatureResult {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FrontistrControlSettings {
+    /// Global DAT file bindings only. Restarting a solve also requires CNT directives.
+    pub restart_files: Vec<RestartFile>,
     /// Full source frame path. Export stages it as a local fstrTEMP input.
     pub temperature_file: Option<std::path::PathBuf>,
     pub binary_result: Option<bool>,
@@ -1345,6 +1347,22 @@ pub struct FrontistrControlSettings {
 pub struct FrontistrSubdirectories {
     pub enabled: bool,
     pub limit: Option<std::num::NonZeroU32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestartFile {
+    pub name: String,
+    pub io: RestartIo,
+    pub header: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartIo { In, Out, InOut }
+
+impl RestartIo {
+    pub fn keyword(self) -> &'static str {
+        match self { Self::In => "IN", Self::Out => "OUT", Self::InOut => "INOUT" }
+    }
 }
 
 impl FrontistrControlSettings {

@@ -54,7 +54,11 @@ pub fn load_hecmw_ctrl(path: impl AsRef<Path>) -> io::Result<HecmwCtrlContent> {
             }),
         }
     }
+    let nested = control.settings.subdirectory_limit().is_some();
     if let Some(file) = &mut control.settings.temperature_file {
+        if nested {
+            *file = Path::new("fstrTEMP/STEP1").join(&*file);
+        }
         *file = std::path::absolute(path)?.parent().unwrap_or(Path::new(".")).join(&*file);
     }
     for issue in &mut control.import_issues {
@@ -242,8 +246,16 @@ fn parse_ctrl(text: &str) -> HecmwCtrlContent {
                     problem =
                         Some("Unsupported visualizer mesh input; expected one HECMW-ENTIRE alias");
                 }
-            } else if keyword.eq_ignore_ascii_case("!RESTART")
-                || (keyword.eq_ignore_ascii_case("!MESH") && !has_no_mesh_refinement(line))
+            } else if keyword.eq_ignore_ascii_case("!RESTART") {
+                if line.split(',').count() == 3
+                    && let Some(binding) = restart_binding(name, parameter("IO").unwrap_or(""), filename.unwrap_or(""))
+                    && !c.settings.restart_files.iter().any(|r| r.name.eq_ignore_ascii_case(name))
+                {
+                    c.settings.restart_files.push(binding);
+                } else {
+                    problem = Some("Invalid or duplicate RESTART binding (expected NAME, IO and relative header)");
+                }
+            } else if keyword.eq_ignore_ascii_case("!MESH") && !has_no_mesh_refinement(line)
             {
                 problem = Some("This global control setting cannot be regenerated");
             }
@@ -380,7 +392,19 @@ fn read_result_output(
     Ok(())
 }
 
-fn parse_subdir(line: &str) -> Option<FrontistrSubdirectories> {
+pub fn restart_binding(name: &str, io: &str, header: &str) -> Option<fem_core::RestartFile> {
+    use fem_core::RestartIo::*;
+    if name.is_empty() || name.len() > 63 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        || !super::ctrl_writer::is_relative_output_header(header) {
+        return None;
+    }
+    let io = match io.to_ascii_uppercase().as_str() {
+        "IN" => In, "OUT" => Out, "INOUT" => InOut, _ => return None,
+    };
+    Some(fem_core::RestartFile { name: name.into(), io, header: header.into() })
+}
+
+pub fn parse_subdir(line: &str) -> Option<FrontistrSubdirectories> {
     let mut enabled = None;
     let mut limit = None;
     for field in line.split(',').skip(1).map(str::trim) {
@@ -405,6 +429,22 @@ mod tests {
     const SAMPLE: &str = "#\n!MESH, NAME=fstrMSH, TYPE=HECMW-ENTIRE\n hinge.msh\n\
          !CONTROL, NAME=fstrCNT\n hinge.cnt\n\
          !RESULT, NAME=fstrRES, IO=OUT\n hinge.res\n";
+
+    #[test]
+    fn restart_bindings_require_safe_headers_and_unique_names() {
+        let card = "!RESTART, NAME=restart-data, IO=INOUT\n state";
+        let data = parse_ctrl(card);
+        assert!(data.import_issues.is_empty());
+        assert_eq!(data.settings.restart_files[0].io, fem_core::RestartIo::InOut);
+        for invalid in [
+            card.replace("state", "../state"),
+            card.replace("INOUT", "BAD"),
+            card.replace("NAME=", "UNKNOWN="),
+            format!("{card}\n{card}"),
+        ] {
+            assert!(!parse_ctrl(&invalid).import_issues.is_empty());
+        }
+    }
 
     #[test]
     fn reports_frequency_result_roles_before_export() {

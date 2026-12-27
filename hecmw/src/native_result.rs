@@ -111,7 +111,7 @@ fn marker_line(source: &str, marker: &str) -> Option<(usize, usize)> {
 
 /// FrontISTR readtemp.f90 uses the sequence of values, not a lookup by ID.
 /// Validate the original records before the general RES parser loses their order.
-pub(crate) fn validate_temperature_frame(source: &str, mesh: &fem_core::FemMesh) -> Result<(), String> {
+pub(crate) fn temperature_layout(source: &str) -> Result<(Vec<fem_core::NodeId>, usize), String> {
     let (_, start) = marker_line(source, "*data").ok_or("Expected ASCII FrontISTR 2.0 RES")?;
     let mut tokens = Tokens(source[start..].split_whitespace());
     let count = tokens.count()?;
@@ -121,20 +121,14 @@ pub(crate) fn validate_temperature_frame(source: &str, mesh: &fem_core::FemMesh)
     {
         return Err("Expected exactly one nodal TEMPERATURE scalar".into());
     }
-    let used: std::collections::HashSet<_> = mesh.elements.iter()
-        .flat_map(|e| e.nodes.iter().copied()).collect();
-    if count != used.len() || elements != mesh.elements.len() {
-        return Err("Heat RES node or element count differs from the structural mesh".into());
-    }
-    for node in mesh.nodes.iter().filter(|n| used.contains(&n.id)) {
-        let actual = tokens.count()?;
-        if actual != node.id.0 as usize {
-            return Err(format!("Heat RES node order mismatch: expected {}, found {actual}", node.id.0));
-        }
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let actual = u32::try_from(tokens.count()?).map_err(|_| "Invalid heat node ID")?;
+        ids.push(fem_core::NodeId(actual));
         tokens.number()?;
     }
     NativeResult::parse(source)?;
-    Ok(())
+    Ok((ids, elements))
 }
 
 impl NativeResult {

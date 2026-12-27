@@ -1,0 +1,13 @@
+!MESH, NAME=part_in, TYPE=HECMW-ENTIRE
+ block.msh
+!MESH, NAME=part_out, TYPE=HECMW-DIST
+ parts
+!MESH, NAME=fstrMSH, TYPE=HECMW-DIST
+ parts
+!CONTROL, NAME=fstrCNT
+ block.cnt
+!RESULT, NAME=fstrRES, IO=OUT
+ heat.res
+!SUBDIR,ON,LIMIT=1
+!RESTART,NAME=restart-out,IO=OUT
+ state

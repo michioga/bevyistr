@@ -5,6 +5,8 @@ use fem_core::{ElementId, NodeId};
 use std::{collections::HashSet, io::BufRead};
 
 pub struct Ownership {
+    pub local_nodes: Vec<NodeId>,
+    pub local_elements: usize,
     pub nodes: HashSet<NodeId>,
     pub elements: HashSet<ElementId>,
 }
@@ -201,8 +203,10 @@ fn read_ownership(
     }
     let mut seen = HashSet::new();
     let mut owned = HashSet::new();
+    let mut local_nodes = Vec::new();
     for owner in owners {
         let id = NodeId(tokens.uint()?);
+        local_nodes.push(id);
         if !seen.insert(id) {
             return Err("Duplicate distributed global node ID".into());
         }
@@ -214,6 +218,8 @@ fn read_ownership(
         return Err("Distributed ownership count disagrees".into());
     }
     let mut result = Ownership {
+        local_nodes,
+        local_elements: 0,
         nodes: owned,
         elements: HashSet::new(),
     };
@@ -244,6 +250,7 @@ fn read_ownership(
         count
     };
     let internal = tokens.uint()? as usize;
+    result.local_elements = count;
     if count > gross || internal > count {
         return Err("Invalid distributed element counts".into());
     }
