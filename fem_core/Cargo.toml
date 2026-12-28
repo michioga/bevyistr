@@ -16,3 +16,4 @@ name = "fem_core"
 
 [dependencies]
 bevy.workspace = true
+bytemuck = { version = "1.25", features = ["derive"] }

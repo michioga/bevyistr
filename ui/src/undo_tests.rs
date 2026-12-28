@@ -248,11 +248,27 @@ fn failed_mesh_load_preserves_undo_and_redo() {
 fn large_constraint_history_baseline() {
     use std::time::Instant;
     let mut app = history_app();
-    const NODES: u32 = 100_000;
+    let ids: Vec<_> = if let Some(path) = std::env::var_os("BEVYISTR_HISTORY_MSH") {
+        let mesh = hecmw::load_mesh_file(path).unwrap();
+        println!("elements={}", mesh.elements.len());
+        let ids = mesh.nodes.iter().map(|node| node.id).collect();
+        app.insert_resource(FemModel {
+            meshes: vec![mesh],
+            ..default()
+        });
+        ids
+    } else {
+        let count = std::env::var("BEVYISTR_HISTORY_NODES")
+            .map(|s| s.parse().unwrap())
+            .unwrap_or(100_000);
+        (0..count).map(NodeId).collect()
+    };
+    let nodes = ids.len();
+    assert!(nodes > 0);
     for dof in 1..=3 {
         app.world_mut()
             .resource_mut::<AnalysisSetup>()
-            .add_constraint(0, (0..NODES).map(NodeId).collect(), dof, dof, 0.0);
+            .add_constraint(0, ids.clone(), dof, dof, 0.0);
     }
     app.update();
     let original = app
@@ -276,16 +292,25 @@ fn large_constraint_history_baseline() {
     let bytes: usize = stack
         .undo
         .iter()
-        .flat_map(|s| &s.boundary_conditions)
-        .map(|bc| bc.nodes.capacity() * size_of::<NodeId>())
+        .map(|delta| delta.constraint_bytes())
         .sum();
+    assert_eq!(bytes, 0);
     println!(
-        "undo edits=20 nodes={NODES} dofs=3 median_us={:.1} p95_us={:.1} history_node_bytes={bytes}",
+        "undo edits=20 nodes={nodes} dofs=3 median_us={:.1} p95_us={:.1} history_node_bytes={bytes}",
         (samples[9] + samples[10]) / 2.0,
         samples[18]
     );
-    for _ in 0..20 {
+    for value in (1001..=1020).rev() {
         shortcut(&mut app, KeyCode::KeyZ);
+        let setup = app.world().resource::<AnalysisSetup>();
+        assert_eq!(
+            setup.solver.max_iterations,
+            if value == 1001 {
+                original
+            } else {
+                Some(value - 1)
+            }
+        );
     }
     assert_eq!(
         app.world()
@@ -302,6 +327,157 @@ fn large_constraint_history_baseline() {
                 .solver
                 .max_iterations,
             Some(value)
+        );
+    }
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert_eq!(setup.boundary_conditions.len(), 3);
+    for bc in &setup.boundary_conditions {
+        assert_eq!(bc.nodes, ids);
+    }
+}
+
+#[test]
+fn compound_edits_replay_every_setup_state_in_order() {
+    use fem_core::{Amplitude, AmplitudeSource, MpcEquation, MpcTerm, SectionKind};
+    let mut app = history_app();
+    app.update();
+    let mut expected = vec![app.world().resource::<AnalysisSetup>().clone()];
+    let mut edit = |apply: fn(&mut AnalysisSetup)| {
+        apply(&mut app.world_mut().resource_mut::<AnalysisSetup>());
+        app.update();
+        expected.push(app.world().resource::<AnalysisSetup>().clone());
+    };
+    edit(|s| {
+        s.add_material("steel", Some(200000.), Some(0.3), None);
+        s.add_section(0, "steel", None, SectionKind::Solid);
+        for i in 0..4 {
+            s.add_constraint(0, vec![NodeId(i), NodeId(i + 1)], 1, 3, i as f32);
+        }
+    });
+    edit(|s| {
+        s.add_load(0, &[NodeId(2), NodeId(5)], 2, 3.5);
+        s.amplitudes.push(Amplitude {
+            source: AmplitudeSource::Cnt,
+            name: "ramp".into(),
+            absolute: false,
+            points: [(0., 0.), (1., 1.)].into(),
+        });
+        s.boundary_conditions[1].value = -1.;
+        s.boundary_conditions[1].amplitude = Some("ramp".into());
+        s.boundary_conditions[2].nodes.reverse();
+    });
+    edit(|s| {
+        s.boundary_conditions.remove(1);
+        s.solver.max_iterations = Some(200);
+        s.output.write_res.frequency = 4;
+        s.frontistr_control.binary_result = Some(false);
+        s.mpc_equations.push(MpcEquation {
+            name: "pair".into(),
+            group: None,
+            constant: 0.,
+            terms: vec![
+                MpcTerm::new(0, NodeId(1), 1, 1.),
+                MpcTerm::new(0, NodeId(2), 1, -1.),
+            ],
+        });
+    });
+    edit(|s| {
+        s.boundary_conditions.swap(0, 2);
+        s.nodal_loads.clear();
+        s.materials[0].density = Some(7.85);
+    });
+    assert_eq!(
+        app.world().resource::<UndoStack>().undo.len(),
+        expected.len() - 1
+    );
+    for _ in 0..3 {
+        for (key, index) in (0..expected.len() - 1)
+            .rev()
+            .map(|i| (KeyCode::KeyZ, i))
+            .chain((1..expected.len()).map(|i| (KeyCode::KeyY, i)))
+        {
+            shortcut(&mut app, key);
+            assert_eq!(app.world().resource::<AnalysisSetup>(), &expected[index]);
+            assert_eq!(
+                app.world().resource::<UndoStack>().previous.as_ref(),
+                Some(&expected[index])
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_does_not_swallow_next_frame_edit_and_noop_preserves_redo() {
+    let mut app = history_app();
+    app.update();
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .add_load(0, &[NodeId(3)], 1, 1.);
+    app.update();
+    shortcut(&mut app, KeyCode::KeyZ);
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .nodal_loads
+        .clear();
+    app.update();
+    shortcut(&mut app, KeyCode::KeyY);
+    assert_eq!(app.world().resource::<AnalysisSetup>().nodal_loads.len(), 1);
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::ControlLeft);
+    keys.press(KeyCode::KeyZ);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .solver
+        .max_iterations = Some(2345);
+    app.update();
+    let history = app.world().resource::<UndoStack>();
+    assert!(history.redo.is_empty());
+    assert_eq!(history.undo.len(), 1);
+    shortcut(&mut app, KeyCode::KeyZ);
+    assert_eq!(
+        app.world().resource::<AnalysisSetup>(),
+        &AnalysisSetup::default()
+    );
+}
+
+#[test]
+fn prescribed_values_reuse_nodes_and_keep_last_twenty_edits() {
+    let mut app = history_app();
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .add_constraint(0, (0..10000).map(NodeId).collect(), 1, 3, 0.);
+    app.update();
+    for i in 1..=25 {
+        app.world_mut()
+            .resource_mut::<AnalysisSetup>()
+            .boundary_conditions[0]
+            .value = i as f32;
+        app.update();
+    }
+    let stack = app.world().resource::<UndoStack>();
+    assert_eq!(stack.undo.len(), 20);
+    assert!(stack.undo.iter().all(|edit| edit.constraint_bytes() == 0));
+    for i in (5..25).rev() {
+        shortcut(&mut app, KeyCode::KeyZ);
+        assert_eq!(
+            app.world().resource::<AnalysisSetup>().boundary_conditions[0].value,
+            i as f32
+        );
+    }
+    shortcut(&mut app, KeyCode::KeyZ);
+    assert_eq!(
+        app.world().resource::<AnalysisSetup>().boundary_conditions[0].value,
+        5.
+    );
+    for i in 6..=25 {
+        shortcut(&mut app, KeyCode::KeyY);
+        assert_eq!(
+            app.world().resource::<AnalysisSetup>().boundary_conditions[0].value,
+            i as f32
         );
     }
 }

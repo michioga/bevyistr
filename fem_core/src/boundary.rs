@@ -130,7 +130,7 @@ impl RotationCenter {
 /// `dof_start`/`dof_end` use the standard FEM numbering: `1=Ux, 2=Uy,
 /// 3=Uz, 4=Rx, 5=Ry, 6=Rz`. A single-DOF constraint has `dof_start ==
 /// dof_end`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct BoundaryCondition {
     /// FrontISTR GRPID, independent of the target mesh group name.
     pub group_id: u32,
@@ -161,6 +161,28 @@ pub struct BoundaryCondition {
 
     /// Prescribed value (commonly `0.0` for a fixed constraint).
     pub value: f32,
+}
+
+impl PartialEq for BoundaryCondition {
+    fn eq(&self, other: &Self) -> bool {
+        use bytemuck::TransparentWrapper;
+        let Self {
+            group_id, name, mesh_index, nodes, ngrp_name, rotation_center,
+            amplitude, dof_start, dof_end, value,
+        } = self;
+        *group_id == other.group_id
+            && name == &other.name
+            && *mesh_index == other.mesh_index
+            && ngrp_name == &other.ngrp_name
+            && rotation_center == &other.rotation_center
+            && amplitude == &other.amplitude
+            && *dof_start == other.dof_start
+            && *dof_end == other.dof_end
+            && *value == other.value
+            // Compare the ordered IDs as a primitive slice, including in debug
+            // builds. No temporary allocation, hashing or pointer identity.
+            && NodeId::peel_slice(nodes) == NodeId::peel_slice(&other.nodes)
+    }
 }
 
 impl BoundaryCondition {
@@ -1498,7 +1520,7 @@ impl Amplitude {
     }
 }
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, PartialEq)]
 pub struct AnalysisSetup {
     pub amplitudes: Vec<Amplitude>,
     pub boundary_conditions: Vec<BoundaryCondition>,

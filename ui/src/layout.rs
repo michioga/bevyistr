@@ -43,17 +43,20 @@ pub(crate) struct RenderModeButton {
     mode: VisualizationMode,
 }
 
-/// Flag set by [`undo_redo_system`] to suppress the snapshot system from
-/// treating an undo/redo itself as a new user action that should be recorded.
+#[path = "setup_delta.rs"]
+mod setup_delta;
+use setup_delta::SetupDelta;
+
+/// Skip only our own change. A new edit before the next update still counts.
 #[derive(Resource, Default)]
-pub(crate) struct UndoInProgress(pub bool);
+pub(crate) struct UndoInProgress(Option<bevy::ecs::change_detection::Tick>);
 
 /// History and change-detection baseline belong to the same model.
 /// Dropping only the two stacks would reinsert the old baseline on the next update.
 #[derive(Resource, Debug, Clone, Default)]
 pub(crate) struct UndoStack {
-    pub undo: Vec<fem_core::AnalysisSetup>,
-    pub redo: Vec<fem_core::AnalysisSetup>,
+    pub undo: Vec<SetupDelta>,
+    pub redo: Vec<SetupDelta>,
     previous: Option<fem_core::AnalysisSetup>,
 }
 
@@ -64,8 +67,11 @@ impl UndoStack {
         *self = Self::default();
     }
 
-    fn push(&mut self, setup: fem_core::AnalysisSetup) {
-        self.undo.push(setup);
+    fn push(&mut self, delta: SetupDelta) {
+        if delta.is_empty() {
+            return;
+        }
+        self.undo.push(delta);
         if self.undo.len() > Self::MAX_DEPTH {
             self.undo.remove(0);
         }
@@ -1282,21 +1288,27 @@ pub(crate) fn undo_redo_system(
         return;
     }
 
-    if key == KeyZ && !left_shift && !right_shift {
-        if let Some(prev) = stack.undo.pop() {
-            let current = std::mem::replace(&mut *setup, prev);
-            stack.redo.push(current);
-            in_progress.0 = true;
-        }
-    } else if let Some(next) = stack.redo.pop() {
-        let current = std::mem::replace(&mut *setup, next);
-        stack.undo.push(current);
-        in_progress.0 = true;
+    let UndoStack {
+        undo,
+        redo,
+        previous,
+    } = &mut *stack;
+    let Some(baseline) = previous else {
+        return;
+    };
+    let (from, to) = if key == KeyZ && !left_shift && !right_shift {
+        (undo, redo)
+    } else {
+        (redo, undo)
+    };
+    if let Some(mut delta) = from.pop() {
+        delta.flip(&mut setup, baseline);
+        to.push(delta);
+        in_progress.0 = Some(setup.last_changed());
     }
 }
 
-/// Capture the setup after edits and project loading, before handling shortcuts.
-/// Move the old snapshot into history instead of cloning its node lists again.
+/// Group edits in the same update into one reversible operation.
 pub(crate) fn push_undo_before_setup_change(
     setup: Res<fem_core::AnalysisSetup>,
     mut stack: ResMut<UndoStack>,
@@ -1305,11 +1317,14 @@ pub(crate) fn push_undo_before_setup_change(
     if !setup.is_changed() && stack.previous.is_some() {
         return;
     }
-    let previous = stack.previous.replace((*setup).clone());
-    if in_progress.0 {
-        in_progress.0 = false;
-    } else if let Some(snapshot) = previous {
-        stack.push(snapshot);
+    let replay = in_progress.0.take();
+    if let Some(previous) = stack.previous.as_mut() {
+        if replay != Some(setup.last_changed()) {
+            let delta = SetupDelta::capture(previous, &setup);
+            stack.push(delta);
+        }
+    } else {
+        stack.previous = Some((*setup).clone());
     }
 }
 

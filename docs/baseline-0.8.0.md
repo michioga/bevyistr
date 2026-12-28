@@ -40,6 +40,50 @@ cargo +1.99.1 test -p bevyistr-ui --lib --locked --offline --jobs 2 -- large_con
 現在値、変更検出用の前回値、その他のフィールド、アロケータの管理領域は含まない。
 前回値を履歴に移す際の複製を 1 回省いたが、履歴には依然として設定全体が残る。差分保存に移行するときはこの保持量とプロセスのピークメモリを別々に比較する。
 
+### 0.9.0 開発中の差分履歴（2026-12-28）
+
+前は `ae2c7fc` に測定用の入力切り替えと照合を追加したもの、後は同じ操作で [差分履歴](../ui/src/setup_delta.rs) を使ったもの。
+Windows x86_64、Rust 1.99.1、未最適化の test プロファイルで比較した。各条件を新しいプロセスで5回実行し、各回のピーク、20操作の中央値と p95 について、それぞれ5回の中央値を示す。
+
+| 入力 | Undo 20件の拘束節点配列 (bytes) 前 → 後 | ピーク作業セット (MiB) 前 → 後 | 編集中央値 (µs) 前 → 後 | 編集 p95 (µs) 前 → 後 |
+| --- | ---: | ---: | ---: | ---: |
+| 合成 10万節点 | 24,000,000 → 0 | 52.91 → 28.38 | 352.4 → 209.1 | 449.9 → 267.9 |
+| 合成 100万節点 | 240,000,000 → 0 | 293.00 → 52.43 | 3136.6 → 442.9 | 3503.1 → 580.1 |
+| 18_cavity_flow（29,791節点、162,000要素） | 7,149,840 → 0 | 120.11 → 119.97 | 287.3 → 188.6 | 349.2 → 256.0 |
+
+合成入力は節点 ID のみ作り、公式例題では MSH を読み込んでモデルを保持した。どちらも全節点に3方向の拘束を作る。例題の CNT、解析実行、描画は含めない。
+現在値と比較用の1世代は残る。0 bytes は履歴内の拘束節点配列に限った値で、履歴には変更したソルバー設定が残る。
+ピークは読み込みを含むテストプロセスの Windows PeakWorkingSet64 を約1 ms 間隔で取得した最大値。公式例題では全体ピークの明確な低下は見られない。
+編集時間には MSH 読み込みや Undo・Redo の時間を含めない。未最適化ビルドでの初期試作は 100万節点の比較に時間を要したため、節点列を順序どおり u32 スライスで一括照合するよう変更した。
+
+次の例をリポジトリ直下の PowerShell で実行する。環境変数はこの測定用セッションで設定する。
+`BEVYISTR_HISTORY_MSH` を設定した場合は `BEVYISTR_HISTORY_NODES` より優先する。
+
+```powershell
+$env:CARGO_PROFILE_TEST_DEBUG = '0'
+$env:CARGO_INCREMENTAL = '0'
+$env:BEVYISTR_HISTORY_NODES = '1000000'
+# 実メッシュを使う場合
+# $env:BEVYISTR_HISTORY_MSH = 'D:\Work\FrontISTR\tutorial\18_cavity_flow\cavityflow.msh'
+$build = cargo +1.99.1 test -p bevyistr-ui --lib --locked --offline --jobs 2 --no-run --message-format=json
+if ($LASTEXITCODE) { throw 'Build failed' }
+$exe = ($build | ConvertFrom-Json | Where-Object { $_.target.name -eq 'ui' -and $_.executable }).executable
+if (!$exe) { throw 'UI test binary not found' }
+1..5 | ForEach-Object {
+    $out = "target/undo-$_.log"
+    $p = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err" -ArgumentList 'large_constraint_history_baseline --ignored --nocapture --test-threads=1'
+    $peak = 0L
+    while (!$p.HasExited) {
+        $p.Refresh()
+        $peak = [Math]::Max($peak, $p.PeakWorkingSet64)
+        [Threading.Thread]::Sleep(1)
+    }
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0 -or !(Select-String '1 passed' $out)) { throw "See $out and $out.err" }
+    [PSCustomObject]@{PeakMiB = $peak / 1MB; Edit = (Select-String 'median_us' $out).Line}
+} | Format-List
+```
+
 ## ヒンジモデルでの選択と MPI 結果の読み込み
 
 ```powershell

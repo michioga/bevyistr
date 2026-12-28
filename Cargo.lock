@@ -2150,6 +2150,7 @@ name = "bevyistr-fem-core"
 version = "0.8.0"
 dependencies = [
  "bevy",
+ "bytemuck",
 ]
 
 [[package]]
