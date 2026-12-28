@@ -167,7 +167,7 @@ impl SolverField {
             Self::HeatBeta => "Heat beta",
             Self::DatSubdir => "SUBDIR: ON or OFF, optional LIMIT=n",
             Self::RestartFrequency => "RESTART frequency: +n saves, -n resumes, blank clears",
-            Self::RestartVersion => "RESTART format VERSION (blank uses solver default)",
+            Self::RestartVersion => "RESTART VERSION (blank uses solver default, reduced integration needs 7+)",
             Self::RestartDirectory => "Resume from project folder (blank uses run folder)",
             Self::DatRestart => "RESTART: name,IO,header (separate entries with ;)",
             Self::HeatResultFile => "Heat result file",

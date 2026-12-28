@@ -194,6 +194,24 @@ MSHでのステップ時間指定は `TIME=STEP TIME` です。標準設定のTA
 
 [FrontISTR CNT !RESTART](https://source-docs.frontistr.com/keyword_reference/cnt/restart.html) の指定は非定常熱伝導、非線形静解析、時刻歴動解析で編集できます。再開データは同じFrontISTRビルドと分割条件で使用してください。バイナリから材料や境界条件の一致は確認できません。
 
+#### 非線形静解析の再開
+
+**増分の途中で停止した場合** は、最後に保存した増分を含む解析ステップの条件を保って再開します。例えば全10増分で保存間隔を `5` にし、第6増分で止めた場合、再開時に `-5` を指定すると第6増分から計算し直します。
+
+**ステップの終わりで計算を分ける場合** は、前半で完了した `!STEP` を繰り返さないようにします。前半の実行後、残りのステップを記述したプロジェクトを **Open Project** で開き、**Resume folder** に前半の実行先を指定します。前半と同じメッシュ、材料、接触ペア、グループ定義を使用してください。bevyistrは完了したステップを自動で削除しません。
+
+FrontISTR の `tests/feature/analysis` にある次の入力で、Direct と MPI 2ランクを確認しています。DAT は `restart-out,INOUT,state`、保存・再開の両方で VERSION は `7` を指定します。
+
+| 公式入力 | 保存 → 再開 | 確認する状態 |
+|---|---|---|
+| `static/exI/I361` | 5 → -5 | 非線形静解析で Stop 後に同じステップを継続 |
+| `static/reduced_integration/ri_solid` | 2 → -2 | 弾塑性材料と完全積分・低減積分の混在 |
+| `interaction/contact_restart_fric/contact_restart_fric` | 1 → -1 | 摩擦接触の第2ステップ |
+
+下の2例は `_half.cnt` と `_restart.cnt` を使います。低減積分では積分則を記録できる VERSION 7 以降が必要です。`!SECTION` の SECNUM はメッシュのセクション順を参照するため、FORM361/362 指定時は単一メッシュで順序を維持してください。再開前にファイルの形式と各ランクのステップ・増分を確認し、VERSION 7 では時刻と記録されたバージョンも照合します。
+
+#### 非定常熱伝導の再開
+
 **動作確認例** は `hecmw/tests/fixtures/mpi_temperature/heat` を使った非定常熱伝導です。時間増分を `0.0001220703125`、終了時刻を `1`、RES出力間隔を `1024` にします。Directでは `state.0`（SUBDIR OFF）、MPI 2ランクで `SUBDIR,ON,LIMIT=1` なら `restart-out/TRUNK0/state.0` と `restart-out/TRUNK1/state.1` が必要です。第1024増分からの再開では第2048～8192増分の7フレームを確認します。
 
 ### 16_heat_block の定常熱伝導解析

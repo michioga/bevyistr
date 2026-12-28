@@ -3490,3 +3490,6 @@ fn installed_restart_stop_resume() {
         );
     }
 }
+
+#[path = "structural_restart_tests.rs"]
+mod structural_restart;

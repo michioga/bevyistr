@@ -604,12 +604,26 @@ pub(crate) fn edit_mpi_temperature(app: &mut App, path: &std::path::Path, layout
 }
 
 pub(crate) fn edit_restart(app: &mut App, resume: Option<&std::path::Path>) {
+    edit_checkpoint(
+        app,
+        if resume.is_some() { "-1024" } else { "1024" },
+        "6",
+        resume,
+    );
+}
+
+pub(crate) fn edit_checkpoint(
+    app: &mut App,
+    frequency: &str,
+    version: &str,
+    resume: Option<&std::path::Path>,
+) {
     use SolverField::*;
     attach(app);
     let mut fields = vec![
         (DatRestart, "restart-out,INOUT,state"),
-        (RestartFrequency, if resume.is_some() { "-1024" } else { "1024" }),
-        (RestartVersion, "6"),
+        (RestartFrequency, frequency),
+        (RestartVersion, version),
     ];
     if let Some(dir) = resume {
         fields.push((RestartDirectory, dir.to_str().unwrap()));

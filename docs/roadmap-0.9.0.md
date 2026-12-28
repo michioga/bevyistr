@@ -46,3 +46,25 @@
 0.9.0 では MPI のグローバル ID と区画間の対応情報を調査する。区画をまたぐプローブ、圧縮 VTK、複数結果比較、プローブ履歴の拡張は次期以降の候補とする。CLI と Python の公開 API は今回のリリース条件に含めない。
 
 [基準値と計測方法](baseline-0.8.0.md)に従い、小・中・大規模のモデル、複数部品、接触、MPC、連番結果を同じ条件で比較する。時間に固定の合否閾値を置く前に実行ごとのばらつきと測定コストを調べる。
+
+## 開発中とリリース前の検証
+
+PowerShell でリポジトリ直下から [check-development.ps1](../scripts/check-development.ps1) を実行する。
+FrontISTR のソースが隣の FrontISTR フォルダー以外にある場合は -FrontISTR で指定する。
+fistr1 と同じ MPI 実装のランチャーを選ぶ。実行ファイルは環境変数 FRONTISTR_EXECUTABLE、
+FRONTISTR_PARTITIONER、FRONTISTR_MPI_LAUNCHER でも指定できる。
+
+```powershell
+# 例として Windows の MS-MPI 版を使用
+$check = @{
+    Solver = "$HOME\FrontISTR\bin\fistr1.exe"
+    Launcher = "$env:ProgramFiles\Microsoft MPI\Bin\mpiexec.exe"
+    Offline = $true
+}
+.\scripts\check-development.ps1 @check
+```
+
+- RESTART 変更時は上のコマンドで公式 I361、ri_solid、contact_restart_fric と熱伝導の4件を Direct・MPI 2ランクで比較する。Cargo のワークスペース設定を共用し、テスト実行ファイル名の手入力を省く。
+- 統合時は同じコマンドに `-Full` を追加する。差分、CNT 登録、mdBook、ワークスペーステスト、上記4件を順に確認する。UI の変更時は代表例を実ウィンドウでも確認する。摩擦接触の前半は時刻1で終了し、後半の Results は Step 3・4 の2フレーム、最終時刻2となる。
+- 配布候補ではクリーンな作業ツリーで `-Package` を指定する。Full の検証後に既存の check-release.ps1 を呼ぶため、別途 Full を繰り返す必要はない。依存の取得が必要な場合は Offline を外す。公開処理は含まない。
+- 変更箇所に固有の試験、性能比較、Windows・Linux の配布物確認は別途行う。通常テストで ignore された全件が実行されるわけではない。

@@ -98,6 +98,6 @@ fn cnt_categories_are_disjoint_and_unknown_cards_are_blocked() {
         );
     }
     assert!(cnt_parameters("WRITE").unwrap().contains("UTABLE"));
-    assert!(cnt_parameters("SECTION").is_err());
+    assert!(cnt_parameters("SECTION").is_ok());
     assert!(cnt_parameters("UNKNOWN_TEST_CARD").is_err());
 }

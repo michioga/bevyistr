@@ -798,6 +798,24 @@ fn validate_analysis_setup(
         }
     }
 
+    let mut integration_keys = std::collections::HashSet::new();
+    for &(number, code, _) in &setup.solver.solid_integration {
+        if model.meshes.len() != 1
+            || !matches!(code, 361 | 362)
+            || number == 0
+            || !setup
+                .sections
+                .get(number as usize - 1)
+                .is_some_and(|s| s.kind == SectionKind::Solid)
+            || !integration_keys.insert((number, code))
+        {
+            report.error(
+                "SECTION",
+                "FORM361/362 requires a unique solid SECNUM on one mesh",
+            );
+        }
+    }
+
     for (index, section) in setup.sections.iter().enumerate() {
         let location = format!("Section[{}] {}", index + 1, section.name);
         let Some(mesh) = model.meshes.get(section.mesh_index) else {

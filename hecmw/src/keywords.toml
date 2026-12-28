@@ -35,7 +35,7 @@ INCLUDE = "External mesh includes cannot be regenerated"
 "DLOAD" = ["GRPID"]
 "DYNAMIC" = ["TYPE"]
 "EIGEN" = []
-"ELASTIC" = ["TYPE"]
+"ELASTIC" = ["TYPE", "CAUCHY"]
 "END" = []
 "FIXTEMP" = ["AMP"]
 "FLUID" = ["TYPE", "DEPENDENCIES"]
@@ -57,7 +57,8 @@ INCLUDE = "External mesh includes cannot be regenerated"
 "NGRP" = ["NGRP"]
 "PLASTIC" = ["YIELD", "HARDEN", "DEPENDENCIES"]
 "SOLUTION" = ["TYPE", "NONLINEAR"]
-"SOLVER" = ["METHOD", "PRECOND", "ITERLOG", "TIMELOG", "SCALING", "DUMPTYPE", "DUMPEXIT", "LOGLEVEL", "ESTCOND", "RECOMPUTE_RESIDUAL", "METHOD2", "CONTACT_ELIM"]
+"SECTION" = ["SECNUM", "FORM361", "FORM362"]
+"SOLVER" = ["NSET", "METHOD", "PRECOND", "ITERLOG", "TIMELOG", "SCALING", "DUMPTYPE", "DUMPEXIT", "LOGLEVEL", "ESTCOND", "RECOMPUTE_RESIDUAL", "METHOD2", "CONTACT_ELIM"]
 "STATIC" = []
 "STEP" = ["TYPE", "INC_TYPE", "SUBSTEPS", "MAXITER", "CONVERG"]
 "VELOCITY" = ["TYPE", "GRPID"]
@@ -75,7 +76,6 @@ EIGENREAD = "Requires paired modal frequency response"
 FLOAD = "Requires paired modal frequency response"
 
 [cnt.blocked]
-SECTION = "CNT section formulation/orientation is not preserved by the editor"
 MPC = "CNT MPC constraints cannot be regenerated"
 NONLINEAR_SOLVER = "Nonlinear solver controls cannot be regenerated"
 ELEMOPT = "Element options cannot be regenerated"

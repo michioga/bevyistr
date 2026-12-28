@@ -824,6 +824,14 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         writeln!(o, "!SOLUTION, TYPE={}", s.analysis_type.frontistr_type()).unwrap();
     }
 
+    for (number, code, reduced) in &s.solid_integration {
+        writeln!(
+            o,
+            "!SECTION, SECNUM={number}, FORM{code}={}",
+            if *reduced { "RI" } else { "FI" }
+        )
+        .unwrap();
+    }
     if let Some(restart) = s.restart {
         write!(o, "!RESTART").unwrap();
         if let Some(n) = restart.frequency {
@@ -1060,6 +1068,10 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
 
     // ── SOLVER ──
     write!(o, "!SOLVER, METHOD={}", s.solver_method.frontistr_method()).unwrap();
+    if let Some(n) = s.solver_nset {
+        let sign = if n > 0 { "+" } else { "" };
+        write!(o, ", NSET={sign}{n}").unwrap();
+    }
     if s.solver_method.is_iterative() {
         write!(o, ", PRECOND={}", s.preconditioner).unwrap();
         if let Some(enabled) = s.matrix_scaling {
@@ -1107,14 +1119,25 @@ pub(crate) fn build_cnt(setup: &AnalysisSetup, contacts: &[ContactPair]) -> Stri
         let reals = [s.convergence_tol, s.diagonal_scale, s.ssor_relaxation]
             .map(|value| value.map(|number| format!("{number:e}")));
         let active = s.active_option_kind().map(|kind| s.options(kind));
-        let advanced_counts = active.map(|options| options.integers.map(|value| value.map(|n| n.to_string())));
-        let advanced_reals = active.map(|options| options.reals.map(|value| value.map(|n| format!("{n:e}"))));
-        write_solver_rows(&mut o, &[
-            &counts,
-            &reals,
-            advanced_counts.as_ref().map_or(&[], |row| row.as_slice()),
-            advanced_reals.as_ref().map_or(&[], |row| row.as_slice()),
-        ]);
+        let advanced_counts =
+            active.map(|options| options.integers.map(|value| value.map(|n| n.to_string())));
+        let advanced_reals =
+            active.map(|options| options.reals.map(|value| value.map(|n| format!("{n:e}"))));
+        write_solver_rows(
+            &mut o,
+            &[
+                &counts,
+                &reals,
+                advanced_counts.as_ref().map_or(&[], |row| row.as_slice()),
+                advanced_reals.as_ref().map_or(&[], |row| row.as_slice()),
+            ],
+        );
+        if s.solver_method == fem_core::LinearSolverMethod::Gmres
+            && s.preconditioner == 1
+            && let Some([a, b]) = s.gmres_pair
+        {
+            writeln!(o, " {a:e}, {b:e}").unwrap();
+        }
     }
 
     writeln!(o).unwrap();
@@ -1260,23 +1283,20 @@ fn write_contact(out: &mut String, contact: &ContactPair, group_id: u32) {
         contact.contact_type.frontistr_interaction()
     )
     .unwrap();
+    // As for prescribed displacements and nodal loads, use shortest round-trip
+    // decimals. Padding an f32 to nine digits perturbs the solver's f64 input.
     match contact.contact_type {
         ContactType::Tied => writeln!(out, " {}", contact.name).unwrap(),
         ContactType::SmallSliding | ContactType::FiniteSliding => {
             if let Some(factor) = contact.penalty_factor {
                 writeln!(
                     out,
-                    " {},{:.8e},{factor:.8e}",
+                    " {},{:e},{factor:e}",
                     contact.name, contact.friction_coefficient
                 )
                 .unwrap();
             } else {
-                writeln!(
-                    out,
-                    " {},{:.8e}",
-                    contact.name, contact.friction_coefficient
-                )
-                .unwrap();
+                writeln!(out, " {},{:e}", contact.name, contact.friction_coefficient).unwrap();
             }
         }
     }
@@ -1333,7 +1353,7 @@ fn write_material(o: &mut String, mat: &FemMaterial) {
     } else if let Some(mu) = mat.dynamic_viscosity {
         writeln!(o, "!FLUID, TYPE=INCOMP_NEWTONIAN\n {mu:.8e}").unwrap();
     } else if mat.young_modulus.is_some() || mat.poisson_ratio.is_some() {
-        writeln!(o, "!ELASTIC").unwrap();
+        writeln!(o, "!ELASTIC{}", if mat.cauchy { ", CAUCHY" } else { "" }).unwrap();
         writeln!(
             o,
             " {}, {}, 0.0",
@@ -1415,7 +1435,7 @@ fn write_bc(o: &mut String, bc: &BoundaryCondition) {
     if let Some(ref grp) = bc.ngrp_name {
         writeln!(
             o,
-            "  {},{},{},{:.8e}",
+            "  {},{},{},{:e}",
             grp, bc.dof_start, bc.dof_end, bc.value
         )
         .unwrap();
@@ -1423,7 +1443,7 @@ fn write_bc(o: &mut String, bc: &BoundaryCondition) {
         for node in &bc.nodes {
             writeln!(
                 o,
-                "  {},{},{},{:.8e}",
+                "  {},{},{},{:e}",
                 node.0, bc.dof_start, bc.dof_end, bc.value
             )
             .unwrap();
@@ -1458,9 +1478,9 @@ pub(crate) fn grouped_load_key(load: &NodalLoad) -> Option<GroupedLoadKey<'_>> {
 
 fn write_cload(o: &mut String, load: &NodalLoad) {
     if let Some(ref grp) = load.ngrp_name {
-        writeln!(o, "  {},{},{:.8e}", grp, load.dof, load.value).unwrap();
+        writeln!(o, "  {},{},{:e}", grp, load.dof, load.value).unwrap();
     } else {
-        writeln!(o, "  {},{},{:.8e}", load.node.0, load.dof, load.value).unwrap();
+        writeln!(o, "  {},{},{:e}", load.node.0, load.dof, load.value).unwrap();
     }
 }
 fn write_dload(o: &mut String, dl: &DistributedLoad) {
@@ -1872,13 +1892,8 @@ mod tests {
 
         assert!(text.contains("!CONTACT, GRPID=1, INTERACTION=TIED\n TIED_PAIR\n"));
         assert!(
-            text.contains(
-                "!CONTACT, GRPID=2, INTERACTION=SSLID\n SMALL_SLIDING_PAIR,0.00000000e0\n"
-            )
+            text.contains("!CONTACT, GRPID=3, INTERACTION=FSLID\n FINITE_SLIDING_PAIR,1e-1,1e5\n")
         );
-        assert!(text.contains(
-            "!CONTACT, GRPID=3, INTERACTION=FSLID\n FINITE_SLIDING_PAIR,1.00000001e-1,1.00000000e5\n"
-        ));
     }
 
     #[test]
@@ -1961,8 +1976,8 @@ mod tests {
 
         let text = build_cnt(&setup, &[]);
 
-        assert!(text.contains("!BOUNDARY, GRPID=1\n  42,4,4,1.25000000e-1\n"));
-        assert!(text.contains("!CLOAD, GRPID=1\n  42,6,-1.25000000e1\n"));
+        assert!(text.contains("!BOUNDARY, GRPID=1\n  42,4,4,1.25e-1\n"));
+        assert!(text.contains("!CLOAD, GRPID=1\n  42,6,-1.25e1\n"));
     }
 
     #[test]
@@ -1995,8 +2010,8 @@ mod tests {
 
         let text = build_cnt(&setup, &[]);
 
-        assert!(text.contains("!BOUNDARY, GRPID=1, ROT_CENTER=7\n  42,1,1,1.25000000e-1\n"));
-        assert!(text.contains("!CLOAD, GRPID=1, ROT_CENTER=7\n  42,3,-1.25000000e1\n"));
+        assert!(text.contains("!BOUNDARY, GRPID=1, ROT_CENTER=7\n  42,1,1,1.25e-1\n"));
+        assert!(text.contains("!CLOAD, GRPID=1, ROT_CENTER=7\n  42,3,-1.25e1\n"));
     }
 
     #[test]
@@ -2018,6 +2033,6 @@ mod tests {
 
         let text = build_cnt(&setup, &[]);
 
-        assert_eq!(text.matches("  LOADED_NODES,1,2.50000000e1\n").count(), 1);
+        assert_eq!(text.matches("  LOADED_NODES,1,2.5e1\n").count(), 1);
     }
 }

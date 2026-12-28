@@ -6,7 +6,19 @@ use std::str::FromStr;
 pub(super) fn read(rows: &[&str], solver: &mut SolverSettings) -> Result<(), &'static str> {
     let options = solver.active_option_kind();
     let max_rows = options.map_or(2, |kind| 3 + usize::from(kind.columns().1 > 0));
-    if rows.len() > max_rows {
+    solver.gmres_pair = None;
+    if rows.len() == 3
+        && solver.solver_method == LinearSolverMethod::Gmres
+        && solver.preconditioner == 1
+    {
+        let pair: [Option<f64>; 2] = read_option_row(rows[2], 2, "Invalid GMRES option")?;
+        match pair {
+            [Some(a), Some(b)] if a.is_finite() && b.is_finite() => {
+                solver.gmres_pair = Some([a, b])
+            }
+            _ => return Err("Expected two GMRES values"),
+        }
+    } else if rows.len() > max_rows {
         return Err("Additional SOLVER data rows cannot be preserved");
     }
     let row = |index: usize| rows.get(index).copied().unwrap_or_default();
@@ -75,6 +87,14 @@ pub(super) fn read_advanced_header(
             .map(|value| value.parse::<i32>().ok().and_then(|n| u32::try_from(n).ok()).ok_or(error))
             .transpose()
     };
+    solver.solver_nset = read("NSET")
+        .map(|v| {
+            v.parse::<i8>()
+                .ok()
+                .filter(|n| (-1..=1).contains(n))
+                .ok_or("NSET must be -1, 0 or +1")
+        })
+        .transpose()?;
     let log = parse_count("LOGLEVEL", "LOGLEVEL must be a nonnegative integer")?;
     let estimate = parse_count("ESTCOND", "ESTCOND must be a nonnegative integer")?;
     let recompute = read("RECOMPUTE_RESIDUAL")

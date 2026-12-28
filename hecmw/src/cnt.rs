@@ -546,6 +546,26 @@ struct KeywordHeader {
     params: HashMap<String, String>,
 }
 
+fn solid_integration(h: &KeywordHeader) -> Result<(u32, u16, bool), &'static str> {
+    let section = h
+        .params
+        .get("SECNUM")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .ok_or("Expected a positive SECNUM")?;
+    let (code, form) = match (h.params.get("FORM361"), h.params.get("FORM362")) {
+        (Some(v), None) => (361, v),
+        (None, Some(v)) => (362, v),
+        _ => return Err("Expected one FORM361 or FORM362"),
+    };
+    let reduced = match form.to_ascii_uppercase().as_str() {
+        "FI" => false,
+        "RI" => true,
+        _ => return Err("Only FI and RI integration are supported"),
+    };
+    Ok((section, code, reduced))
+}
+
 fn parse_restart(h: &KeywordHeader) -> Result<fem_core::RestartControl, &'static str> {
     let number = |key| h.params.get(key).map(|v| v.parse::<i32>())
         .transpose().map_err(|_| "RESTART expects integer FREQUENCY and VERSION");
@@ -1050,8 +1070,11 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                         continue;
                     }
 
-                    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+                    let mut parts: Vec<&str> = line.split(',').map(str::trim).collect();
 
+                    if parts.len() == 3 {
+                        parts.push("0");
+                    }
                     if parts.len() < 4 {
                         continue;
                     }
@@ -1376,6 +1399,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                         }
                         i += 1;
                     } else if sub_trimmed.starts_with("!ELASTIC") {
+                        material.cauchy = parse_keyword_header(sub_trimmed)
+                            .params
+                            .contains_key("CAUCHY");
                         i += 1;
                         skip_comment_lines(&lines, &mut i);
                         if let Some(line) = lines.get(i).map(|l| strip_comment(l)) {
@@ -1406,9 +1432,14 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
             "SECTION" => {
                 // The analysis-control `!SECTION` card configures element
                 // formulation/orientation and does not assign EGRP or
-                // MATERIAL. Parse only the legacy mesh-style form that some
-                // existing projects place in `.cnt` for compatibility.
+                // MATERIAL. Keep it separate from legacy mesh-style assignments.
                 if !header.params.contains_key("EGRP") && !header.params.contains_key("MATERIAL") {
+                    if let Ok(form) = solid_integration(&header) {
+                        data.solver
+                            .get_or_insert_with(SolverSettings::default)
+                            .solid_integration
+                            .push(form);
+                    }
                     i += 1;
                     continue;
                 }
@@ -1594,7 +1625,7 @@ mod tests {
         parse_cnt(input, &mesh, 0).merge_into(&mut setup);
 
         let output = crate::cnt_writer::build_cnt(&setup, &[]);
-        assert_eq!(output.matches("FIX,1,3.00000000e0").count(), 2);
+        assert_eq!(output.matches("FIX,1,3e0").count(), 2);
         assert_eq!(parse_cnt(&output, &mesh, 0).nodal_loads, setup.nodal_loads);
     }
 
@@ -1662,6 +1693,7 @@ mod tests {
         );
 
         assert!(data.sections.is_empty());
+        assert!(!data.import_issues.is_empty());
     }
 
     #[test]

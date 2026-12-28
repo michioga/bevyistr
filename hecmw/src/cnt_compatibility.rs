@@ -80,7 +80,10 @@ pub(super) fn audit(
         let repeated_step = name == "STEP" && std::mem::replace(&mut step_seen, true);
         let reason = if matches!(
             name,
-            "WRITE" | "RESTART"
+            "WRITE"
+                | "RESTART"
+                | "SECTION"
+                | "ELASTIC"
                 | "HEAT"
                 | "TIME_POINTS"
                 | "FIXTEMP"
@@ -431,7 +434,9 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         }
         "SOLVER" => check_solver(h, body, data),
         "STEP" => check_step(h, body, data),
-        "STATIC" if body.len() != 1 || !numbers(body[0], &[1.0, 1.0]) => {
+        "SECTION" if !body.is_empty() => Some("Unexpected SECTION data"),
+        "SECTION" => super::solid_integration(h).err(),
+        "STATIC" if !body.is_empty() && (body.len() != 1 || !numbers(body[0], &[1.0, 1.0])) => {
             Some("Static increment/time settings are not preserved (writer uses 1, 1)")
         }
         "EIGEN" => {
@@ -471,7 +476,10 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         "BOUNDARY" | "CLOAD"
             if body.is_empty()
                 || body.iter().any(|row| {
-                    let fields: Vec<_> = row.split(',').map(str::trim).collect();
+                    let mut fields: Vec<_> = row.split(',').map(str::trim).collect();
+                    if name == "BOUNDARY" && fields.len() == 3 {
+                        fields.push("0");
+                    }
                     let expected = if name == "BOUNDARY" { 4 } else { 3 };
                     fields.len() != expected
                         || fields[0].is_empty()
@@ -601,6 +609,7 @@ fn check_card(h: &KeywordHeader, body: &[&str], data: &CntData, material: bool) 
         "HYPERELASTIC" => super::parse_hyperelastic(h, body).err(),
         "VISCOELASTIC" | "CREEP" => super::parse_time_law(h, body).err(),
         "PLASTIC" => super::parse_plastic(h, body).err(),
+        "ELASTIC" if h.params.contains_key("CAUCHY") && (h.params.len()!=1 || !h.params["CAUCHY"].is_empty()) => Some("Expected ELASTIC, CAUCHY"),
         "ELASTIC" | "DENSITY" | "ITEM=1" | "ITEM=2" => {
             let elastic = matches!(name, "ELASTIC" | "ITEM=1");
             let values: Option<Vec<f32>> = body.first().and_then(|row| {

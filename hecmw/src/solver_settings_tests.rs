@@ -512,3 +512,30 @@ fn time_dependent_materials_block_invalid_or_unrepresentable_cards() {
         );
     }
 }
+
+#[test]
+fn structural_restart_options_and_fixed_boundary() {
+    let data = parsed(concat!(
+        "!SOLUTION, TYPE=NLSTATIC\n!STATIC\n!RESTART,FREQUENCY=5,VERSION=7\n",
+        "!SECTION,SECNUM=1,FORM361=RI\n!SECTION,SECNUM=2,FORM362=FI\n",
+        "!BOUNDARY\n1,1,3\n!SOLVER,METHOD=GMRES,PRECOND=1,NSET=0\n",
+        "5000,1\n1e-6,1,0\n0.1,0.1\n!END\n"
+    ));
+    assert!(data.import_issues.is_empty(), "{:?}", data.import_issues);
+    assert_eq!(data.boundary_conditions[0].value, 0.0);
+    let solver = data.solver.unwrap();
+    assert_eq!(solver.solid_integration, [(1, 361, true), (2, 362, false)]);
+    assert_eq!(solver.solver_nset, Some(0));
+    assert_eq!(solver.gmres_pair, Some([0.1, 0.1]));
+    for card in [
+        "!SECTION,SECNUM=0,FORM361=RI",
+        "!SECTION,SECNUM=1,FORM362=UNKNOWN",
+        "!SECTION,SECNUM=1,FORM362=FI\n1",
+        "!BOUNDARY\n1,1",
+        "!CLOAD\n1,1",
+        "!SOLVER,METHOD=GMRES,NSET=5\n5000,1\n1e-6,1,0",
+    ] {
+        let data = parsed(&format!("!SOLUTION,TYPE=NLSTATIC\n{card}\n!END\n"));
+        assert!(!data.import_issues.is_empty(), "{card}");
+    }
+}

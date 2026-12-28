@@ -389,6 +389,7 @@ pub struct FixedTemperature {
 /// Material properties from the FrontISTR material cards.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FemMaterial {
+    pub cauchy: bool,
     pub thermal: Option<ThermalProperties>,
     /// Constant isotropic thermal expansion per unit temperature.
     pub expansion: Option<f64>,
@@ -773,6 +774,11 @@ impl ContactAlgorithm {
 /// `!SOLVER` / `!EIGEN` keywords in the `.cnt` file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolverSettings {
+    /// Section number, hexahedral element code and reduced/full integration.
+    pub solid_integration: Vec<(u32, u16, bool)>,
+    pub solver_nset: Option<i8>,
+    /// Retain the optional GMRES pair even on PRECOND=1 where it is inactive.
+    pub gmres_pair: Option<[f64; 2]>,
     pub restart: Option<RestartControl>,
     pub frequency: Option<FrequencyResponse>,
     pub heat: crate::HeatControl,
@@ -852,6 +858,9 @@ impl Default for SolverSettings {
             heat: Default::default(),
             heat_timepoints: Vec::new(),
             reference_temperature: None,
+            solid_integration: Vec::new(),
+            solver_nset: None,
+            gmres_pair: None,
             restart: None,
             temperature_result: None,
             applied_temperatures: Vec::new(),

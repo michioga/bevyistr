@@ -26,6 +26,16 @@ pub(crate) fn validate(setup: &AnalysisSetup) -> Result<(), &'static str> {
             );
         }
     }
+    if setup.solver.analysis_type == AnalysisType::NlStatic
+        && setup
+            .solver
+            .solid_integration
+            .iter()
+            .any(|&(_, _, reduced)| reduced)
+        && control.version.is_some_and(|v| v < 7)
+    {
+        return Err("Reduced integration requires RESTART VERSION=7 or later");
+    }
     let files = &setup.frontistr_control.restart_files;
     if files.iter().filter(|f| f.io != RestartIo::In).count() != 1 {
         return Err("Set one DAT RESTART output (OUT or INOUT)");
@@ -61,7 +71,7 @@ fn record(input: &mut impl Read) -> io::Result<usize> {
 
 fn scalar<const N: usize>(input: &mut fs::File) -> io::Result<[u8; N]> {
     if record(input)? != N {
-        return Err(Error::other("Unexpected heat restart record size"));
+        return Err(Error::other("Unexpected restart record size"));
     }
     let mut bytes = [0; N];
     input.read_exact(&mut bytes)?;
@@ -89,6 +99,46 @@ fn heat_state(path: &Path) -> io::Result<(i32, i32, f64, usize)> {
         return Err(Error::other("Incomplete or invalid heat restart file"));
     }
     Ok((interval, step, time, bytes / 8))
+}
+
+// FrontISTR fstr_Restart.f90 stores the format version from v7 onward.
+// Earlier files have no version tag, so only check the available fields.
+fn static_stamp(
+    mut file: fs::File,
+    version: Option<i32>,
+) -> io::Result<([i32; 4], Option<[f64; 3]>)> {
+    let bytes = record(&mut file)?;
+    if !matches!(bytes, 12 | 16) {
+        return Err(Error::other("Invalid NLSTATIC restart header"));
+    }
+    let mut ids = [0; 4];
+    for id in &mut ids[..bytes / 4] {
+        let mut buf = [0; 4];
+        file.read_exact(&mut buf)?;
+        *id = i32::from_ne_bytes(buf);
+    }
+    if ids[0] < 1
+        || ids[1] < 1
+        || ids[2] < 1
+        || (bytes == 16 && ids[3] < 7)
+        || version.is_some_and(|v| if bytes == 16 { v != ids[3] } else { v >= 7 })
+    {
+        return Err(Error::other(
+            "Invalid NLSTATIC restart step or VERSION mismatch",
+        ));
+    }
+    let times = if bytes == 16 || version.is_some_and(|v| v >= 5) {
+        let data = scalar::<24>(&mut file)?;
+        let times =
+            std::array::from_fn(|i| f64::from_ne_bytes(data[i * 8..i * 8 + 8].try_into().unwrap()));
+        if !times.iter().all(|v| v.is_finite()) {
+            return Err(Error::other("Non-finite NLSTATIC restart time"));
+        }
+        Some(times)
+    } else {
+        None
+    };
+    Ok((ids, times))
 }
 
 fn parents(root: &Path, relative: &Path) -> io::Result<()> {
@@ -190,6 +240,7 @@ pub(crate) fn stage(
         return Err(Error::other("More restart files than solver ranks"));
     }
     let mut stamp = None;
+    let mut structural = None;
     for rank in 0..ranks {
         let relative = state_path(input, limit, rank, ranks);
         let path = source.join(&relative);
@@ -239,11 +290,24 @@ pub(crate) fn stage(
             }
             stamp = Some((interval, step, time));
         } else {
+            if setup.solver.analysis_type == AnalysisType::NlStatic {
+                let current = static_stamp(fs::File::open(&check)?, control.version)?;
+                if structural
+                    .replace(current)
+                    .is_some_and(|other| other != current)
+                {
+                    return Err(Error::other(
+                        "NLSTATIC restart ranks have different steps, versions or times",
+                    ));
+                }
+            }
             // Structural state has variable-length records. Check framing without
             // interpreting or converting solver-specific material history.
             let mut file = io::BufReader::new(fs::File::open(&check)?);
             let mut left = file.get_ref().metadata()?.len();
+            let mut records = 0;
             while left > 0 {
+                records += 1;
                 let bytes = record(&mut file)? as u64;
                 left = left
                     .checked_sub(size_of::<usize>() as u64)
@@ -252,6 +316,9 @@ pub(crate) fn stage(
                 if io::copy(&mut (&mut file).take(bytes), &mut io::sink())? != bytes {
                     return Err(Error::other("Incomplete restart input"));
                 }
+            }
+            if structural.is_some() && records < 5 {
+                return Err(Error::other("Incomplete NLSTATIC restart state"));
             }
         }
     }
@@ -285,4 +352,33 @@ pub fn verify_heat_partitions(dir: &Path, prefix: &str, ranks: u16) -> Result<()
         Ok(())
     };
     check().map_err(|e| format!("RESTART: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, Write};
+
+    #[test]
+    fn static_restart_checks_version_and_times() {
+        let header = |time: f64| {
+            let mut f = tempfile::tempfile().unwrap();
+            f.write_all(&16usize.to_ne_bytes()).unwrap();
+            for n in [1_i32, 5, 5, 7] {
+                f.write_all(&n.to_ne_bytes()).unwrap();
+            }
+            f.write_all(&24usize.to_ne_bytes()).unwrap();
+            for t in [time, 0.1, 0.0] {
+                f.write_all(&t.to_ne_bytes()).unwrap();
+            }
+            f.rewind().unwrap();
+            f
+        };
+        assert!(static_stamp(header(0.5), Some(6)).is_err());
+        assert!(static_stamp(header(f64::NAN), None).is_err());
+        assert_eq!(
+            static_stamp(header(0.5), Some(7)).unwrap(),
+            ([1, 5, 5, 7], Some([0.5, 0.1, 0.0]))
+        );
+    }
 }
