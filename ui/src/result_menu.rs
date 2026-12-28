@@ -42,6 +42,8 @@ struct Choice {
 struct DeformationButton;
 #[derive(Component, FromTemplate)]
 struct DeformationLabel;
+#[derive(Component, FromTemplate)]
+struct ResultBcLabel;
 #[derive(Component)]
 pub(crate) struct DeformationScaleSection;
 
@@ -59,6 +61,33 @@ mod tests {
         ));
         crate::widget_test_input::enable_menu_widgets(&mut app);
         app
+    }
+
+    #[test]
+    fn result_bc_button_changes_the_label_and_only_result_visibility() {
+        let mut app = menu_app();
+        app.init_resource::<visualization::BoundaryVisualSettings>()
+            .init_resource::<InputFocus>()
+            .init_resource::<FemResultSet>()
+            .init_resource::<VisualizationSettings>()
+            .init_resource::<crate::results_ui::PlaybackState>()
+            .insert_resource(SidebarPage::Results)
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn(Node::default()).with_children(spawn);
+            })
+            .add_systems(Update, sync_result_bc);
+        app.update();
+        let label = app.world_mut().query_filtered::<Entity, With<ResultBcLabel>>()
+            .single(app.world()).unwrap();
+        let button = app.world().get::<ChildOf>(label).unwrap().parent();
+        for enabled in [false, true] {
+            crate::widget_test_input::click(app.world_mut(), button);
+            app.update();
+            let state = app.world().resource::<visualization::BoundaryVisualSettings>();
+            assert_eq!(state.show_result_bc, enabled);
+            assert!(state.show_constraints);
+            assert!(app.world().get::<Text>(label).unwrap().0.ends_with(if enabled { "ON" } else { "OFF" }));
+        }
     }
 
     #[test]
@@ -486,6 +515,26 @@ pub(crate) fn spawn(parent: &mut ChildSpawnerCommands) {
         .spawn_scene(bsn! {
             InteractionButton
             ~{WidgetButton}
+            Node {
+                width: percent(100),
+                min_height: px(28),
+                padding: UiRect::all(px(5)),
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(px(4)),
+            }
+            BackgroundColor(Color::srgb(0.14, 0.30, 0.37))
+            on(toggle_result_bc)
+            Children [
+                @button_text_scene("BC (constraints + loads): ON", 11.0, Color::WHITE)
+                ResultBcLabel
+            ]
+        })
+        .insert(ChildOf(panel));
+    parent
+        .commands()
+        .spawn_scene(bsn! {
+            InteractionButton
+            ~{WidgetButton}
             DeformationButton
             Node {
                 width: percent(100),
@@ -699,6 +748,28 @@ fn choose_field(
         select(&choice.name, &mut results, &mut settings);
     }
 }
+fn toggle_result_bc(_: On<Activate>, mut settings: ResMut<visualization::BoundaryVisualSettings>) {
+    settings.show_result_bc = !settings.show_result_bc;
+}
+fn sync_result_bc(
+    settings: Option<Res<visualization::BoundaryVisualSettings>>,
+    mut labels: Query<&mut Text, With<ResultBcLabel>>,
+) {
+    let Some(settings) = settings else {
+        return;
+    };
+    let label = if settings.show_result_bc {
+        "BC (constraints + loads): ON"
+    } else {
+        "BC (constraints + loads): OFF"
+    };
+    for mut text in &mut labels {
+        if text.0 != label {
+            text.0 = label.into();
+        }
+    }
+}
+
 fn toggle_deformation(
     _: On<Activate>,
     results: Res<FemResultSet>,
@@ -723,6 +794,7 @@ fn displacement_available(results: &FemResultSet, contour: &ContourSettings) -> 
 }
 
 pub(crate) fn register(app: &mut App) {
+    app.add_systems(Update, sync_result_bc);
     app.add_systems(
         Update,
         sync.after(crate::results_ui::apply_slider_to_results).in_set(crate::popup_trigger::MenuSync),

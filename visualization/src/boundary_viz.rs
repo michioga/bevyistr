@@ -7,7 +7,6 @@
 //! numbers until you can see where they land on the model.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::shape::{Cone, Cylinder};
 use bevy::mesh::{Mesh3d, PrimitiveTopology};
 use bevy::pbr::MeshMaterial3d;
 use bevy::prelude::*;
@@ -66,6 +65,7 @@ pub struct BoundaryLoadPreviewVisual;
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct BoundaryVisualSettings {
     pub show_constraints: bool,
+    pub show_result_bc: bool,
     pub show_loads: bool,
 }
 
@@ -73,6 +73,7 @@ impl Default for BoundaryVisualSettings {
     fn default() -> Self {
         Self {
             show_constraints: true,
+            show_result_bc: true,
             show_loads: true,
         }
     }
@@ -199,6 +200,29 @@ fn append_load_preview_arrow(
     size: f32,
     sides: usize,
 ) {
+    let length = size * 2.4;
+    append_arrow(
+        positions,
+        normals,
+        target - direction.normalize_or_zero() * length,
+        direction,
+        length,
+        size * 0.12,
+        size * 0.32,
+        sides,
+    );
+}
+
+fn append_arrow(
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+    shaft_start: Vec3,
+    direction: Vec3,
+    length: f32,
+    shaft_radius: f32,
+    head_radius: f32,
+    sides: usize,
+) {
     let Some(direction) = direction.try_normalize() else {
         return;
     };
@@ -209,12 +233,8 @@ fn append_load_preview_arrow(
     };
     let tangent = direction.cross(helper).normalize();
     let bitangent = direction.cross(tangent).normalize();
-    let length = size * 2.4;
-    let head_length = length * 0.35;
-    let shaft_start = target - direction * length;
-    let head_base = target - direction * head_length;
-    let shaft_radius = size * 0.12;
-    let head_radius = size * 0.32;
+    let target = shaft_start + direction * length;
+    let head_base = target - direction * (length * 0.35);
 
     for side in 0..sides {
         let angle0 = std::f32::consts::TAU * side as f32 / sides as f32;
@@ -327,6 +347,49 @@ fn append_oriented_cone(
     }
 }
 
+#[derive(Component)]
+pub(crate) struct ConstraintSymbol;
+
+#[derive(Default)]
+pub(crate) struct SymbolCache {
+    contour: Option<crate::ContourSettings>,
+    size: Option<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct Deformation<'a> {
+    results: &'a fem_core::FemResultSet,
+    contour: &'a crate::ContourSettings,
+}
+
+fn anchor(
+    mesh: &fem_core::FemMesh,
+    part: usize,
+    id: fem_core::NodeId,
+    deformation: Option<Deformation<'_>>,
+) -> Option<Vec3> {
+    let position = mesh.node_position(id)?;
+    let Some(Deformation { results, contour }) = deformation else {
+        return Some(position);
+    };
+    if !contour.show_deformation {
+        return Some(position);
+    }
+    let Some(&index) = mesh.topology.node_indices.get(&id) else {
+        return Some(position);
+    };
+    let displacement = results.by_mesh.get(part)
+        .and_then(|steps| steps.get(contour.step_index))
+        .and_then(|step| step.field_by_name(&contour.displacement_field))
+        .filter(|field| matches!(field, fem_core::ResultField::NodeVector {values,..} if values.len()==mesh.nodes.len()));
+    Some(crate::result_probe::deformed_position(
+        position,
+        index,
+        displacement,
+        contour.deformation_scale,
+    ))
+}
+
 /// (Re)spawns constraint cones and load arrows whenever [`AnalysisSetup`]
 /// or [`BoundaryVisualSettings`] changes.
 ///
@@ -336,7 +399,7 @@ fn append_oriented_cone(
 /// loaded once per session and the set count is small (tens to low
 /// hundreds), so a full rebuild is cheap and far simpler than incremental
 /// updates.
-pub fn spawn_boundary_visuals(
+pub(crate) fn spawn_boundary_visuals(
     mut commands: Commands,
     model: Option<Res<FemModel>>,
     setup: Option<Res<AnalysisSetup>>,
@@ -344,14 +407,49 @@ pub fn spawn_boundary_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     existing: Query<Entity, With<BoundaryVisual>>,
+    view: Option<Res<crate::VisualizationSettings>>,
+    results: Option<Res<fem_core::FemResultSet>>,
+    geometry: Option<Res<fem_core::ResultGeometry>>,
+    mut cache: Local<SymbolCache>,
 ) {
-    let setup_changed = setup.as_ref().is_some_and(|s| s.is_changed());
-    let settings_changed = settings.is_changed();
-
-    if !setup_changed && !settings_changed {
+    let model_changed = model.as_ref().is_some_and(|m| m.is_changed());
+    if model_changed {
+        cache.size = None;
+    }
+    let rebuild =
+        model_changed || setup.as_ref().is_some_and(|s| s.is_changed()) || settings.is_changed();
+    let contour = view.as_ref().and_then(|v| v.contour.as_ref()).filter(|_| {
+        geometry
+            .as_ref()
+            .is_none_or(|g| g.visible && g.model.is_none())
+    });
+    let visible = if contour.is_some() {
+        settings.show_result_bc
+    } else {
+        settings.show_constraints
+    };
+    let loads_visible = if contour.is_some() {
+        visible
+    } else {
+        settings.show_loads
+    };
+    let changed = cache.contour.as_ref() != contour;
+    let switched = cache.contour.is_some() != contour.is_some();
+    if changed {
+        cache.contour = contour.cloned();
+    }
+    if !rebuild
+        && !switched
+        && !(visible
+            && (changed
+                || contour.is_some_and(|c| c.show_deformation)
+                    && results.as_ref().is_some_and(|r| r.is_changed())))
+    {
         return;
     }
-
+    let deformation = contour
+        .zip(results.as_deref())
+        .map(|(contour, results)| Deformation { contour, results });
     for entity in &existing {
         commands.entity(entity).despawn();
     }
@@ -367,38 +465,23 @@ pub fn spawn_boundary_visuals(
         return;
     }
 
-    let symbol_size = boundary_symbol_size(model);
+    let symbol_size = *cache
+        .size
+        .get_or_insert_with(|| boundary_symbol_size(model));
 
-    let constraint_material = materials.add(StandardMaterial {
-        base_color: CONSTRAINT_COLOR,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    let rotation_constraint_material = materials.add(StandardMaterial {
-        base_color: ROTATION_CONSTRAINT_COLOR,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    let load_material = materials.add(StandardMaterial {
-        base_color: LOAD_COLOR,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    let pressure_material = materials.add(StandardMaterial {
-        base_color: PRESSURE_COLOR,
-        unlit: true,
-        ..default()
-    });
-    let gravity_material = materials.add(StandardMaterial {
-        base_color: GRAVITY_COLOR,
-        unlit: true,
-        ..default()
-    });
-
-    if settings.show_constraints {
+    if visible && !setup.boundary_conditions.is_empty() {
+        let constraint_material = materials.add(StandardMaterial {
+            base_color: CONSTRAINT_COLOR,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        });
+        let rotation_constraint_material = materials.add(StandardMaterial {
+            base_color: ROTATION_CONSTRAINT_COLOR,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        });
         spawn_constraint_symbols(
             &mut commands,
             &mut meshes,
@@ -407,10 +490,28 @@ pub fn spawn_boundary_visuals(
             symbol_size,
             constraint_material,
             rotation_constraint_material,
+            deformation,
         );
     }
 
-    if settings.show_loads {
+    if loads_visible {
+        let load_material = materials.add(StandardMaterial {
+            base_color: LOAD_COLOR,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        });
+        let pressure_material = materials.add(StandardMaterial {
+            base_color: PRESSURE_COLOR,
+            unlit: true,
+            ..default()
+        });
+        let gravity_material = materials.add(StandardMaterial {
+            base_color: GRAVITY_COLOR,
+            unlit: true,
+            ..default()
+        });
+
         spawn_load_arrows(
             &mut commands,
             &mut meshes,
@@ -418,6 +519,7 @@ pub fn spawn_boundary_visuals(
             setup,
             symbol_size,
             load_material,
+            deformation,
         );
         spawn_dload_arrows(
             &mut commands,
@@ -427,6 +529,7 @@ pub fn spawn_boundary_visuals(
             symbol_size,
             pressure_material,
             gravity_material,
+            deformation,
         );
     }
 }
@@ -441,22 +544,25 @@ fn spawn_constraint_symbols(
     size: f32,
     translation_material: Handle<StandardMaterial>,
     rotation_material: Handle<StandardMaterial>,
+    deformation: Option<Deformation<'_>>,
 ) {
-    if let Some(mesh) = build_constraint_mesh(model, setup, size) {
+    if let Some(mesh) = build_constraint_mesh(model, setup, size, deformation) {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(translation_material),
             Transform::default(),
             BoundaryVisual,
+            ConstraintSymbol,
             Name::new("Translational constraint symbols"),
         ));
     }
-    if let Some(mesh) = build_rotation_constraint_mesh(model, setup, size) {
+    if let Some(mesh) = build_rotation_constraint_mesh(model, setup, size, deformation) {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(rotation_material),
             Transform::default(),
             BoundaryVisual,
+            ConstraintSymbol,
             Name::new("Rotational constraint symbols"),
         ));
     }
@@ -468,7 +574,12 @@ fn spawn_constraint_symbols(
 /// one Bevy entity per node and constrained axis made opening `conrod` create
 /// more than 21,000 entities just for the red cones. One triangle mesh keeps
 /// the same complete visual coverage while reducing that to a single entity.
-fn build_constraint_mesh(model: &FemModel, setup: &AnalysisSetup, size: f32) -> Option<Mesh> {
+fn build_constraint_mesh(
+    model: &FemModel,
+    setup: &AnalysisSetup,
+    size: f32,
+    deformation: Option<Deformation<'_>>,
+) -> Option<Mesh> {
     const CONE_SIDES: usize = 6;
 
     let estimated_symbols: usize = setup
@@ -496,7 +607,7 @@ fn build_constraint_mesh(model: &FemModel, setup: &AnalysisSetup, size: f32) -> 
         };
 
         for &node_id in &bc.nodes {
-            let Some(position) = mesh.node_position(node_id) else {
+            let Some(position) = anchor(mesh, bc.mesh_index, node_id, deformation) else {
                 continue;
             };
 
@@ -534,6 +645,7 @@ fn build_rotation_constraint_mesh(
     model: &FemModel,
     setup: &AnalysisSetup,
     size: f32,
+    deformation: Option<Deformation<'_>>,
 ) -> Option<Mesh> {
     const RING_SEGMENTS: usize = 12;
     let estimated_symbols: usize = setup
@@ -560,7 +672,7 @@ fn build_rotation_constraint_mesh(
             let Some(position) = model
                 .meshes
                 .get(center.mesh_index)
-                .and_then(|mesh| mesh.node_position(center_node))
+                .and_then(|mesh| anchor(mesh, center.mesh_index, center_node, deformation))
             else {
                 continue;
             };
@@ -584,7 +696,7 @@ fn build_rotation_constraint_mesh(
             continue;
         };
         for &node_id in &bc.nodes {
-            let Some(position) = mesh.node_position(node_id) else {
+            let Some(position) = anchor(mesh, bc.mesh_index, node_id, deformation) else {
                 continue;
             };
             for (dof, axis) in [(4u8, Vec3::X), (5, Vec3::Y), (6, Vec3::Z)] {
@@ -721,6 +833,54 @@ fn boundary_symbol_size(model: &FemModel) -> f32 {
         .max(1.0e-3)
 }
 
+// One mesh per load kind so playback does not create two entities and
+// two mesh assets per loaded node on every frame.
+#[derive(Default)]
+struct Arrows {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+}
+
+impl Arrows {
+    fn push(&mut self, origin: Vec3, direction: Vec3, length: f32, radius: f32) {
+        append_arrow(
+            &mut self.positions,
+            &mut self.normals,
+            origin,
+            direction,
+            length,
+            radius * 0.6,
+            radius,
+            6,
+        );
+    }
+
+    fn spawn(
+        self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        material: Handle<StandardMaterial>,
+        name: &'static str,
+    ) {
+        if self.positions.is_empty() {
+            return;
+        }
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material),
+            Transform::default(),
+            BoundaryVisual,
+            Name::new(name),
+        ));
+    }
+}
+
 /// One arrow (cylinder shaft + cone head) per nodal load, scaled by its
 /// magnitude relative to the largest load in the set so the visualization
 /// communicates *relative* load intensity at a glance.
@@ -731,6 +891,7 @@ fn spawn_load_arrows(
     setup: &AnalysisSetup,
     base_size: f32,
     material: Handle<StandardMaterial>,
+    deformation: Option<Deformation<'_>>,
 ) {
     let max_magnitude = setup
         .nodal_loads
@@ -740,6 +901,7 @@ fn spawn_load_arrows(
         .fold(0.0f32, f32::max)
         .max(1.0e-9);
 
+    let mut arrows = Arrows::default();
     for load in &setup.nodal_loads {
         if load.rotation_center.is_some() {
             continue;
@@ -747,7 +909,7 @@ fn spawn_load_arrows(
         let Some(mesh) = model.meshes.get(load.mesh_index) else {
             continue;
         };
-        let Some(position) = mesh.node_position(load.node) else {
+        let Some(position) = anchor(mesh, load.mesh_index, load.node, deformation) else {
             continue;
         };
 
@@ -764,52 +926,19 @@ fn spawn_load_arrows(
         // and a dominant load doesn't dwarf the model.
         let length = base_size * (1.0 + 2.0 * (load.value.abs() / max_magnitude));
 
-        let shaft_len = length * 0.7;
-        let head_len = length * 0.3;
-        let radius = base_size * 0.12;
-
-        let rotation = Quat::from_rotation_arc(Vec3::Y, direction);
-
-        // Shaft: cylinder from the node outward.
-        let shaft_mesh = meshes.add(Cylinder {
-            radius: radius * 0.6,
-            half_height: shaft_len * 0.5,
-        });
-        let shaft_center = position + direction * (shaft_len * 0.5);
-
-        commands.spawn((
-            Mesh3d(shaft_mesh),
-            MeshMaterial3d(material.clone()),
-            Transform {
-                translation: shaft_center,
-                rotation,
-                ..default()
-            },
-            BoundaryVisual,
-            Name::new(format!("Load shaft {} @ node {}", load.name, load.node.0)),
-        ));
-
-        // Head: cone at the tip, pointing in the load direction.
-        let head_mesh = meshes.add(Cone {
-            radius,
-            height: head_len,
-        });
-        let head_center = position + direction * (shaft_len + head_len * 0.5);
-
-        commands.spawn((
-            Mesh3d(head_mesh),
-            MeshMaterial3d(material.clone()),
-            Transform {
-                translation: head_center,
-                rotation,
-                ..default()
-            },
-            BoundaryVisual,
-            Name::new(format!("Load head {} @ node {}", load.name, load.node.0)),
-        ));
+        arrows.push(position, direction, length, base_size * 0.12);
     }
 
-    spawn_nodal_moment_arcs(commands, meshes, model, setup, base_size, material);
+    arrows.spawn(commands, meshes, material.clone(), "Nodal forces");
+    spawn_nodal_moment_arcs(
+        commands,
+        meshes,
+        model,
+        setup,
+        base_size,
+        material,
+        deformation,
+    );
 }
 
 /// Draws `Mx/My/Mz` as combined curved arrows. Force and moment magnitudes
@@ -821,6 +950,7 @@ fn spawn_nodal_moment_arcs(
     setup: &AnalysisSetup,
     base_size: f32,
     material: Handle<StandardMaterial>,
+    deformation: Option<Deformation<'_>>,
 ) {
     const MAX_MOMENT_GLYPHS: usize = 2_000;
     let moments: Vec<_> = setup
@@ -857,7 +987,7 @@ fn spawn_nodal_moment_arcs(
             let Some(position) = model
                 .meshes
                 .get(center.mesh_index)
-                .and_then(|mesh| mesh.node_position(center_node))
+                .and_then(|mesh| anchor(mesh, center.mesh_index, center_node, deformation))
             else {
                 continue;
             };
@@ -872,7 +1002,7 @@ fn spawn_nodal_moment_arcs(
             let Some(mesh) = model.meshes.get(load.mesh_index) else {
                 continue;
             };
-            let Some(position) = mesh.node_position(load.node) else {
+            let Some(position) = anchor(mesh, load.mesh_index, load.node, deformation) else {
                 continue;
             };
             let axis = match load.dof {
@@ -931,6 +1061,7 @@ fn spawn_dload_arrows(
     base_size: f32,
     pressure_material: Handle<StandardMaterial>,
     gravity_material: Handle<StandardMaterial>,
+    deformation: Option<Deformation<'_>>,
 ) {
     let max_magnitude = setup
         .distributed_loads
@@ -943,17 +1074,17 @@ fn spawn_dload_arrows(
     // won't have distributed loads on every mesh in an assembly).
     let mut face_lookup: std::collections::HashMap<
         usize,
-        std::collections::HashMap<fem_core::ElementFaceRef, fem_core::FaceGeometry>,
+        std::collections::HashMap<fem_core::ElementFaceRef, &fem_core::FemFace>,
     > = std::collections::HashMap::new();
 
+    let mut pressure = Arrows::default();
+    let mut gravity = Arrows::default();
     for dl in &setup.distributed_loads {
         let Some(mesh) = model.meshes.get(dl.mesh_index) else {
             continue;
         };
 
         let length = base_size * (1.0 + 2.0 * (dl.value.abs() / max_magnitude));
-        let shaft_len = length * 0.7;
-        let head_len = length * 0.3;
         let radius = base_size * 0.10;
 
         match (dl.kind, &dl.target) {
@@ -967,61 +1098,27 @@ fn spawn_dload_arrows(
                         .iter()
                         .filter_map(|face| {
                             let face_ref = face.element_face_ref()?;
-                            let geom = mesh.face_geometry(face)?;
-                            Some((face_ref, geom))
+                            Some((face_ref, face))
                         })
                         .collect()
                 });
 
                 for face_ref in faces {
-                    let Some(geom) = lookup.get(face_ref) else {
+                    let Some(face) = lookup.get(face_ref) else {
                         continue;
                     };
-
-                    let direction = -geom.normal * dl.value.signum();
-                    let rotation = Quat::from_rotation_arc(Vec3::Y, direction);
-
-                    let shaft_mesh = meshes.add(Cylinder {
-                        radius: radius * 0.6,
-                        half_height: shaft_len * 0.5,
-                    });
-                    let shaft_center = geom.centroid + direction * (shaft_len * 0.5);
-
-                    commands.spawn((
-                        Mesh3d(shaft_mesh),
-                        MeshMaterial3d(pressure_material.clone()),
-                        Transform {
-                            translation: shaft_center,
-                            rotation,
-                            ..default()
-                        },
-                        BoundaryVisual,
-                        Name::new(format!(
-                            "DLoad shaft {} @ elem {}",
-                            dl.name, face_ref.element.0
-                        )),
-                    ));
-
-                    let head_mesh = meshes.add(Cone {
-                        radius,
-                        height: head_len,
-                    });
-                    let head_center = geom.centroid + direction * (shaft_len + head_len * 0.5);
-
-                    commands.spawn((
-                        Mesh3d(head_mesh),
-                        MeshMaterial3d(pressure_material.clone()),
-                        Transform {
-                            translation: head_center,
-                            rotation,
-                            ..default()
-                        },
-                        BoundaryVisual,
-                        Name::new(format!(
-                            "DLoad head {} @ elem {}",
-                            dl.name, face_ref.element.0
-                        )),
-                    ));
+                    let Some(geom) = mesh.face_geometry(face) else {
+                        continue;
+                    };
+                    // Move the application point only. A display exaggeration
+                    // must not redefine the original load direction.
+                    let centroid = face
+                        .nodes
+                        .iter()
+                        .filter_map(|&id| anchor(mesh, dl.mesh_index, id, deformation))
+                        .sum::<Vec3>()
+                        / face.nodes.len() as f32;
+                    pressure.push(centroid, -geom.normal * dl.value.signum(), length, radius);
                 }
             }
             (fem_core::DistributedLoadKind::Gravity, target) => {
@@ -1039,8 +1136,8 @@ fn spawn_dload_arrows(
                     if !elements.contains(&element.id) {
                         continue;
                     }
-                    if let Some(positions) = mesh.node_positions(&element.nodes) {
-                        for p in positions {
+                    for &id in &element.nodes {
+                        if let Some(p) = anchor(mesh, dl.mesh_index, id, deformation) {
                             centroid += p;
                             count += 1;
                         }
@@ -1058,39 +1155,7 @@ fn spawn_dload_arrows(
                     .map(|direction| direction.normalize())
                     .unwrap_or(Vec3::NEG_Y)
                     * dl.value.signum();
-                let rotation = Quat::from_rotation_arc(Vec3::Y, direction);
-
-                let shaft_mesh = meshes.add(Cylinder {
-                    radius: radius * 0.6,
-                    half_height: shaft_len * 0.5,
-                });
-                commands.spawn((
-                    Mesh3d(shaft_mesh),
-                    MeshMaterial3d(gravity_material.clone()),
-                    Transform {
-                        translation: centroid + direction * (shaft_len * 0.5),
-                        rotation,
-                        ..default()
-                    },
-                    BoundaryVisual,
-                    Name::new(format!("DLoad(gravity) shaft {}", dl.name)),
-                ));
-
-                let head_mesh = meshes.add(Cone {
-                    radius,
-                    height: head_len,
-                });
-                commands.spawn((
-                    Mesh3d(head_mesh),
-                    MeshMaterial3d(gravity_material.clone()),
-                    Transform {
-                        translation: centroid + direction * (shaft_len + head_len * 0.5),
-                        rotation,
-                        ..default()
-                    },
-                    BoundaryVisual,
-                    Name::new(format!("DLoad(gravity) head {}", dl.name)),
-                ));
+                gravity.push(centroid, direction, length, radius);
             }
             // A pressure load stored with `DistributedLoadTarget::Elements`
             // (no face info — e.g. hand-built from a bare element group
@@ -1102,12 +1167,224 @@ fn spawn_dload_arrows(
             ) => {}
         }
     }
+    pressure.spawn(commands, meshes, pressure_material, "Pressure loads");
+    gravity.spawn(commands, meshes, gravity_material, "Gravity loads");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use fem_core::{BoundaryCondition, FemMesh, FemNode, NodeId, RotationCenter};
+
+    #[test]
+    #[ignore = "requires tutorial 01_elastic_hinge with hinge.res.0.1"]
+    fn hinge_rendered_forces_follow_deform_scale() {
+        let root = std::path::PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap())
+            .join("01_elastic_hinge");
+        let mesh = hecmw::load_mesh_file(root.join("hinge.msh")).unwrap();
+        let ids = mesh.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+        let step = hecmw::load_result_file(root.join("hinge.res.0.1"), &ids).unwrap();
+        let Some(fem_core::ResultField::NodeVector { values, .. }) =
+            step.field_by_name("Displacement")
+        else {
+            panic!("Missing displacement")
+        };
+        let data = hecmw::load_cnt_file(root.join("hinge.cnt"), &mesh, 0).unwrap();
+        assert_eq!(data.nodal_loads.len(), 408);
+        assert!(
+            data.nodal_loads
+                .iter()
+                .any(|load| values[mesh.topology.node_indices[&load.node]].length() > 0.001)
+        );
+        let mut setup = AnalysisSetup::default();
+        data.merge_into(&mut setup);
+        check_rendered_forces(mesh, setup, step);
+    }
+
+    #[test]
+    fn rendered_force_moves_even_without_constraints() {
+        let mesh = FemMesh::new(vec![FemNode::new(NodeId(42), Vec3::Y)], vec![]);
+        let mut setup = AnalysisSetup::default();
+        setup.add_load(0, &[NodeId(42)], 1, 1.0);
+        let step = fem_core::StepResult {
+            fields: vec![fem_core::ResultField::NodeVector {
+                name: "Displacement".into(),
+                values: vec![Vec3::Z],
+                min_mag: 1.,
+                max_mag: 1.,
+            }],
+            ..default()
+        };
+        check_rendered_forces(mesh, setup, step);
+    }
+
+    fn check_rendered_forces(mesh: FemMesh, setup: AnalysisSetup, step: fem_core::StepResult) {
+        use bevy::mesh::VertexAttributeValues;
+        let Some(fem_core::ResultField::NodeVector { values, .. }) =
+            step.field_by_name("Displacement")
+        else {
+            panic!("Missing displacement")
+        };
+        let expected = setup
+            .nodal_loads
+            .iter()
+            .map(|load| {
+                let index = mesh.topology.node_indices[&load.node];
+                (mesh.nodes[index].position, values[index])
+            })
+            .collect::<Vec<_>>();
+        assert!(!expected.is_empty());
+        let mut model = FemModel::default();
+        model.meshes.push(mesh);
+        let mut app = App::new();
+        app.insert_resource(model)
+            .insert_resource(setup)
+            .insert_resource(fem_core::FemResultSet {
+                by_mesh: vec![vec![step]],
+                ..default()
+            })
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<BoundaryVisualSettings>()
+            .init_resource::<crate::VisualizationSettings>()
+            .add_systems(Update, spawn_boundary_visuals);
+        for scale in [0., 1., 20., 100., 1.] {
+            app.world_mut()
+                .resource_mut::<crate::VisualizationSettings>()
+                .contour = Some(crate::ContourSettings {
+                mesh_index: 0,
+                step_index: 0,
+                field_name: "Displacement".into(),
+                show_deformation: true,
+                displacement_field: "Displacement".into(),
+                deformation_scale: scale,
+            });
+            app.update();
+            let world = app.world_mut();
+            let (_, handle) = world
+                .query::<(&Name, &Mesh3d)>()
+                .iter(world)
+                .find(|(name, _)| name.as_str() == "Nodal forces")
+                .unwrap();
+            let arrows = world.resource::<Assets<Mesh>>().get(&handle.0).unwrap();
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                arrows.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("No positions")
+            };
+            assert_eq!(vertices.len(), expected.len() * 54);
+            let mut max_error = 0.0_f32;
+            for (arrow, &(p, u)) in vertices.chunks_exact(54).zip(&expected) {
+                // Opposite shaft vertices give the rendered base centre.
+                let base = (Vec3::from(arrow[0]) + Vec3::from(arrow[27])) * 0.5;
+                max_error = max_error.max(base.distance(p + u * scale));
+            }
+            println!(
+                "scale={scale} arrows={} max_error={max_error}",
+                expected.len()
+            );
+            assert!(max_error < 1e-5);
+        }
+        app.world_mut()
+            .resource_mut::<BoundaryVisualSettings>()
+            .show_result_bc = false;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.query::<&BoundaryVisual>().iter(world).count(), 0);
+    }
+
+    #[test]
+    fn anchors_follow_frame_and_scale_without_modifying_nodes() {
+        let mesh = FemMesh::new(vec![FemNode::new(NodeId(42), Vec3::Y)], vec![]);
+        let frame = |offset| fem_core::StepResult {
+            fields: vec![fem_core::ResultField::NodeVector {
+                name: "U".into(),
+                values: vec![offset],
+                min_mag: 1.,
+                max_mag: 1.,
+            }],
+            ..default()
+        };
+        let results = fem_core::FemResultSet {
+            by_mesh: vec![vec![], vec![frame(Vec3::X), frame(Vec3::Z)]],
+            ..default()
+        };
+        let point = |step_index, deformation_scale, show_deformation| {
+            let contour = crate::ContourSettings {
+                mesh_index: 1,
+                step_index,
+                field_name: "stress".into(),
+                show_deformation,
+                displacement_field: "U".into(),
+                deformation_scale,
+            };
+            anchor(
+                &mesh,
+                1,
+                NodeId(42),
+                Some(Deformation {
+                    results: &results,
+                    contour: &contour,
+                }),
+            )
+            .unwrap()
+        };
+        assert_eq!(point(0, 2., true), Vec3::Y + 2. * Vec3::X);
+        assert_eq!(point(1, 3., true), Vec3::Y + 3. * Vec3::Z);
+        assert_eq!(point(1, 0., true), Vec3::Y);
+        assert_eq!(point(1, 3., false), Vec3::Y);
+        assert_eq!(point(2, 3., true), Vec3::Y);
+        assert_eq!(mesh.nodes[0].position, Vec3::Y);
+    }
+
+    #[test]
+    fn result_constraints_toggle_independently_and_restore_setup_visibility() {
+        let mut app = App::new();
+        let mut setup = AnalysisSetup::default();
+        setup.boundary_conditions.push(BoundaryCondition {
+            group_id: 1,
+            name: "FIX".into(),
+            mesh_index: 0,
+            nodes: vec![NodeId(1)],
+            ngrp_name: None,
+            amplitude: None,
+            rotation_center: None,
+            dof_start: 1,
+            dof_end: 3,
+            value: 0.0,
+        });
+        app.insert_resource(FemModel::demo_hex8())
+            .insert_resource(setup)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<BoundaryVisualSettings>()
+            .init_resource::<crate::VisualizationSettings>()
+            .add_systems(Update, spawn_boundary_visuals);
+        let count = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            world.query::<&ConstraintSymbol>().iter(world).count()
+        };
+        app.world_mut()
+            .resource_mut::<crate::VisualizationSettings>()
+            .contour = Some(crate::ContourSettings {
+            mesh_index: 0,
+            step_index: 0,
+            field_name: "S".into(),
+            show_deformation: false,
+            displacement_field: "U".into(),
+            deformation_scale: 1.,
+        });
+        assert_eq!(count(&mut app), 1);
+        app.world_mut()
+            .resource_mut::<BoundaryVisualSettings>()
+            .show_result_bc = false;
+        assert_eq!(count(&mut app), 0);
+        app.world_mut()
+            .resource_mut::<crate::VisualizationSettings>()
+            .contour = None;
+        assert_eq!(count(&mut app), 1);
+    }
 
     #[test]
     fn constraint_markers_are_combined_into_one_mesh() {
@@ -1133,7 +1410,7 @@ mod tests {
             value: 0.0,
         });
 
-        let mesh = build_constraint_mesh(&model, &setup, 0.1).unwrap();
+        let mesh = build_constraint_mesh(&model, &setup, 0.1, None).unwrap();
 
         // 2 nodes * 3 axes * 6 cone sides * (side + base) * 3 vertices.
         assert_eq!(mesh.count_vertices(), 2 * 3 * 6 * 2 * 3);
@@ -1193,7 +1470,7 @@ mod tests {
             value: 0.0,
         });
 
-        let mesh = build_rotation_constraint_mesh(&model, &setup, 1.0).unwrap();
+        let mesh = build_rotation_constraint_mesh(&model, &setup, 1.0, None).unwrap();
 
         // 3 axes * 12 ring segments * 2 triangles * 3 vertices.
         assert_eq!(mesh.count_vertices(), 3 * 12 * 2 * 3);
@@ -1224,10 +1501,10 @@ mod tests {
             value: 0.25,
         });
 
-        let mesh = build_rotation_constraint_mesh(&model, &setup, 1.0).unwrap();
+        let mesh = build_rotation_constraint_mesh(&model, &setup, 1.0, None).unwrap();
 
         assert_eq!(mesh.count_vertices(), 12 * 2 * 3);
-        assert!(build_constraint_mesh(&model, &setup, 1.0).is_none());
+        assert!(build_constraint_mesh(&model, &setup, 1.0, None).is_none());
     }
 
     #[test]

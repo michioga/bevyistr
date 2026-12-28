@@ -5,8 +5,8 @@ mod step_mesh;
 
 pub use import::StartupInput;
 pub(crate) use import::{
-    OpenSetupButton, apply_pending_cnt_system, mesh_load_system, open_project_button_system,
-    open_setup_button_system, queue_startup_input,
+    OpenSetupButton, mesh_load_system, open_project_button_system, open_setup_button_system,
+    queue_startup_input,
 };
 #[cfg(test)]
 pub(crate) use import::{apply_mesh, merge_mesh_contact_pairs, queue_project_input};
@@ -23,9 +23,10 @@ use crate::{
 use bevy::{prelude::*, scene::Scene};
 use camera::OrbitCamera;
 use fem_core::{FemModel, FemModelVersion, MeshLoadRequest, MeshLoadStatus};
+pub(crate) use import::CancelLoadButton;
 use import::OpenProjectButton;
 use std::path::{Path, PathBuf};
-use step_mesh::{is_step, spawn_step_mesh_ui};
+use step_mesh::spawn_step_mesh_ui;
 use visualization::VisualizationSettings;
 
 const PANEL_BORDER: Color = Color::srgba(0.34, 0.40, 0.44, 0.72);
@@ -178,8 +179,6 @@ fn pick_mesh_file(title: &str) -> Option<PathBuf> {
 
 pub(crate) fn open_mesh_button_system(
     mut request: ResMut<MeshLoadRequest>,
-    mut status: ResMut<MeshLoadStatus>,
-    mut run_state: ResMut<FrontistrRunState>,
     mut buttons: Query<
         (
             Ref<ButtonInteraction>,
@@ -192,10 +191,6 @@ pub(crate) fn open_mesh_button_system(
     for (interaction, mut background, mut border) in &mut buttons {
         if *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
             if let Some(path) = pick_mesh_file("Open Model") {
-                if !is_step(&path) {
-                    run_state.clear_export_target();
-                    status.loading(path.clone());
-                }
                 request.request(path);
             }
         }
@@ -214,7 +209,6 @@ pub(crate) fn open_mesh_button_system(
 /// Adds a mesh as a new part instead of replacing the current model.
 pub(crate) fn add_mesh_button_system(
     mut request: ResMut<MeshLoadRequest>,
-    mut status: ResMut<MeshLoadStatus>,
     mut buttons: Query<
         (
             Ref<ButtonInteraction>,
@@ -227,9 +221,6 @@ pub(crate) fn add_mesh_button_system(
     for (interaction, mut background, mut border) in &mut buttons {
         if *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
             if let Some(path) = pick_mesh_file("Add Part") {
-                if !is_step(&path) {
-                    status.loading(path.clone());
-                }
                 request.request_import(path);
             }
         }

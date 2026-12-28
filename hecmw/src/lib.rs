@@ -21,7 +21,7 @@ mod vtk_partitions;
 mod msh_compatibility;
 mod staged_inputs;
 
-pub use cnt::{CntData, CntError, load_cnt_file};
+pub use cnt::{CntData, CntError, load_cnt_file, load_cnt_file_cancellable};
 pub use cnt_writer::{write_cnt_file, write_cnt_file_with_contacts};
 pub use ctrl_reader::{HecmwCtrlContent, load_hecmw_ctrl, resolve_paths};
 pub use ctrl_writer::{HecmwCtrlParams, write_hecmw_ctrl, write_parallel_hecmw_ctrl};
@@ -190,9 +190,19 @@ pub struct HecmwMeshProject {
 
 /// Loads editable mesh data and reports imported settings that block export.
 pub fn load_mesh_project(path: impl AsRef<Path>) -> Result<HecmwMeshProject, HecmwLoadError> {
+    load_mesh_project_cancellable(path, &|| false)
+}
+
+pub fn load_mesh_project_cancellable(
+    path: impl AsRef<Path>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<HecmwMeshProject, HecmwLoadError> {
     let path = path.as_ref();
     let source = fs::read_to_string(path)?;
-    let mesh = parse_mesh_str(&source).map_err(HecmwLoadError::from)?;
+    let mesh = parse_mesh_with_cancel(&source, cancelled)?;
+    if cancelled() {
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+    }
     let (mut materials, mut sections) = parse_msh_setup(&source, 0);
     let (import_issues, fluid_placeholders, amplitudes, mut thermal) =
         msh_compatibility::audit(&source, path, &mesh, &sections);
@@ -749,10 +759,20 @@ fn keyword_assignment_value(line: &str) -> Option<&str> {
 }
 
 pub fn parse_mesh_str(source: &str) -> Result<FemMesh, HecmwParseError> {
+    parse_mesh_with_cancel(source, &|| false)
+}
+
+fn parse_mesh_with_cancel(
+    source: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<FemMesh, HecmwParseError> {
     let mut mesh = FemMesh::default();
     let mut section = Section::Ignore;
 
     for (line_index, raw_line) in source.lines().enumerate() {
+        if line_index % 1024 == 0 && cancelled() {
+            return Err(HecmwParseError::new(line_index + 1, "Load cancelled"));
+        }
         let line_number = line_index + 1;
         let line = raw_line.trim();
 
@@ -827,7 +847,9 @@ pub fn parse_mesh_str(source: &str) -> Result<FemMesh, HecmwParseError> {
         let mut seen = std::collections::HashSet::new();
         set.elements.retain(|id| seen.insert(*id));
     }
-    mesh.rebuild_topology_cache();
+    mesh.topology =
+        fem_core::TopologyCache::build_cancellable(&mesh.nodes, &mesh.elements, cancelled)
+            .ok_or_else(|| HecmwParseError::new(0, "Load cancelled"))?;
 
     Ok(mesh)
 }

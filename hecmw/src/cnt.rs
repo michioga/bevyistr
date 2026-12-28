@@ -512,9 +512,21 @@ pub fn load_cnt_file(
     mesh: &FemMesh,
     mesh_index: usize,
 ) -> Result<CntData, CntError> {
+    load_cnt_file_cancellable(path, mesh, mesh_index, &|| false)
+}
+
+pub fn load_cnt_file_cancellable(
+    path: impl AsRef<Path>,
+    mesh: &FemMesh,
+    mesh_index: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<CntData, CntError> {
     let text = std::fs::read_to_string(path.as_ref())?;
 
-    let mut data = parse_cnt(&text, mesh, mesh_index);
+    let mut data = parse_cnt_inner(&text, mesh, mesh_index, cancelled);
+    if cancelled() {
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+    }
     if data.solver.as_ref().is_some_and(|s| s.frequency.is_some()) {
         if let Err(reason) = frequency::attach_eigen(path.as_ref(), mesh, mesh_index, &mut data) {
             data.import_issues.push(fem_core::SetupImportIssue {
@@ -713,6 +725,15 @@ fn parse_initial_velocity(
 }
 
 fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
+    parse_cnt_inner(text, mesh, mesh_index, &|| false)
+}
+
+fn parse_cnt_inner(
+    text: &str,
+    mesh: &FemMesh,
+    mesh_index: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> CntData {
     let mut ngroups: HashMap<String, Vec<NodeId>> = HashMap::new();
     let mut data = CntData::default();
     let mut nonlinear_steps = Vec::new();
@@ -724,6 +745,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
     // file, so later passes can resolve names defined either here or in
     // the mesh file.
     while i < lines.len() {
+        if cancelled() {
+            return data;
+        }
         let trimmed = lines[i].trim();
 
         if trimmed.to_ascii_uppercase().starts_with("!NGROUP")
@@ -736,6 +760,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
             let mut nodes = Vec::new();
 
             while i < lines.len() && !is_keyword(lines[i]) {
+                if cancelled() {
+                    return data;
+                }
                 let line = strip_comment(lines[i]);
 
                 nodes.extend(
@@ -759,6 +786,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
     let mut i = 0;
 
     while i < lines.len() {
+        if cancelled() {
+            return data;
+        }
         let trimmed = lines[i].trim();
 
         if !trimmed.starts_with('!') {
@@ -814,6 +844,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 };
                 i += 1;
                 while i < lines.len() {
+                    if cancelled() {
+                        return data;
+                    }
                     let line = lines[i].trim();
                     if line.starts_with('!') && !line.starts_with("!!") {
                         break;
@@ -1030,6 +1063,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                     .unwrap_or(1);
 
                 while i < lines.len() && !is_keyword(lines[i]) {
+                    if cancelled() {
+                        return data;
+                    }
                     let line = strip_comment(lines[i]);
                     i += 1;
                     if line.is_empty() {
@@ -1063,6 +1099,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
 
                 while i < lines.len() && !is_keyword(lines[i]) {
+                    if cancelled() {
+                        return data;
+                    }
                     let line = strip_comment(lines[i]);
                     i += 1;
 
@@ -1123,6 +1162,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
 
                 while i < lines.len() && !is_keyword(lines[i]) {
+                    if cancelled() {
+                        return data;
+                    }
                     let line = strip_comment(lines[i]);
                     i += 1;
 
@@ -1172,6 +1214,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 i += 1;
 
                 while i < lines.len() && !is_keyword(lines[i]) {
+                    if cancelled() {
+                        return data;
+                    }
                     let line = strip_comment(lines[i]);
                     i += 1;
 
@@ -1292,6 +1337,9 @@ fn parse_cnt(text: &str, mesh: &FemMesh, mesh_index: usize) -> CntData {
                 // Sub-blocks: !ITEM=1 (Young's modulus, Poisson ratio),
                 // !ITEM=2 (density), !ITEM=3 (thermal expansion — ignored).
                 while i < lines.len() {
+                    if cancelled() {
+                        return data;
+                    }
                     let sub_line = lines[i].trim().to_ascii_uppercase();
                     let sub_trimmed = sub_line.as_str();
 

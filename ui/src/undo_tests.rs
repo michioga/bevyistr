@@ -1,7 +1,7 @@
 //! History boundaries exercised through the same load and keyboard systems as the UI.
 use super::{UndoInProgress, UndoStack, push_undo_before_setup_change, undo_redo_system};
 use crate::{
-    project_io::{CameraFitRequest, apply_pending_cnt_system, mesh_load_system},
+    project_io::{CameraFitRequest, mesh_load_system},
     step_import::StepImport,
 };
 use bevy::prelude::*;
@@ -116,9 +116,7 @@ fn edited_model() -> App {
         .init_resource::<PendingCntLoad>()
         .add_systems(
             Update,
-            (mesh_load_system, apply_pending_cnt_system)
-                .chain()
-                .before(push_undo_before_setup_change),
+            mesh_load_system.before(push_undo_before_setup_change),
         );
     app.update();
     for node in [0, 1] {
@@ -147,7 +145,7 @@ fn replacing_mesh_starts_a_fresh_history_even_when_node_ids_overlap() {
     app.world_mut()
         .resource_mut::<MeshLoadRequest>()
         .request(path);
-    app.update();
+    wait_load(&mut app);
     assert_eq!(app.world().resource::<FemModelVersion>().value, 1);
     for key in [KeyCode::KeyZ, KeyCode::KeyY] {
         shortcut(&mut app, key);
@@ -196,7 +194,7 @@ fn project_cnt_is_part_of_the_new_history_baseline() {
     app.world_mut()
         .resource_mut::<PendingCntLoad>()
         .request(cnt, 0, 0);
-    app.update();
+    wait_load(&mut app);
     let stack = app.world().resource::<UndoStack>();
     assert!(stack.undo.is_empty() && stack.redo.is_empty());
     assert_eq!(
@@ -228,7 +226,7 @@ fn failed_mesh_load_preserves_undo_and_redo() {
     app.world_mut()
         .resource_mut::<MeshLoadRequest>()
         .request(dir.path().join("missing.msh"));
-    app.update();
+    wait_load(&mut app);
     assert!(app.world().resource::<MeshLoadStatus>().error.is_some());
     assert_eq!(app.world().resource::<FemModelVersion>().value, 0);
     for (key, count) in [(KeyCode::KeyY, 2), (KeyCode::KeyZ, 1), (KeyCode::KeyZ, 0)] {
@@ -479,5 +477,213 @@ fn prescribed_values_reuse_nodes_and_keep_last_twenty_edits() {
             app.world().resource::<AnalysisSetup>().boundary_conditions[0].value,
             i as f32
         );
+    }
+}
+
+#[test]
+#[ignore = "Requires FrontISTR tutorial/18_cavity_flow"]
+fn large_project_load_latency() {
+    use std::time::{Duration, Instant};
+    let root = std::path::PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap())
+        .join("18_cavity_flow");
+    let mut app = edited_model();
+    app.world_mut()
+        .resource_mut::<MeshLoadRequest>()
+        .request(root.join("cavityflow.msh"));
+    app.world_mut()
+        .resource_mut::<PendingCntLoad>()
+        .request(root.join("cavityflow.cnt"), 0, 0);
+    let start = Instant::now();
+    let mut longest = Duration::ZERO;
+    let mut updates = 0;
+    loop {
+        let frame = Instant::now();
+        app.update();
+        longest = longest.max(frame.elapsed());
+        updates += 1;
+        let status = app.world().resource::<MeshLoadStatus>();
+        assert!(status.error.is_none(), "{status:?}");
+        if app.world().resource::<FemModelVersion>().value != 0 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(90));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let elapsed = start.elapsed();
+    let mesh = &app.world().resource::<FemModel>().meshes[0];
+    assert_eq!((mesh.nodes.len(), mesh.elements.len()), (29791, 162000));
+    let setup = app.world().resource::<AnalysisSetup>();
+    assert_eq!(setup.boundary_conditions.len(), 3);
+    println!(
+        "elapsed_ms={:.2} longest_update_ms={:.2} updates={updates} faces={} nodes={}",
+        elapsed.as_secs_f64() * 1000.,
+        longest.as_secs_f64() * 1000.,
+        mesh.cached_boundary_faces().len(),
+        setup
+            .boundary_conditions
+            .iter()
+            .map(|bc| bc.nodes.len())
+            .sum::<usize>()
+    );
+}
+
+fn wait_load(app: &mut App) {
+    let start = std::time::Instant::now();
+    loop {
+        app.update();
+        if app.world().resource::<FemModelVersion>().value > 0
+            || app.world().resource::<MeshLoadStatus>().error.is_some()
+        {
+            return;
+        }
+        assert!(start.elapsed().as_secs() < 90);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn cancel_or_bad_control_keeps_model_and_both_history_directions() {
+    for cancel in [true, false] {
+        let mut app = edited_model();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("other.msh");
+        hecmw::write_msh_geometry_file(&path, &FemMesh::demo_hex8()).unwrap();
+        let original = app.world().resource::<FemModel>().parts[0].name.clone();
+        app.world_mut()
+            .resource_mut::<MeshLoadRequest>()
+            .request(path);
+        if cancel {
+            app.update();
+            app.world_mut().spawn((
+                crate::project_io::CancelLoadButton,
+                crate::ButtonInteraction::Pressed,
+                Node::default(),
+            ));
+            app.update();
+            assert_eq!(
+                app.world().resource::<MeshLoadStatus>().message,
+                "Load cancelled"
+            );
+        } else {
+            app.world_mut().resource_mut::<PendingCntLoad>().request(
+                dir.path().join("missing.cnt"),
+                0,
+                0,
+            );
+            wait_load(&mut app);
+            assert!(app.world().resource::<MeshLoadStatus>().error.is_some());
+        }
+        assert_eq!(app.world().resource::<FemModel>().parts[0].name, original);
+        assert_eq!(app.world().resource::<FemModelVersion>().value, 0);
+        assert_eq!(
+            app.world()
+                .resource::<AnalysisSetup>()
+                .boundary_conditions
+                .len(),
+            1
+        );
+        for (key, count) in [(KeyCode::KeyY, 2), (KeyCode::KeyZ, 1), (KeyCode::KeyZ, 0)] {
+            shortcut(&mut app, key);
+            assert_eq!(
+                app.world()
+                    .resource::<AnalysisSetup>()
+                    .boundary_conditions
+                    .len(),
+                count
+            );
+        }
+    }
+}
+
+#[test]
+fn new_input_supersedes_pending_project_and_its_cnt() {
+    let mut app = edited_model();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.msh");
+    hecmw::write_msh_geometry_file(&path, &FemMesh::demo_hex8()).unwrap();
+    app.world_mut()
+        .resource_mut::<MeshLoadRequest>()
+        .request(path.clone());
+    app.world_mut()
+        .resource_mut::<PendingCntLoad>()
+        .request(dir.path().join("missing.cnt"), 0, 0);
+    app.update();
+    app.world_mut()
+        .resource_mut::<MeshLoadRequest>()
+        .request(path);
+    wait_load(&mut app);
+    assert_eq!(app.world().resource::<FemModelVersion>().value, 1);
+    assert_eq!(app.world().resource::<FemModel>().parts[0].name, "new.msh");
+    assert!(app.world().resource::<MeshLoadStatus>().error.is_none());
+}
+
+#[test]
+fn standalone_cnt_is_undoable_and_late_results_cannot_overwrite_edits() {
+    let mut app = edited_model();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.cnt");
+    std::fs::write(&path, "!SOLVER,METHOD=CG,PRECOND=1\n1234,2\n1e-8,1,0\n!END\n").unwrap();
+    let initial = app.world().resource::<AnalysisSetup>().solver.max_iterations;
+    for edit in [false, true] {
+        app.world_mut().resource_mut::<MeshLoadRequest>().request(path.clone());
+        app.update();
+        if edit {
+            app.world_mut().resource_mut::<AnalysisSetup>().solver.max_iterations = Some(333);
+        }
+        let start = std::time::Instant::now();
+        loop {
+            app.update();
+            let status = app.world().resource::<MeshLoadStatus>();
+            assert!(status.error.is_none());
+            if status.message == "Analysis control loaded" || status.message.starts_with("Load discarded") {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(app.world().resource::<FemModelVersion>().value, 0);
+        assert_eq!(app.world().resource::<AnalysisSetup>().solver.max_iterations,
+            Some(if edit { 333 } else { 1234 }));
+        shortcut(&mut app, KeyCode::KeyZ);
+        assert_eq!(app.world().resource::<AnalysisSetup>().solver.max_iterations, initial);
+    }
+}
+
+#[test]
+#[ignore = "requires FrontISTR tutorial 18_cavity_flow"]
+fn large_project_abort_preserves_the_edited_model() {
+    let root = std::path::PathBuf::from(std::env::var_os("BEVYISTR_TUTORIAL_DIR").unwrap())
+        .join("18_cavity_flow");
+    let mut app = edited_model();
+    let dir = tempfile::tempdir().unwrap();
+    let mesh = root.join("cavityflow.msh");
+    let button = app.world_mut().spawn((
+        crate::project_io::CancelLoadButton, crate::ButtonInteraction::None, Node::default()
+    )).id();
+    for cancel in [true, false] {
+        app.world_mut().resource_mut::<MeshLoadRequest>().request(mesh.clone());
+        let cnt = if cancel { root.join("cavityflow.cnt") } else { dir.path().join("missing.cnt") };
+        app.world_mut().resource_mut::<PendingCntLoad>().request(cnt, 0, 0);
+        app.update();
+        if cancel {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            app.update();
+            assert_eq!(app.world().get::<Node>(button).unwrap().display, Display::Flex);
+            *app.world_mut().get_mut::<crate::ButtonInteraction>(button).unwrap() =
+                crate::ButtonInteraction::Pressed;
+            let t = std::time::Instant::now();
+            app.update();
+            println!("cancel_update_ms={:.3}", t.elapsed().as_secs_f64() * 1000.);
+            assert_eq!(app.world().resource::<MeshLoadStatus>().message, "Load cancelled");
+        } else {
+            wait_load(&mut app);
+            assert!(app.world().resource::<MeshLoadStatus>().error.as_ref().unwrap().contains("missing.cnt"));
+        }
+        assert_eq!(app.world().resource::<FemModelVersion>().value, 0);
+        assert_eq!(app.world().resource::<FemModel>().meshes[0].nodes.len(), 8);
+        for (key, count) in [(KeyCode::KeyY, 2), (KeyCode::KeyZ, 1)] {
+            shortcut(&mut app, key);
+            assert_eq!(app.world().resource::<AnalysisSetup>().boundary_conditions.len(), count);
+        }
     }
 }

@@ -38,6 +38,26 @@ pub(crate) fn spawn_launcher(parent: &mut ChildSpawnerCommands) {
         .spawn_scene(bsn! {
             InteractionButton
             Node {
+                display: Display::None,
+                margin: UiRect::left(px(12.0)),
+                padding: UiRect::axes(px(9.0), px(5.0)),
+                border: UiRect::all(px(1.0)),
+                border_radius: BorderRadius::all(px(5.0)),
+            }
+            BackgroundColor(NORMAL)
+            BorderColor::all(BORDER)
+            Name::new("CancelLoadButton")
+            Children [
+                Text::new("Loading... Cancel")
+                TextFont { font_size: FontSize::Px(11.0) }
+                TextColor(TEXT_MAIN)
+            ]
+        })
+        .insert(crate::project_io::CancelLoadButton);
+    parent
+        .spawn_scene(bsn! {
+            InteractionButton
+            Node {
                 margin: UiRect::left(Val::Auto),
                 padding: UiRect::axes(px(9.0), px(5.0)),
                 border: UiRect::all(px(1.0)),

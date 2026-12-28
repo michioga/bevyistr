@@ -11,6 +11,12 @@ use crate::{
     step_import::{StepImport, StepSource},
 };
 use bevy::prelude::*;
+use fem_core::{FemMesh, PendingCntLoad};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU8, Ordering},
+};
+
 use fem_core::{
     AnalysisSetup, ContactType, FemModel, FemModelVersion, MeshLoadRequest, MeshLoadStatus,
 };
@@ -34,28 +40,9 @@ pub struct StartupInput(pub PathBuf);
 pub(crate) fn queue_startup_input(
     input: Option<Res<StartupInput>>,
     mut request: ResMut<MeshLoadRequest>,
-    mut load_status: ResMut<MeshLoadStatus>,
-    mut pending_cnt: ResMut<fem_core::PendingCntLoad>,
-    version: Res<FemModelVersion>,
-    mut run_state: ResMut<FrontistrRunState>,
 ) {
-    let Some(input) = input else { return };
-    let path = input.0.clone();
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("dat"))
-    {
-        queue_project_input(
-            path,
-            &mut request,
-            &mut load_status,
-            &mut pending_cnt,
-            version.value,
-            &mut run_state,
-        );
-    } else {
-        request.request(path);
+    if let Some(input) = input {
+        request.request(input.0.clone());
     }
 }
 
@@ -127,10 +114,6 @@ pub(crate) fn queue_project_input(
 /// Opens `hecmw_ctrl.dat` and queues its mesh and control files together.
 pub(crate) fn open_project_button_system(
     mut request: ResMut<MeshLoadRequest>,
-    mut load_status: ResMut<MeshLoadStatus>,
-    mut pending_cnt: ResMut<fem_core::PendingCntLoad>,
-    version: Res<FemModelVersion>,
-    mut run_state: ResMut<FrontistrRunState>,
     mut buttons: Query<
         (
             Ref<ButtonInteraction>,
@@ -151,14 +134,7 @@ pub(crate) fn open_project_button_system(
                 continue;
             };
 
-            queue_project_input(
-                ctrl_path,
-                &mut request,
-                &mut load_status,
-                &mut pending_cnt,
-                version.value,
-                &mut run_state,
-            );
+            request.request(ctrl_path);
         }
 
         let color = match *interaction {
@@ -171,83 +147,9 @@ pub(crate) fn open_project_button_system(
     }
 }
 
-/// Applies the `.cnt` queued with an Open Project request after mesh load.
-pub(crate) fn apply_pending_cnt_system(
-    mut model: Option<ResMut<FemModel>>,
-    version: Res<FemModelVersion>,
-    mut pending_cnt: ResMut<fem_core::PendingCntLoad>,
-    mut setup: ResMut<fem_core::AnalysisSetup>,
-    run: Option<ResMut<FrontistrRunState>>,
-) {
-    if pending_cnt.path.is_none() {
-        return;
-    }
-
-    let Some((path, mesh_index)) = pending_cnt.take_if_ready(version.value) else {
-        return;
-    };
-    let Some(model) = model.as_deref_mut() else {
-        return;
-    };
-    let Some(mesh) = model.meshes.get(mesh_index) else {
-        return;
-    };
-
-    let project = pending_cnt.project_control.is_some();
-    if let Some(import) = pending_cnt.project_control.take() {
-        setup.frontistr_control = import.control;
-        setup.frontistr_partition = import.partition;
-        setup.import_issues.extend(import.issues);
-    }
-    match hecmw::load_cnt_file(&path, mesh, mesh_index) {
-        Ok(data) => {
-            if project && let Some(mut run) = run {
-                run.original_loaded(version.value, &data);
-            }
-            let counts = (
-                data.boundary_conditions.len(),
-                data.boundary_conditions
-                    .iter()
-                    .map(|condition| condition.nodes.len())
-                    .sum::<usize>(),
-                data.nodal_loads.len(),
-                data.distributed_loads.len(),
-                data.materials.len(),
-                data.sections.len(),
-                data.contact_settings.len(),
-            );
-            let applied_contacts = merge_analysis_control(&path, data, model, &mut setup, true);
-            bevy::log::info!(
-                "Loaded analysis setup from {:?}: {} BCs / {} constrained nodes, {} nodal loads, {} distributed loads, {} materials, {} sections, {applied_contacts}/{} contacts",
-                path.file_name(),
-                counts.0,
-                counts.1,
-                counts.2,
-                counts.3,
-                counts.4,
-                counts.5,
-                counts.6,
-            );
-        }
-        Err(hecmw::CntError::Io(error)) => {
-            let issue = fem_core::SetupImportIssue {
-                source: path.display().to_string(),
-                line: 1,
-                keyword: "CNT".into(),
-                message: format!(
-                    "Cannot load the project's analysis control file: {}",
-                    file_io_message(&error),
-                ),
-            };
-            bevy::log::warn!("Setup import: {issue}; Export/Run blocked");
-            setup.import_issues.push(issue);
-        }
-    }
-}
-
 /// Loads a standalone FrontISTR `.cnt` into the current model.
 pub(crate) fn open_setup_button_system(
-    mut pending_path: Local<Option<std::path::PathBuf>>,
+    mut request: ResMut<MeshLoadRequest>,
     mut buttons: Query<
         (
             Ref<ButtonInteraction>,
@@ -256,8 +158,6 @@ pub(crate) fn open_setup_button_system(
         ),
         With<OpenSetupButton>,
     >,
-    mut model: Option<ResMut<FemModel>>,
-    mut setup: ResMut<fem_core::AnalysisSetup>,
 ) {
     for (interaction, mut background, mut border) in &mut buttons {
         if *interaction == ButtonInteraction::Pressed && interaction.is_changed() {
@@ -266,7 +166,7 @@ pub(crate) fn open_setup_button_system(
                 .add_filter("FrontISTR control (.cnt)", &["cnt"])
                 .pick_file()
             {
-                *pending_path = Some(path);
+                request.request(path);
             }
         }
 
@@ -277,27 +177,6 @@ pub(crate) fn open_setup_button_system(
         };
         *background = BackgroundColor(color);
         *border = BorderColor::all(PANEL_BORDER);
-    }
-
-    if let Some(path) = pending_path.take() {
-        let Some(model) = model.as_deref_mut() else {
-            return;
-        };
-        let Some(mesh) = model.meshes.first() else {
-            return;
-        };
-
-        match hecmw::load_cnt_file(&path, mesh, 0) {
-            Ok(data) => {
-                let applied_contacts =
-                    merge_analysis_control(&path, data, model, &mut setup, false);
-                bevy::log::info!(
-                    "Loaded analysis setup from {:?}; updated {applied_contacts} contact pair(s)",
-                    path.file_name()
-                );
-            }
-            Err(err) => bevy::log::warn!("Failed to load .cnt file: {err}"),
-        }
     }
 }
 
@@ -332,7 +211,157 @@ fn file_io_message(error: &io::Error) -> String {
     format!("{message} (OS error {code})")
 }
 
-/// Loads mesh files. STEP meshing runs off the UI thread.
+#[derive(Component)]
+pub(crate) struct CancelLoadButton;
+
+#[derive(Default)]
+struct Progress {
+    cancelled: AtomicBool,
+    stage: AtomicU8,
+}
+
+impl Progress {
+    fn message(&self) -> &'static str {
+        match self.stage.load(Ordering::Relaxed) {
+            1 => "Loading MSH and topology",
+            2 => "Loading CNT",
+            _ => "Opening project",
+        }
+    }
+}
+
+struct Prepared {
+    path: PathBuf,
+    project: Option<hecmw::HecmwMeshProject>,
+    control: Option<fem_core::FrontistrControlImport>,
+    cnt: Option<(PathBuf, hecmw::CntData)>,
+    launch: Option<FrontistrRunState>,
+}
+
+pub(crate) struct Loading {
+    path: PathBuf,
+    import: bool,
+    version: u64,
+    edit: u32,
+    model_edit: u32,
+    progress: Arc<Progress>,
+    task: Option<std::thread::JoinHandle<Result<Prepared, String>>>,
+}
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.progress.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+// A standalone CNT needs group membership and IDs (ALL), never the spatial indices.
+fn control_view(mesh: &FemMesh) -> FemMesh {
+    let mut view = FemMesh::default();
+    view.nodes = mesh.nodes.clone();
+    view.elements = mesh
+        .elements
+        .iter()
+        .map(|e| fem_core::FemElement {
+            id: e.id,
+            element_type: e.element_type.clone(),
+            nodes: vec![],
+        })
+        .collect();
+    view.node_sets = mesh.node_sets.clone();
+    view.element_sets = mesh.element_sets.clone();
+    view.surface_sets = mesh.surface_sets.clone();
+    view
+}
+
+fn prepare(
+    mut path: PathBuf,
+    mut pending: PendingCntLoad,
+    view: Option<FemMesh>,
+    version: u64,
+    progress: Arc<Progress>,
+) -> Result<Prepared, String> {
+    let cancelled = || progress.cancelled.load(Ordering::Relaxed);
+    let mut launch = None;
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("dat"))
+    {
+        let mut staged = FrontistrRunState::default();
+        let mut request = MeshLoadRequest::default();
+        let mut status = MeshLoadStatus::default();
+        queue_project_input(
+            path,
+            &mut request,
+            &mut status,
+            &mut pending,
+            version,
+            &mut staged,
+        );
+        path = request
+            .path
+            .ok_or_else(|| status.error.unwrap_or_default())?;
+        launch = Some(staged);
+    }
+    if cancelled() {
+        return Err("Cancelled".into());
+    }
+    let project = if view.is_some() {
+        pending.path = Some(path.clone());
+        None
+    } else {
+        progress.stage.store(1, Ordering::Relaxed);
+        let project = match hecmw::load_mesh_project_cancellable(&path, &cancelled) {
+            Ok(p) if !p.mesh.nodes.is_empty() => p,
+            Err(hecmw::HecmwLoadError::Io(e)) => return Err(file_io_message(&e)),
+            other => {
+                if cancelled() {
+                    return Err("Cancelled".into());
+                }
+                let mesh = gmsh::load_msh_file(&path).map_err(|e| {
+                    other
+                        .err()
+                        .map_or_else(|| e.to_string(), |err| err.to_string())
+                })?;
+                hecmw::HecmwMeshProject {
+                    mesh,
+                    materials: vec![],
+                    sections: vec![],
+                    contacts: vec![],
+                    equations: vec![],
+                    amplitudes: vec![],
+                    import_issues: vec![],
+                }
+            }
+        };
+        if project.mesh.nodes.is_empty() {
+            return Err("No mesh nodes found".into());
+        }
+        Some(project)
+    };
+    if cancelled() {
+        return Err("Cancelled".into());
+    }
+    let cnt = if let Some(file) = pending.path {
+        progress.stage.store(2, Ordering::Relaxed);
+        let mesh = view
+            .as_ref()
+            .unwrap_or_else(|| &project.as_ref().unwrap().mesh);
+        let data = hecmw::load_cnt_file_cancellable(&file, mesh, pending.mesh_index, &cancelled)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        Some((file, data))
+    } else {
+        None
+    };
+    Ok(Prepared {
+        path,
+        project,
+        control: pending.project_control,
+        cnt,
+        launch,
+    })
+}
+
+/// Only this system publishes a completed project. A cancelled worker never
+/// holds a reference to the live model or to the undo/redo stacks.
 pub(crate) fn mesh_load_system(
     mut model: ResMut<FemModel>,
     mut request: ResMut<MeshLoadRequest>,
@@ -345,13 +374,168 @@ pub(crate) fn mesh_load_system(
     mut step: ResMut<StepImport>,
     pending_cnt: Option<ResMut<fem_core::PendingCntLoad>>,
     mut history: Option<ResMut<UndoStack>>,
+    mut job: Local<Option<Loading>>,
+    mut buttons: Query<(Ref<ButtonInteraction>, &mut Node), With<CancelLoadButton>>,
 ) {
+    let cancel = buttons
+        .iter()
+        .any(|(b, _)| b.is_changed() && *b == ButtonInteraction::Pressed);
+    let ready = job
+        .as_ref()
+        .is_some_and(|j| j.task.as_ref().unwrap().is_finished());
+    for (_, mut node) in &mut buttons {
+        let display = if job.is_some() && !cancel && !ready {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+
     let options = step_settings
         .as_deref()
         .map(|settings| settings.options)
         .unwrap_or_default();
 
     let Some((path, import)) = request.take() else {
+        if job.is_some() {
+            if cancel {
+                *job = None;
+                status.message = "Load cancelled".into();
+                return;
+            }
+            if !ready {
+                let stage = job.as_ref().unwrap().progress.message();
+                if status.message != stage {
+                    status.message = stage.into();
+                }
+                return;
+            }
+            let mut finished = job.take().unwrap();
+            if finished.version != version.value || finished.edit != setup.last_changed().get()
+                || finished.model_edit != model.last_changed().get() {
+                status.message = "Load discarded: model or settings changed".into();
+                return;
+            }
+            let result = finished
+                .task
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err("Input worker failed".into()));
+            let Prepared {
+                path,
+                project,
+                control,
+                cnt,
+                launch,
+            } = match result {
+                Ok(input) => input,
+                Err(error) => {
+                    if status.last_path.is_some() {
+                        status.error = Some(format!("{}: {error}", finished.path.display()));
+                        status.message.clear();
+                    } else {
+                        status.failed(finished.path.clone(), error);
+                    }
+                    return;
+                }
+            };
+            let import = finished.import;
+            let with_mesh = project.is_some();
+            if let Some(project) = project {
+                if !import && let Some(run) = run_state.as_deref_mut() {
+                    run.clear_export_target();
+                    if let Some(staged) = launch {
+                        run.adopt_project(
+                            staged,
+                            control
+                                .as_ref()
+                                .and_then(|c| c.partition.as_ref())
+                                .map(|p| p.domains.get()),
+                        );
+                    }
+                }
+                let hecmw::HecmwMeshProject {
+                    mesh,
+                    materials,
+                    sections,
+                    contacts: contact_pairs,
+                    mut equations,
+                    amplitudes,
+                    import_issues,
+                } = project;
+                let mesh_index = if import { model.meshes.len() } else { 0 };
+                apply_prepared_mesh(
+                    mesh,
+                    &path,
+                    import,
+                    &mut model,
+                    &mut status,
+                    &mut version,
+                    &mut camera_fit,
+                    &mut setup,
+                    history.as_deref_mut(),
+                );
+                let loaded_contacts =
+                    merge_mesh_contact_pairs(&mut model, mesh_index, contact_pairs);
+                if loaded_contacts > 0 {
+                    bevy::log::info!(
+                        "Loaded {loaded_contacts} contact pair(s) from {:?}",
+                        path.file_name()
+                    );
+                }
+
+                let mut changed = !amplitudes.is_empty();
+                setup.amplitudes.extend(amplitudes);
+                for material in materials {
+                    if setup.material_by_name(&material.name).is_none() {
+                        setup.materials.push(material);
+                        changed = true;
+                    }
+                }
+                for mut section in sections {
+                    section.mesh_index = mesh_index;
+                    setup.sections.push(section);
+                    changed = true;
+                }
+                for equation in &mut equations {
+                    for term in &mut equation.terms {
+                        term.mesh_index = mesh_index;
+                    }
+                }
+                if !equations.is_empty() {
+                    setup.mpc_equations.extend(equations);
+                    changed = true;
+                }
+                if !import_issues.is_empty() {
+                    setup.import_issues.extend(import_issues);
+                    changed = true;
+                }
+                if changed {
+                    setup.set_changed();
+                }
+            }
+
+            let project = control.is_some();
+            if let Some(import) = control {
+                setup.frontistr_control = import.control;
+                setup.frontistr_partition = import.partition;
+                setup.import_issues.extend(import.issues);
+            }
+            if let Some((file, data)) = cnt {
+                if project && let Some(run) = run_state.as_deref_mut() {
+                    run.original_loaded(version.value, &data);
+                }
+                merge_analysis_control(&file, data, &mut model, &mut setup, with_mesh);
+                if !with_mesh {
+                    status.message = "Analysis control loaded".into();
+                }
+            }
+            return;
+        }
         if step.has_action()
             && let Some((source, mesh)) = step.apply_action(options)
         {
@@ -387,6 +571,7 @@ pub(crate) fn mesh_load_system(
 
     // A newer load owns the viewport. A previously queued STEP result cannot
     // become the preview or change the new model once its task is dropped.
+    *job = None;
     step.clear();
     if is_step(&path) {
         if let Some(mut pending_cnt) = pending_cnt {
@@ -411,46 +596,10 @@ pub(crate) fn mesh_load_system(
 
     match ext.as_str() {
         "geo" => match gmsh::run_gmsh(&path, None) {
-            Ok(mesh) => apply_mesh(
-                mesh,
-                &path,
-                import,
-                &mut model,
-                &mut status,
-                &mut version,
-                &mut camera_fit,
-                &mut setup,
-                history.as_deref_mut(),
-            ),
-            Err(gmsh::GmshError::Io(error)) => status.failed(path, file_io_message(&error)),
-            Err(error) => status.failed(path, error.to_string()),
-        },
-        "inp" => match hecmw::load_inp_file(&path) {
-            Ok(mesh) => apply_mesh(
-                mesh,
-                &path,
-                import,
-                &mut model,
-                &mut status,
-                &mut version,
-                &mut camera_fit,
-                &mut setup,
-                history.as_deref_mut(),
-            ),
-            Err(hecmw::InpError::Io(error)) => status.failed(path, file_io_message(&error)),
-            Err(error) => status.failed(path, error.to_string()),
-        },
-        _ => match hecmw::load_mesh_project(&path) {
-            Ok(hecmw::HecmwMeshProject {
-                mesh,
-                materials,
-                sections,
-                contacts: contact_pairs,
-                mut equations,
-                amplitudes,
-                import_issues,
-            }) => {
-                let mesh_index = if import { model.meshes.len() } else { 0 };
+            Ok(mesh) => {
+                if !import && let Some(run) = run_state.as_deref_mut() {
+                    run.clear_export_target();
+                }
                 apply_mesh(
                     mesh,
                     &path,
@@ -461,47 +610,17 @@ pub(crate) fn mesh_load_system(
                     &mut camera_fit,
                     &mut setup,
                     history.as_deref_mut(),
-                );
-                let loaded_contacts =
-                    merge_mesh_contact_pairs(&mut model, mesh_index, contact_pairs);
-                if loaded_contacts > 0 {
-                    bevy::log::info!(
-                        "Loaded {loaded_contacts} contact pair(s) from {:?}",
-                        path.file_name()
-                    );
-                }
-
-                let mut changed = !amplitudes.is_empty();
-                setup.amplitudes.extend(amplitudes);
-                for material in materials {
-                    if setup.material_by_name(&material.name).is_none() {
-                        setup.materials.push(material);
-                        changed = true;
-                    }
-                }
-                for section in sections {
-                    setup.sections.push(section);
-                    changed = true;
-                }
-                for equation in &mut equations {
-                    for term in &mut equation.terms {
-                        term.mesh_index = mesh_index;
-                    }
-                }
-                if !equations.is_empty() {
-                    setup.mpc_equations.extend(equations);
-                    changed = true;
-                }
-                if !import_issues.is_empty() {
-                    setup.import_issues.extend(import_issues);
-                    changed = true;
-                }
-                if changed {
-                    setup.set_changed();
-                }
+                )
             }
-            Err(_) => match gmsh::load_msh_file(&path) {
-                Ok(mesh) => apply_mesh(
+            Err(gmsh::GmshError::Io(error)) => status.failed(path, file_io_message(&error)),
+            Err(error) => status.failed(path, error.to_string()),
+        },
+        "inp" => match hecmw::load_inp_file(&path) {
+            Ok(mesh) => {
+                if !import && let Some(run) = run_state.as_deref_mut() {
+                    run.clear_export_target();
+                }
+                apply_mesh(
                     mesh,
                     &path,
                     import,
@@ -511,11 +630,48 @@ pub(crate) fn mesh_load_system(
                     &mut camera_fit,
                     &mut setup,
                     history.as_deref_mut(),
-                ),
-                Err(gmsh::GmshError::Io(error)) => status.failed(path, file_io_message(&error)),
-                Err(error) => status.failed(path, error.to_string()),
-            },
+                )
+            }
+            Err(hecmw::InpError::Io(error)) => status.failed(path, file_io_message(&error)),
+            Err(error) => status.failed(path, error.to_string()),
         },
+        _ => {
+            let pending = pending_cnt
+                .map(|mut p| std::mem::take(&mut *p))
+                .unwrap_or_default();
+            let view = if ext == "cnt" {
+                let Some(mesh) = model.meshes.first() else {
+                    status.failed(path, "Open a mesh first");
+                    return;
+                };
+                Some(control_view(mesh))
+            } else {
+                None
+            };
+            let progress = Arc::new(Progress::default());
+            let flag = progress.clone();
+            let source = path.clone();
+            let snapshot = version.value;
+            let task = std::thread::Builder::new()
+                .name("project-input".into())
+                .spawn(move || prepare(source, pending, view, snapshot, flag));
+            match task {
+                Ok(task) => {
+                    status.error = None;
+                    status.message = "Loading input...".into();
+                    *job = Some(Loading {
+                        path,
+                        import,
+                        version: snapshot,
+                        edit: setup.last_changed().get(),
+                        model_edit: model.last_changed().get(),
+                        progress,
+                        task: Some(task),
+                    });
+                }
+                Err(e) => status.failed(path, file_io_message(&e)),
+            }
+        }
     }
 }
 
@@ -602,23 +758,44 @@ pub(crate) fn apply_mesh(
     setup: &mut fem_core::AnalysisSetup,
     history: Option<&mut UndoStack>,
 ) {
+    let mut mesh = mesh;
+    mesh.rebuild_topology_cache();
+    apply_prepared_mesh(
+        mesh, path, import, model, status, version, camera_fit, setup, history,
+    );
+}
+
+// HECMW and Gmsh loaders already indexed the mesh on the worker.
+fn apply_prepared_mesh(
+    mesh: fem_core::FemMesh,
+    path: &std::path::PathBuf,
+    import: bool,
+    model: &mut FemModel,
+    status: &mut MeshLoadStatus,
+    version: &mut FemModelVersion,
+    camera_fit: &mut CameraFitRequest,
+    setup: &mut fem_core::AnalysisSetup,
+    history: Option<&mut UndoStack>,
+) {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("mesh")
         .to_string();
-    if import {
-        model.add_mesh(name, mesh);
-    } else {
+    if !import {
         setup.clear();
         // Output controls (including imported GROUP references) are project-local.
         setup.output = fem_core::OutputSettings::default();
-        *model = FemModel::single_mesh(name, mesh);
+        *model = FemModel::default();
         // Commit the boundary only on replacement, never on request, failure or Add Part.
         if let Some(history) = history {
             history.reset_for_new_model();
         }
     }
+    model
+        .parts
+        .push(fem_core::Part::from_mesh(name, model.meshes.len(), &mesh));
+    model.meshes.push(mesh);
     status.loaded(path.clone());
     version.bump();
     camera_fit.request();
@@ -650,7 +827,13 @@ mod tests {
             .add_systems(Startup, queue_startup_input)
             .add_systems(Update, mesh_load_system);
 
-        app.update();
+        for _ in 0..5000 {
+            app.update();
+            if app.world().resource::<MeshLoadStatus>().error.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let status = app.world().resource::<MeshLoadStatus>();
         assert_eq!(status.last_path.as_deref(), Some(path.as_path()));
         assert_eq!(
@@ -674,18 +857,17 @@ mod tests {
              !RESULT,NAME=fstrRES,IO=OUT,TYPE=BINARY\nsolver.res\n",
         )
         .unwrap();
-        let mut app = App::new();
-        app.insert_resource(StartupInput(ctrl))
-            .init_resource::<MeshLoadRequest>()
-            .init_resource::<MeshLoadStatus>()
-            .init_resource::<fem_core::PendingCntLoad>()
-            .init_resource::<FemModelVersion>()
-            .init_resource::<FrontistrRunState>()
-            .add_systems(Startup, queue_startup_input);
-        app.update();
-        let request = app.world().resource::<MeshLoadRequest>();
+        let mut pending = PendingCntLoad::default();
+        let mut request = MeshLoadRequest::default();
+        queue_project_input(
+            ctrl,
+            &mut request,
+            &mut default(),
+            &mut pending,
+            0,
+            &mut default(),
+        );
         assert_eq!(request.path, Some(directory.path().join("mesh.msh")));
-        let pending = app.world().resource::<fem_core::PendingCntLoad>();
         let import = pending.project_control.as_ref().unwrap();
         assert_eq!(import.control.binary_result, Some(true));
         assert_eq!(import.issues.len(), 1);

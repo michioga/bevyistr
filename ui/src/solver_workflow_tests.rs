@@ -1,7 +1,7 @@
 use crate::{ButtonInteraction, step_import::StepImport};
 use super::*;
 use crate::{
-    project_io::{CameraFitRequest, apply_pending_cnt_system, mesh_load_system},
+    project_io::{CameraFitRequest, mesh_load_system},
     result_requests::ResultRequests,
     results_ui::PlaybackState,
     solve_results_ui::{SolveResultsState, open_run_results_system, poll_run_results_system},
@@ -111,31 +111,15 @@ fn load_workflow_project(
     input: &Path,
     output: &Path,
     stem: &str,
-    mut run: FrontistrRunState,
+    run: FrontistrRunState,
 ) -> (App, Entity, Entity) {
     let control = input.join("hecmw_ctrl.dat");
     let mut request = MeshLoadRequest::default();
-    let mut pending_cnt = PendingCntLoad::default();
-    let mut status = MeshLoadStatus::default();
     let requested = run.launch_mode;
-    crate::project_io::queue_project_input(
-        control,
-        &mut request,
-        &mut status,
-        &mut pending_cnt,
-        0,
-        &mut run,
-    );
-    assert!(status.error.is_none(), "{status:?}");
-    // Some tests intentionally switch an entire project to MPI after opening.
-    if requested == SolverLaunchMode::Mpi {
-        run.set_launch_mode(requested);
-    }
-    run.register_export(output.into(), stem.into());
-
+    request.request(control);
     let mut app = App::new();
     app.insert_resource(request)
-        .insert_resource(pending_cnt)
+        .init_resource::<PendingCntLoad>()
         .insert_resource(run)
         .insert_resource(SidebarPage::Solve)
         .init_resource::<FemModel>()
@@ -155,7 +139,6 @@ fn load_workflow_project(
             Update,
             (
                 mesh_load_system,
-                apply_pending_cnt_system,
                 run_frontistr_button_system,
                 stop_frontistr_button_system,
                 poll_frontistr_process_system,
@@ -182,7 +165,17 @@ fn load_workflow_project(
             BorderColor::default(),
         ))
         .id();
-    app.update();
+    wait_until(&mut app, 90, |w| {
+        w.resource::<FemModelVersion>().value > 0 || w.resource::<MeshLoadStatus>().error.is_some()
+    });
+    {
+        let mut run = app.world_mut().resource_mut::<FrontistrRunState>();
+        // Some tests intentionally switch an entire project to MPI after opening.
+        if requested == SolverLaunchMode::Mpi {
+            run.set_launch_mode(requested);
+        }
+        run.register_export(output.into(), stem.into());
+    }
     let world = app.world();
     let mesh_status = world.resource::<MeshLoadStatus>();
     assert!(mesh_status.error.is_none(), "{mesh_status:?}");

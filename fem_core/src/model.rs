@@ -701,6 +701,15 @@ fn resolve_node_positions(
 
 impl TopologyCache {
     pub fn build(nodes: &[FemNode], elements: &[FemElement]) -> Self {
+        Self::build_cancellable(nodes, elements, &|| false).unwrap()
+    }
+
+    /// Discard incomplete indices when the input is superseded.
+    pub fn build_cancellable(
+        nodes: &[FemNode],
+        elements: &[FemElement],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<Self> {
         let node_indices: BTreeMap<NodeId, usize> = nodes
             .iter()
             .enumerate()
@@ -708,12 +717,21 @@ impl TopologyCache {
             .collect();
 
         let node_position = |id| node_indices.get(&id).map(|&index| nodes[index].position);
+        if cancelled() {
+            return None;
+        }
         let edges = derive_edges(elements);
+        if cancelled() {
+            return None;
+        }
         let BoundaryFaces {
             faces: boundary_faces,
             owners: boundary_face_owners,
             covered: covered_boundary_faces,
         } = derive_boundary_faces(elements, node_position);
+        if cancelled() {
+            return None;
+        }
         let boundary_edges = derive_boundary_edges_from_faces(&edges, &boundary_faces);
         let display_faces = boundary_faces
             .iter()
@@ -736,6 +754,9 @@ impl TopologyCache {
             })
             .collect();
 
+        if cancelled() {
+            return None;
+        }
         let boundary_face_bvh = Bvh::build(&boundary_face_bounds);
 
         let node_bounds: Vec<Aabb> = nodes
@@ -743,6 +764,9 @@ impl TopologyCache {
             .map(|node| Aabb::from_point(node.position))
             .collect();
 
+        if cancelled() {
+            return None;
+        }
         let node_bvh = Bvh::build(&node_bounds);
 
         let boundary_edge_bounds: Vec<Aabb> = boundary_edges
@@ -754,6 +778,9 @@ impl TopologyCache {
             })
             .collect();
 
+        if cancelled() {
+            return None;
+        }
         let boundary_edge_bvh = Bvh::build(&boundary_edge_bounds);
         let mut line_element_segments = Vec::new();
         let mut line_element_bounds = Vec::new();
@@ -774,7 +801,10 @@ impl TopologyCache {
         }
         let line_element_bvh = Bvh::build(&line_element_bounds);
 
-        Self {
+        if cancelled() {
+            return None;
+        }
+        Some(Self {
             node_indices,
             edges,
             faces: derive_faces(elements),
@@ -792,7 +822,7 @@ impl TopologyCache {
             boundary_edge_bvh,
             line_element_segments,
             line_element_bvh,
-        }
+        })
     }
 }
 

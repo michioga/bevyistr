@@ -276,6 +276,11 @@ impl FrontistrRunState {
         };
     }
 
+    pub(crate) fn adopt_project(&mut self, staged: Self, domains: Option<u16>) {
+        self.original = staged.original;
+        self.use_project_launch(staged.launch_mode == SolverLaunchMode::Mpi, domains);
+    }
+
     pub(crate) fn use_project_launch(&mut self, distributed: bool, domains: Option<u16>) {
         if self.is_running() {
             return;

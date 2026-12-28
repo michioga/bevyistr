@@ -149,8 +149,8 @@ use mpc_ui::{
     update_mpc_pair_draft_text, update_rigid_spider_candidate_text,
 };
 use project_io::{
-    CameraFitRequest, add_mesh_button_system, apply_pending_cnt_system, camera_refit_on_reload,
-    export_button_system, mesh_load_system, open_mesh_button_system, open_project_button_system,
+    CameraFitRequest, add_mesh_button_system, camera_refit_on_reload, export_button_system,
+    mesh_load_system, open_mesh_button_system, open_project_button_system,
     open_setup_button_system, save_step_mesh_button_system, update_mesh_stats_text,
 };
 use results_ui::{
@@ -366,7 +366,7 @@ impl Plugin for UiPlugin {
                 .after(material_library_system)
                 .after(material_select_button_system)
                 .after(delete_setup_entry_button_system)
-                .after(apply_pending_cnt_system)
+                .after(mesh_load_system)
                 .before(add_section_button_system)
                 .in_set(InteractionSystems::UiInput),
         );
@@ -393,7 +393,8 @@ impl Plugin for UiPlugin {
                     .after(step_import::step_action_buttons)
                     .after(open_mesh_button_system)
                     .after(add_mesh_button_system)
-                    .after(open_project_button_system),
+                    .after(open_project_button_system)
+                    .after(open_setup_button_system),
                 camera_refit_on_reload
                     .after(mesh_load_system)
                     .after(step_preview_view::draw_step_preview),
@@ -467,7 +468,6 @@ impl Plugin for UiPlugin {
                 open_result_button_system.after(solve_results_ui::open_run_results_system),
                 playback_button_system,
                 playback_advance_system,
-                apply_pending_cnt_system.after(mesh_load_system),
             ),
         );
         app.add_systems(
@@ -518,7 +518,6 @@ impl Plugin for UiPlugin {
                 sync_defined_mpc_preview
                     .after(sidebar_page_button_system)
                     .after(mesh_load_system)
-                    .after(apply_pending_cnt_system)
                     .after(defined_mpc_action_button_system)
                     .after(sync_mpc_pair_draft_preview)
                     .after(detect_contacts_button_system)
@@ -560,9 +559,7 @@ impl Plugin for UiPlugin {
         app.add_systems(
             Update,
             (
-                rebuild_contact_definitions_list
-                    .after(mesh_load_system)
-                    .after(apply_pending_cnt_system),
+                rebuild_contact_definitions_list.after(mesh_load_system),
                 defined_contact_button_system
                     .after(rebuild_contact_definitions_list)
                     .after(defined_mpc_action_button_system),
@@ -689,7 +686,7 @@ impl Plugin for UiPlugin {
             Update,
             (
                 push_undo_before_setup_change
-                    .after(apply_pending_cnt_system)
+                    .after(mesh_load_system)
                     .after(defined_mpc_action_button_system)
                     .after(create_mpc_pair_button_system)
                     .after(solver_numeric_input_system)
