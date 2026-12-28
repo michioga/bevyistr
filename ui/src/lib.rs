@@ -10,6 +10,7 @@ mod preflight_ui;
 mod setup_checklist;
 mod surface_group_editor;
 mod layout;
+mod workspace_panes;
 pub use layout::WorkspaceIcon;
 mod load_direction;
 mod material_editor;
@@ -231,6 +232,8 @@ impl Plugin for UiPlugin {
         app.init_resource::<fem_core::FemModelVersion>();
         app.init_resource::<fem_core::PendingCntLoad>();
         app.init_resource::<fem_core::UiPointerState>();
+        app.init_resource::<workspace_panes::PaneState>()
+            .add_systems(Update, workspace_panes::resize.before(update_ui_pointer_state).in_set(InteractionSystems::UiInput));
         app.init_resource::<fem_core::UiKeyboardState>();
         app.init_resource::<TextInputEscape>();
         app.add_systems(

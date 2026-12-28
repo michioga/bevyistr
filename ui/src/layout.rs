@@ -1,3 +1,4 @@
+use crate::workspace_panes::{self, Side};
 use crate::assembly_ui::spawn_assembly_ui;
 use crate::bc_loads_ui::{BoundaryLoadsListContainer, spawn_boundary_load_editor};
 use crate::contact_ui::{
@@ -254,9 +255,8 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                     panes
                         .spawn_scene(bsn! {
                             Node {
-                                width: percent(16.0),
-                                min_width: px(120.0),
-                                max_width: px(156.0),
+                                width: px(156.0),
+                                min_width: px(0.0),
                                 min_height: px(0.0),
                                 flex_shrink: 0.0,
                                 border: UiRect::right(px(1.0)),
@@ -265,8 +265,9 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                             BorderColor::all(PANEL_BORDER)
                             Name::new("WorkflowPane")
                         })
-                        .insert(UiInputCapture)
+                        .insert((UiInputCapture, Side::Left))
                         .with_children(spawn_sidebar_navigation);
+                    workspace_panes::spawn(panes, Side::Left);
 
                     panes
                         .spawn_scene(bsn! {
@@ -307,10 +308,12 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                             .with_children(crate::quick_guide::spawn_panel);
                         });
 
+                    workspace_panes::spawn(panes, Side::Right);
                     panes
                         .spawn_scene(bsn! {
                             Node {
                                 width: px(342.0),
+                                min_width: px(0.0),
                                 min_height: px(0.0),
                                 flex_shrink: 0.0,
                                 flex_direction: FlexDirection::Column,
@@ -320,7 +323,7 @@ pub(crate) fn spawn_ui(mut commands: Commands, icon: Option<Res<WorkspaceIcon>>)
                             BorderColor::all(PANEL_BORDER)
                             Name::new("InspectorPane")
                         })
-                        .insert(UiInputCapture)
+                        .insert((UiInputCapture, Side::Right))
                         .with_children(|inspector| {
                             crate::solve_ui::spawn_import_warning(inspector);
                             crate::result_load_panel::spawn(inspector);
@@ -1141,6 +1144,7 @@ pub(crate) fn spawn_vertical_scrollbar(parent: &mut ChildSpawnerCommands, target
 
 pub(crate) fn update_ui_pointer_state(
     mut state: ResMut<UiPointerState>,
+    panes: Res<workspace_panes::PaneState>,
     page: Res<SidebarPage>,
     step: Res<StepImport>,
     windows: Query<&Window>,
@@ -1174,7 +1178,7 @@ pub(crate) fn update_ui_pointer_state(
         .iter()
         .any(|interaction| *interaction != ButtonInteraction::None);
 
-    state.over_ui = over_capture_region || over_interactive_widget;
+    state.over_ui = panes.capturing || over_capture_region || over_interactive_widget;
     state.mesh_preview = *page == SidebarPage::Model && step.is_active();
 }
 
