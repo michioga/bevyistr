@@ -669,6 +669,7 @@ fn spawn_sidebar_navigation(parent: &mut ChildSpawnerCommands) {
             });
             sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Solve), "Solve");
             sidebar_page_button(nav, SidebarPageButton::Page(SidebarPage::Results), "Results");
+            crate::workflow::spawn(nav);
             sidebar_page_group(
                 nav,
                 SidebarPageContent::pre_analysis().hide_during_step_preview(),
@@ -1022,6 +1023,7 @@ pub(crate) fn sidebar_page_button_system(
     mut tool: ResMut<ViewportTool>,
     mut measurement: ResMut<MeasurementBoxState>,
     mut last_setup_page: Local<Option<SidebarPage>>,
+    mut panes: Option<ResMut<crate::workspace_panes::PaneState>>,
     mut buttons: Query<
         (
             Ref<ButtonInteraction>,
@@ -1029,15 +1031,19 @@ pub(crate) fn sidebar_page_button_system(
             &mut BorderColor,
             &SidebarPageButton,
             Has<crate::setup_checklist::ChecklistItem>,
+            Has<crate::workflow::SetupAdvice>,
         ),
         With<SidebarPageButton>,
     >,
     mut scroll_areas: Query<&mut ScrollPosition, With<PanelScrollArea>>,
 ) {
     let setup_pages = SidebarPageContent::setup();
-    let page_button = buttons.iter().find_map(|(interaction, _, _, button, _)| {
+    let page_button = buttons.iter().find_map(|(interaction, _, _, button, _, link)| {
         if *interaction != ButtonInteraction::Pressed || !interaction.is_changed() {
             return None;
+        }
+        if link && let Some(panes) = panes.as_deref_mut() {
+            panes.folded[crate::workspace_panes::Side::Right as usize] = false;
         }
         Some(match *button {
             SidebarPageButton::Page(target) => target,
@@ -1061,8 +1067,8 @@ pub(crate) fn sidebar_page_button_system(
         }
     }
 
-    for (interaction, mut background, mut border, button, checklist_link) in &mut buttons {
-        let active = !checklist_link
+    for (interaction, mut background, mut border, button, checklist_link, guidance) in &mut buttons {
+        let active = !checklist_link && !guidance
             && match *button {
                 SidebarPageButton::Page(target) => target == *page,
                 SidebarPageButton::Setup => setup_pages.contains(*page),

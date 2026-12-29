@@ -24,6 +24,10 @@ pub(crate) struct PreflightFeedback {
 }
 
 impl PreflightFeedback {
+    pub(crate) fn has_errors(&self) -> bool {
+        self.failed.is_some()
+    }
+
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }

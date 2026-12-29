@@ -194,6 +194,10 @@ impl FrontistrRunState {
         self.last_output_directory.as_deref()
     }
 
+    pub(crate) fn phase(&self) -> SolverRunPhase {
+        self.phase
+    }
+
     pub(crate) fn is_running(&self) -> bool {
         self.phase == SolverRunPhase::Running
     }

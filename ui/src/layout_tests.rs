@@ -600,6 +600,8 @@ fn face_editor_app() -> App {
             (
                 reveal_opened_editor,
                 crate::setup_checklist::update,
+                crate::workflow::reveal,
+                crate::workflow::update.after(crate::setup_checklist::update),
                 crate::setup_checklist::reveal_settings,
             ),
         );
@@ -671,6 +673,43 @@ fn prepare_face_editor_scroll(app: &mut App, apply: &str) -> bevy::prelude::Enti
 }
 
 #[test]
+fn workflow_hint_tracks_setup_errors_and_opens_the_corresponding_editor() {
+    use bevy::prelude::Text;
+    use fem_core::SectionKind;
+    let mut app = face_editor_app();
+    let status = named_entity(&mut app, "WorkflowStatus");
+    let message = |app: &App| app.world().get::<Text>(status).unwrap().0.clone();
+    assert_eq!(message(&app), "Not set\nMaterial missing");
+    app.init_resource::<crate::workspace_panes::PaneState>();
+    app.world_mut().resource_mut::<crate::workspace_panes::PaneState>().folded[1] = true;
+    press_face_editor_button(&mut app, "WorkflowNext");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Materials);
+    assert!(!app.world().resource::<crate::workspace_panes::PaneState>().folded[1]);
+    {
+        let mut setup = app.world_mut().resource_mut::<AnalysisSetup>();
+        setup.add_material("STEEL", Some(210e9), Some(0.3), None);
+        setup.add_section(0, "STEEL", None, SectionKind::Solid);
+        setup.add_section(1, "UNKNOWN", None, SectionKind::Solid);
+    }
+    app.update();
+    assert_eq!(message(&app), "Error\nInvalid material");
+    app.world_mut().resource_mut::<AnalysisSetup>().sections[1].material_name = "STEEL".into();
+    app.update();
+    assert_eq!(message(&app), "Warning\nNo constraints");
+    press_face_editor_button(&mut app, "WorkflowNext");
+    assert_eq!(*app.world().resource::<SidebarPage>(), SidebarPage::Loads);
+    app.world_mut().resource_mut::<AnalysisSetup>().add_constraint(0, vec![NodeId(1)], 1, 3, 0.);
+    app.update();
+    assert_eq!(message(&app), "Warning\nNo applied load");
+    app.world_mut().resource_mut::<AnalysisSetup>().boundary_conditions[0].value = 1.;
+    app.update();
+    assert_eq!(message(&app), "Current\nSetup");
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Results;
+    app.update();
+    assert_eq!(message(&app), "Not set\nNo results");
+}
+
+#[test]
 fn checklist_tracks_partial_assignments_and_links_to_existing_editors() {
     use bevy::prelude::{ChildOf, Node, Text, Vec2};
     use bevy::ui::ScrollPosition;
@@ -688,10 +727,10 @@ fn checklist_tracks_partial_assignments_and_links_to_existing_editors() {
     let loads = named_entity(&mut app, "ChecklistLoadsStatus");
     assert_eq!(
         app.world().get::<Text>(materials).unwrap().0,
-        "2 unassigned elements\nHousing, Cover"
+        "Not set · 2 unassigned elements\nHousing, Cover"
     );
     for status in [conditions, loads] {
-        assert_eq!(app.world().get::<Text>(status).unwrap().0, "None defined");
+        assert_eq!(app.world().get::<Text>(status).unwrap().0, "Not set");
     }
 
     {
@@ -716,7 +755,7 @@ fn checklist_tracks_partial_assignments_and_links_to_existing_editors() {
     app.update();
     assert_eq!(
         app.world().get::<Text>(materials).unwrap().0,
-        "1 unassigned · 1 invalid\nHousing, Cover"
+        "Error · 1 unassigned · 1 invalid\nHousing, Cover"
     );
     assert_eq!(app.world().get::<Text>(conditions).unwrap().0, "1 defined");
     assert_eq!(

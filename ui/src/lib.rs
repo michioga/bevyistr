@@ -8,6 +8,7 @@ mod contact_ui;
 mod face_editor;
 mod preflight_ui;
 mod setup_checklist;
+mod workflow;
 mod surface_group_editor;
 mod layout;
 mod workspace_panes;
@@ -200,6 +201,8 @@ impl Plugin for UiPlugin {
                 slider::sync_slider_visuals.before(bevy::ui::UiSystems::Layout),
                 popup_select::reveal_focused_row.after(bevy::ui::UiSystems::Layout),
                 face_editor::reveal_opened_editor.after(bevy::ui::UiSystems::Layout),
+                workflow::reveal.after(bevy::ui::UiSystems::Layout),
+                workflow::update.after(setup_checklist::update).after(preflight_ui::update).before(bevy::ui::UiSystems::Layout),
                 setup_checklist::update.before(bevy::ui::UiSystems::Layout),
                 preflight_ui::update.before(bevy::ui::UiSystems::Layout),
                 preflight_ui::reveal.after(bevy::ui::UiSystems::Layout),

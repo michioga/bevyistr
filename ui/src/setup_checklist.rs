@@ -8,7 +8,7 @@ use fem_core::{AnalysisSetup, FemModel, FemModelVersion};
 const TEXT_MAIN: Color = Color::srgb(0.88, 0.92, 0.94);
 const TEXT_MUTED: Color = Color::srgb(0.60, 0.68, 0.72);
 const DEFINED: Color = Color::srgb(0.60, 0.84, 0.70);
-const REVIEW: Color = Color::srgb(1.00, 0.74, 0.43);
+use crate::workflow::{Level, SetupAdvice};
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChecklistItem {
@@ -129,17 +129,25 @@ pub(crate) fn update(
     version: Res<FemModelVersion>,
     setup: Res<AnalysisSetup>,
     mut buttons: Query<(&ChecklistItem, &mut SidebarPageButton)>,
+    mut had_model: Local<bool>,
+    mut advice: Query<&mut SetupAdvice>,
     mut labels: Query<(&ChecklistStatus, &mut Text, &mut TextColor)>,
 ) {
+    let presence_changed = *had_model != model.is_some();
+    *had_model = model.is_some();
     if !setup.is_changed()
         && !version.is_changed()
         && !model.as_ref().is_some_and(|model| model.is_changed())
+        && !presence_changed
         && !labels.iter_mut().any(|(_, text, _)| text.is_added())
     {
         return;
     }
 
     let materials = material_status(model.as_deref(), &setup);
+    if let Ok(mut advice) = advice.single_mut() {
+        advice.set_if_neq(SetupAdvice::new(&setup, materials.1));
+    }
     let heat = setup.solver.analysis_type == fem_core::AnalysisType::Heat;
     let heat_result = setup.solver.temperature_result.is_some();
     let temperatures = setup.solver.applied_temperatures.len() + usize::from(heat_result);
@@ -201,7 +209,7 @@ pub(crate) fn update(
 
     for (label, mut text, mut color) in &mut labels {
         let (value, tint) = match label.0 {
-            ChecklistItem::Materials => (materials.0.as_str(), materials.1),
+            ChecklistItem::Materials => (materials.0.as_str(), materials.1.color()),
             ChecklistItem::BoundaryConditions if constraints > 0 => {
                 (boundary_status.as_str(), DEFINED)
             }
@@ -211,7 +219,9 @@ pub(crate) fn update(
             ChecklistItem::Loads if harmonic.is_some() => (harmonic.as_deref().unwrap(), DEFINED),
             ChecklistItem::Loads if nodal + distributed + temperatures > 0 => (load_status.as_str(), DEFINED),
             ChecklistItem::Loads if heat => ("Not required", TEXT_MUTED),
-            ChecklistItem::Loads | ChecklistItem::BoundaryConditions => ("None defined", REVIEW),
+            ChecklistItem::Loads if setup.solver.analysis_type == fem_core::AnalysisType::Eigen => ("Not required", TEXT_MUTED),
+            ChecklistItem::Loads if setup.solver.initial_velocity.is_some() => ("Initial velocity", DEFINED),
+            ChecklistItem::Loads | ChecklistItem::BoundaryConditions => ("Not set", Level::Unset.color()),
             ChecklistItem::Contact => (contact_status.as_str(), contact_color),
         };
         text.set_if_neq(Text::new(value));
@@ -219,7 +229,7 @@ pub(crate) fn update(
     }
 }
 
-fn material_status(model: Option<&FemModel>, setup: &AnalysisSetup) -> (String, Color) {
+fn material_status(model: Option<&FemModel>, setup: &AnalysisSetup) -> (String, Level) {
     let mut total = 0;
     let mut unassigned = 0;
     let mut invalid = 0;
@@ -242,7 +252,7 @@ fn material_status(model: Option<&FemModel>, setup: &AnalysisSetup) -> (String, 
     }
 
     if total == 0 {
-        return ("No mesh elements".into(), TEXT_MUTED);
+        return ("No mesh elements".into(), Level::Empty);
     }
     if affected_parts == 0 {
         let assigned = if total == 1 {
@@ -250,7 +260,7 @@ fn material_status(model: Option<&FemModel>, setup: &AnalysisSetup) -> (String, 
         } else {
             format!("All {total} elements assigned")
         };
-        return (assigned, DEFINED);
+        return (assigned, Level::Done);
     }
 
     let issues = match (unassigned, invalid) {
@@ -265,5 +275,6 @@ fn material_status(model: Option<&FemModel>, setup: &AnalysisSetup) -> (String, 
         let remaining = affected_parts - part_names.len();
         parts.push_str(&format!(" +{remaining} more"));
     }
-    (format!("{issues}\n{parts}"), REVIEW)
+    let level = if invalid > 0 { Level::Error } else { Level::Unset };
+    (format!("{} · {issues}\n{parts}", level.label()), level)
 }
