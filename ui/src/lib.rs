@@ -232,7 +232,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<fem_core::FemModelVersion>();
         app.init_resource::<fem_core::PendingCntLoad>();
         app.init_resource::<fem_core::UiPointerState>();
-        app.init_resource::<workspace_panes::PaneState>()
+        app.add_systems(PostUpdate, app_settings::remember_layout)
             .add_systems(Update, workspace_panes::resize.before(update_ui_pointer_state).in_set(InteractionSystems::UiInput));
         app.init_resource::<fem_core::UiKeyboardState>();
         app.init_resource::<TextInputEscape>();
@@ -302,6 +302,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<MpcPairDraftState>();
         app.init_resource::<SolverEditorState>();
         let settings = AppSettings::load_default();
+        settings.layout.restore(app.world_mut());
         if !app.world().contains_resource::<FrontistrRunState>() {
             app.insert_resource(FrontistrRunState::from_preferences(&settings.solver));
         }

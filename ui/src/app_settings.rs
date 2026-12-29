@@ -118,10 +118,151 @@ impl SolverPreferences {
     }
 }
 
+use crate::workspace_panes::{MIN, PaneState};
+use bevy::{
+    ecs::system::NonSendMarker,
+    window::{PrimaryWindow, WindowCloseRequested},
+    winit::WINIT_WINDOWS,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LayoutPreferences {
+    widths: [f32; 2],
+    folded: [bool; 2],
+    size: [u32; 2],
+    maximized: bool,
+}
+
+impl Default for LayoutPreferences {
+    fn default() -> Self {
+        let panes = PaneState::default();
+        let window = Window::default();
+        Self {
+            widths: panes.preferred,
+            folded: panes.folded,
+            size: [window.physical_width(), window.physical_height()],
+            maximized: false,
+        }
+    }
+}
+
+impl LayoutPreferences {
+    fn read(ui: Option<&Item>) -> Self {
+        let mut layout = Self::default();
+        let Some(ui) = ui else { return layout };
+        let flag = |key: &str| ui.get(key).and_then(Item::as_bool).unwrap_or(false);
+        for (i, side) in ["left", "right"].iter().enumerate() {
+            if let Some(width) = ui
+                .get(&format!("{side}_pane_width"))
+                .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64)))
+                .filter(|w| (f64::from(MIN[i])..=16384.).contains(w))
+            {
+                layout.widths[i] = width as f32;
+            }
+            layout.folded[i] = flag(&format!("{side}_pane_collapsed"));
+        }
+        for (i, key) in ["window_width", "window_height"].iter().enumerate() {
+            if let Some(n) = ui
+                .get(key)
+                .and_then(Item::as_integer)
+                .filter(|n| (1..=16384).contains(n))
+            {
+                layout.size[i] = n as u32;
+            }
+        }
+        layout.maximized = flag("window_maximized");
+        layout
+    }
+
+    pub(crate) fn restore(&self, world: &mut World) {
+        world.init_resource::<PaneState>();
+        let mut panes = world.resource_mut::<PaneState>();
+        panes.preferred = self.widths;
+        panes.folded = self.folded;
+        // WindowPlugin has spawned the primary entity, before winit creates the OS window.
+        if let Ok(mut window) = world
+            .query_filtered::<&mut Window, With<PrimaryWindow>>()
+            .single_mut(world)
+        {
+            let limits = window.resize_constraints;
+            window.resolution.set(
+                (self.size[0] as f32).max(limits.min_width),
+                (self.size[1] as f32).max(limits.min_height),
+            );
+            if self.maximized {
+                window.set_maximized(true);
+            }
+        }
+    }
+
+    fn observe(&mut self, window: &Window, maximized: bool) {
+        self.maximized = maximized;
+        if !maximized
+            && window.width() >= window.resize_constraints.min_width
+            && window.height() >= window.resize_constraints.min_height
+        {
+            self.size = [
+                window.width().round() as u32,
+                window.height().round() as u32,
+            ];
+        }
+    }
+
+    fn save(&self, path: &Path) -> Result<(), String> {
+        update_ui(path, |ui| {
+            for (i, side) in ["left", "right"].iter().enumerate() {
+                ui.insert(
+                    &format!("{side}_pane_width"),
+                    value(f64::from(self.widths[i])),
+                );
+                ui.insert(&format!("{side}_pane_collapsed"), value(self.folded[i]));
+            }
+            ui.insert("window_width", value(i64::from(self.size[0])));
+            ui.insert("window_height", value(i64::from(self.size[1])));
+            ui.insert("window_maximized", value(self.maximized));
+        })
+    }
+}
+
+// Only commit on normal close. No disk I/O during pane or native resize drags.
+pub(crate) fn remember_layout(
+    windows: Query<(Entity, Ref<Window>), With<PrimaryWindow>>,
+    panes: Res<PaneState>,
+    settings: Res<AppSettings>,
+    mut current: Local<Option<LayoutPreferences>>,
+    mut closing: MessageReader<WindowCloseRequested>,
+    _main_thread: NonSendMarker,
+) {
+    let Ok((entity, window)) = windows.single() else {
+        return;
+    };
+    let layout = current.get_or_insert(settings.layout);
+    if window.is_changed() {
+        WINIT_WINDOWS.with_borrow(|backend| {
+            if let Some(native) = backend.get_window(entity)
+                && native.is_minimized() != Some(true)
+            {
+                layout.observe(&window, native.is_maximized());
+            }
+        });
+    }
+    if closing.read().any(|event| event.window == entity) {
+        layout.widths = panes.preferred;
+        layout.folded = panes.folded;
+        if *layout != settings.layout
+            && let Some(path) = &settings.path
+            && let Err(error) = layout.save(path)
+        {
+            warn!("Could not save workspace layout: {error}");
+        }
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct AppSettings {
     path: Option<PathBuf>,
     pub(crate) solver: SolverPreferences,
+    pub(crate) layout: LayoutPreferences,
     quick_guide_seen: bool,
     warning: Option<String>,
 }
@@ -133,6 +274,7 @@ impl AppSettings {
             Err(error) => Self {
                 path: None,
                 solver: Default::default(),
+                layout: default(),
                 quick_guide_seen: false,
                 warning: Some(error),
             },
@@ -158,6 +300,7 @@ impl AppSettings {
             path: Some(path),
             warning: solver.as_ref().err().cloned(),
             solver: solver.unwrap_or_default(),
+            layout: LayoutPreferences::read(document.as_ref().ok().and_then(|doc| doc.get("ui"))),
             quick_guide_seen,
         }
     }
@@ -213,7 +356,9 @@ fn default_path() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn user_config_directory() -> Option<PathBuf> {
-    config_directory(cfg!(windows), |key| std::env::var_os(key).map(PathBuf::from))
+    config_directory(cfg!(windows), |key| {
+        std::env::var_os(key).map(PathBuf::from)
+    })
 }
 
 fn config_directory(windows: bool, get: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
@@ -269,12 +414,20 @@ fn save_preferences(path: &Path, settings: &SolverPreferences) -> Result<(), Str
 }
 
 fn save_quick_guide_seen(path: &Path) -> Result<(), String> {
+    update_ui(path, |ui| {
+        ui.insert("quick_guide_seen", value(true));
+    })
+}
+
+fn update_ui(path: &Path, edit: impl FnOnce(&mut dyn toml_edit::TableLike)) -> Result<(), String> {
     let mut doc = read_document(path)?;
     if doc.get("ui").is_none() {
         doc["ui"] = Item::Table(Default::default());
     }
-    let ui = doc["ui"].as_table_like_mut().ok_or("[ui] must be a TOML table")?;
-    ui.insert("quick_guide_seen", value(true));
+    let ui = doc["ui"]
+        .as_table_like_mut()
+        .ok_or("[ui] must be a TOML table")?;
+    edit(ui);
     write_document(path, &doc)
 }
 
@@ -316,6 +469,63 @@ pub(crate) fn update_settings_text_system(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workspace_round_trip_keeps_hidden_width_normal_size_and_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bevyistr.toml");
+        std::fs::write(
+            &path,
+            "[frontistr]\nmpi_ranks = 6\n[ui]\nquick_guide_seen = true\nextra = 42\n",
+        )
+        .unwrap();
+        let mut layout = LayoutPreferences::default();
+        layout.widths = [220.5, 420.];
+        layout.folded = [false, true];
+        let mut window = Window::default();
+        window.resolution.set(1090., 641.);
+        layout.observe(&window, false);
+        window.resolution.set(1920., 1080.);
+        layout.observe(&window, true);
+        layout.save(&path).unwrap();
+        let settings = AppSettings::load(path.clone());
+        assert_eq!(settings.layout, layout);
+        assert!(settings.quick_guide_seen());
+        assert_eq!(settings.solver.mpi_ranks, 6);
+        assert_eq!(
+            read_document(&path).unwrap()["ui"]["extra"].as_integer(),
+            Some(42)
+        );
+        let mut world = World::new();
+        let id = world.spawn((Window::default(), PrimaryWindow)).id();
+        settings.layout.restore(&mut world);
+        let panes = world.resource::<PaneState>();
+        assert_eq!(panes.preferred, layout.widths);
+        assert_eq!(panes.folded, layout.folded);
+        let window = world.get::<Window>(id).unwrap();
+        assert_eq!([window.width(), window.height()], [1090., 641.]);
+        assert!(settings.layout.maximized);
+    }
+
+    #[test]
+    fn invalid_layout_values_fall_back_independently_and_bad_toml_is_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bevyistr.toml");
+        assert_eq!(
+            AppSettings::load(path.clone()).layout,
+            LayoutPreferences::default()
+        );
+        std::fs::write(&path, "[ui]\nleft_pane_width = nan\nright_pane_width = 432\nwindow_width = -1\nwindow_height = 0\nleft_pane_collapsed = true\n").unwrap();
+        let layout = AppSettings::load(path.clone()).layout;
+        assert_eq!(layout.widths, [156., 432.]);
+        assert_eq!(layout.folded, [true, false]);
+        assert_eq!(layout.size, LayoutPreferences::default().size);
+        for bad in ["[ui", "ui = 0"] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(layout.save(&path).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+    }
+
     use super::*;
 
     #[test]

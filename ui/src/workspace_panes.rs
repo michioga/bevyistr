@@ -1,4 +1,4 @@
-//! Session-local layout. Keep the requested widths separate from the space
+//! Keep the requested widths separate from the space
 //! actually available, so resizing the window never forgets a preference.
 use crate::{
     ButtonInteraction, InteractionButton,
@@ -10,7 +10,7 @@ use bevy::{
 };
 
 const RAIL: f32 = 14.;
-const MIN: [f32; 2] = [140., 314.];
+pub(crate) const MIN: [f32; 2] = [140., 314.];
 const CENTER: f32 = 360.;
 const BASE: Color = Color::srgb(0.085, 0.12, 0.15);
 const HOT: Color = Color::srgb(0.14, 0.43, 0.54);
@@ -38,8 +38,8 @@ struct Drag {
 
 #[derive(Resource)]
 pub(crate) struct PaneState {
-    preferred: [f32; 2],
-    folded: [bool; 2],
+    pub(crate) preferred: [f32; 2],
+    pub(crate) folded: [bool; 2],
     drag: Option<Drag>,
     pub(crate) capturing: bool,
     cursor: Option<SystemCursorIcon>,
