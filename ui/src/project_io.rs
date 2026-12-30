@@ -295,6 +295,7 @@ pub(crate) fn fit_orbit_camera(
 }
 
 pub(crate) fn export_button_system(
+    mut history: Option<ResMut<crate::layout::UndoStack>>,
     model: Option<Res<FemModel>>,
     status: Res<MeshLoadStatus>,
     setup: Res<fem_core::AnalysisSetup>,
@@ -355,6 +356,9 @@ pub(crate) fn export_button_system(
             };
             match exported {
                 Ok(summary) => {
+                    if let Some(stack) = history.as_deref_mut() {
+                        stack.mark_exported(model, &setup);
+                    }
                     run_state.register_export(dir.clone(), stem.clone());
                     let part_note = if summary.part_count > 1 {
                         format!("  ({} parts merged)", summary.part_count)

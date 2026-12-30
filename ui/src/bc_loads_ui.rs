@@ -1,4 +1,5 @@
 use crate::{ButtonInteraction, InteractionButton};
+use crate::panel_context::Group;
 use crate::layout::ChildSceneExt;
 use crate::boundary_editor::{
     BoundaryLoadEditorState, RotationalInputMode, spawn_constraint_exact_editor,
@@ -90,34 +91,10 @@ pub(crate) struct ApplyDloadLabel;
 pub(crate) struct BoundaryLoadsListContainer;
 
 pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn_scene(bsn! {
-            Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: px(6.0),
-            }
-        })
-        .insert(SidebarPageContent::page(SidebarPage::Loads))
-        .with_children(|row| {
-            action_button(
-                row,
-                "Constraints",
-                ToggleConstraintsButton,
-                "ToggleConstraintsButton",
-            );
-            action_button(row, "Loads", ToggleLoadsButton, "ToggleLoadsButton");
-        });
-
-    parent
-        .spawn_scene(bsn! {
-            Text::new(
-                        "Red cone = fixed U   Magenta ring = fixed R\n\
-                         Orange arrow = force   Orange arc = moment",
-                    )
-            TextFont { font_size: FontSize::Px(9.5) }
-            TextColor(TEXT_MUTED)
-        })
-        .insert(SidebarPageContent::page(SidebarPage::Loads));
+    parent.spawn_scene(bsn! {
+        Node { flex_direction: FlexDirection::Column, row_gap: px(4.) }
+    }).insert(SidebarPageContent::page(SidebarPage::Loads))
+        .with_children(|row| Group::Mechanical.spawn(row, spawn_display_controls));
 
     parent
         .spawn_scene(bsn! {
@@ -140,104 +117,119 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                 TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
             });
 
-            panel
-                .spawn_scene(bsn! {
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: px(4.0),
-                    }
-                })
-                .with_children(|row| {
-                    constraint_preset_button(row, "Fix All", 1, 6);
-                    constraint_preset_button(row, "Fix XYZ", 1, 3);
-                    constraint_preset_button(row, "Fix X", 1, 1);
-                    constraint_preset_button(row, "Fix Y", 2, 2);
-                    constraint_preset_button(row, "Fix Z", 3, 3);
-                });
-            spawn_constraint_exact_editor(panel);
-
-            spawn_nodal_exact_editor(panel);
-            panel
-                .spawn_scene(bsn! {
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: px(4.0),
-                    }
-                })
-                .with_children(|row| {
-                    load_direction_button(row, "+X", 1, 1.0);
-                    load_direction_button(row, "-X", 1, -1.0);
-                    load_direction_button(row, "+Y", 2, 1.0);
-                    load_direction_button(row, "-Y", 2, -1.0);
-                    load_direction_button(row, "+Z", 3, 1.0);
-                    load_direction_button(row, "-Z", 3, -1.0);
-                });
-            panel
-                .spawn_scene(bsn! {
-                    InteractionButton
-                    Node {
-                        width: Val::Percent(100.0),
-                        min_height: px(24.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(px(1.0)),
-                        border_radius: BorderRadius::all(px(4.0)),
-                    }
-                    BackgroundColor(BUTTON_NORMAL)
-                    BorderColor::all(PANEL_BORDER)
-                    Name::new("LoadDirectionPickerButton")
-                    Children [
-                        Text::new("Pick direction in viewport - select nodes first")
-                        TextFont { font_size: FontSize::Px(9.5) }
-                        TextColor(TEXT_MAIN)
-                        ~{LoadDirectionPickerLabel}
-                    ]
-                })
-                .insert(LoadDirectionPickerButton);
-            spawn_slider(
-                panel,
-                SliderConfig {
-                    width: 268.0,
-                    min: 0.0,
-                    max: 1000.0,
-                    value: 100.0,
-                    label: "Load magnitude",
-                    id: SliderId::LoadMagnitude,
-                },
-            );
-            hint_text(
-                panel,
-                "Axis button or viewport arrow -> preview; exact value at lower right",
-            );
-            panel
-                .spawn_scene(bsn! {
-                    InteractionButton
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: px(24.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(px(1.0)),
-                        border_radius: BorderRadius::all(px(4.0)),
-                    }
-                    BackgroundColor(BUTTON_NORMAL)
-                    BorderColor::all(PANEL_BORDER)
-                    Name::new("ApplyLoadButton")
-                })
-                .insert((
-                    ApplyLoadButton,
-                    ChecklistAnchor(ChecklistItem::Loads),
-                ))
-                .with_children(|button| {
-                    let (_, label) = crate::ui_font::button_label(
-                        button,
-                        crate::ui_font::ButtonIcon::Check,
-                        "Apply Load to Selection",
-                        10.5,
-                        TEXT_MAIN,
+            for (group, label) in [
+                (Group::Heat, "Thermal conditions in Solve ›"),
+                (Group::Frequency, "Harmonic loads in Solve ›"),
+            ] {
+                group.spawn(panel, |row| {
+                    crate::selection_ui::selection_action_button(
+                        row, label, crate::layout::SidebarPageButton::Page(SidebarPage::Solve), label,
                     );
-                    button.commands().entity(label).insert(ApplyLoadLabel);
                 });
+            }
+            Group::Unsupported.spawn(panel, |row| hint_text(row, "Select nodes or faces for constraints"));
+            Group::Constraints.spawn(panel, |panel| {
+                panel
+                    .spawn_scene(bsn! {
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: px(4.0),
+                        }
+                    })
+                    .with_children(|row| {
+                        constraint_preset_button(row, "Fix All", 1, 6);
+                        constraint_preset_button(row, "Fix XYZ", 1, 3);
+                        constraint_preset_button(row, "Fix X", 1, 1);
+                        constraint_preset_button(row, "Fix Y", 2, 2);
+                        constraint_preset_button(row, "Fix Z", 3, 3);
+                    });
+                spawn_constraint_exact_editor(panel);
+            });
+
+            Group::Nodal.spawn(panel, |panel| {
+                spawn_nodal_exact_editor(panel);
+                panel
+                    .spawn_scene(bsn! {
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: px(4.0),
+                        }
+                    })
+                    .with_children(|row| {
+                        load_direction_button(row, "+X", 1, 1.0);
+                        load_direction_button(row, "-X", 1, -1.0);
+                        load_direction_button(row, "+Y", 2, 1.0);
+                        load_direction_button(row, "-Y", 2, -1.0);
+                        load_direction_button(row, "+Z", 3, 1.0);
+                        load_direction_button(row, "-Z", 3, -1.0);
+                    });
+                panel
+                    .spawn_scene(bsn! {
+                        InteractionButton
+                        Node {
+                            width: Val::Percent(100.0),
+                            min_height: px(24.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(1.0)),
+                            border_radius: BorderRadius::all(px(4.0)),
+                        }
+                        BackgroundColor(BUTTON_NORMAL)
+                        BorderColor::all(PANEL_BORDER)
+                        Name::new("LoadDirectionPickerButton")
+                        Children [
+                            Text::new("Pick direction in viewport - select nodes first")
+                            TextFont { font_size: FontSize::Px(9.5) }
+                            TextColor(TEXT_MAIN)
+                            ~{LoadDirectionPickerLabel}
+                        ]
+                    })
+                    .insert(LoadDirectionPickerButton);
+                spawn_slider(
+                    panel,
+                    SliderConfig {
+                        width: 268.0,
+                        min: 0.0,
+                        max: 1000.0,
+                        value: 100.0,
+                        label: "Load magnitude",
+                        id: SliderId::LoadMagnitude,
+                    },
+                );
+                hint_text(
+                    panel,
+                    "Axis button or viewport arrow -> preview; exact value at lower right",
+                );
+                panel
+                    .spawn_scene(bsn! {
+                        InteractionButton
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: px(24.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(1.0)),
+                            border_radius: BorderRadius::all(px(4.0)),
+                        }
+                        BackgroundColor(BUTTON_NORMAL)
+                        BorderColor::all(PANEL_BORDER)
+                        Name::new("ApplyLoadButton")
+                    })
+                    .insert((
+                        ApplyLoadButton,
+                        ChecklistAnchor(ChecklistItem::Loads),
+                    ))
+                    .with_children(|button| {
+                        let (_, label) = crate::ui_font::button_label(
+                            button,
+                            crate::ui_font::ButtonIcon::Check,
+                            "Apply Load to Selection",
+                            10.5,
+                            TEXT_MAIN,
+                        );
+                        button.commands().entity(label).insert(ApplyLoadLabel);
+                    });
+            });
 
             panel
                 .spawn_scene(bsn! {
@@ -252,9 +244,10 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                     BorderColor::all(Color::srgba(0.40, 0.36, 0.20, 0.50))
                     Name::new("DloadPanel")
                 })
+                .insert(Group::Distributed)
                 .with_children(|distributed| {
                     distributed.spawn_scene(bsn! {
-                        Text::new("Add Distributed Load (select faces)")
+                        Text::new("Distributed load · faces / elements")
                         TextFont { font_size: FontSize::Px(9.5) }
                         TextColor(Color::srgba(0.74, 0.68, 0.40, 0.90))
                     });
@@ -354,7 +347,7 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                     BorderColor::all(Color::srgba(0.65, 0.20, 0.20, 0.80))
                     Name::new("ClearAllBcLoadsButton")
                 })
-                .insert(ClearAllBcLoadsButton)
+                .insert((ClearAllBcLoadsButton, Group::Existing))
                 .with_children(|button| {
                     crate::ui_font::button_label(
                         button,
@@ -364,11 +357,39 @@ pub(crate) fn spawn_boundary_load_editor(parent: &mut ChildSpawnerCommands) {
                         Color::srgb(0.95, 0.80, 0.80),
                     );
                 });
-            hint_text(
-                panel,
-                "Viewport controls set a draft; exact fields and Apply are authoritative",
+            Group::Draft.spawn(panel, |row| {
+                hint_text(row, "Apply commits the values shown in the exact fields");
+                spawn_engineering_input_status(row);
+            });
+        });
+}
+
+fn spawn_display_controls(parent: &mut ChildSpawnerCommands) {
+    parent
+        .spawn_scene(bsn! {
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6.0),
+            }
+        })
+        .with_children(|row| {
+            action_button(
+                row,
+                "Constraints",
+                ToggleConstraintsButton,
+                "ToggleConstraintsButton",
             );
-            spawn_engineering_input_status(panel);
+            action_button(row, "Loads", ToggleLoadsButton, "ToggleLoadsButton");
+        });
+
+    parent
+        .spawn_scene(bsn! {
+            Text::new(
+                        "Red cone = fixed U   Magenta ring = fixed R\n\
+                         Orange arrow = force   Orange arc = moment",
+                    )
+            TextFont { font_size: FontSize::Px(9.5) }
+            TextColor(TEXT_MUTED)
         });
 }
 

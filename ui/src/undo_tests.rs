@@ -687,3 +687,96 @@ fn large_project_abort_preserves_the_edited_model() {
         }
     }
 }
+
+#[test]
+fn refusing_replacement_keeps_edits_and_both_history_directions() {
+    let mut app = edited_model();
+    app.insert_resource(crate::unsaved::DiscardPrompt(|action| {
+        assert_eq!(action, "Replace");
+        false
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("another.msh");
+    hecmw::write_msh_geometry_file(&path, &FemMesh::demo_hex8()).unwrap();
+    app.world_mut()
+        .resource_mut::<MeshLoadRequest>()
+        .request(path);
+    let start = std::time::Instant::now();
+    loop {
+        app.update();
+        if app
+            .world()
+            .resource::<MeshLoadStatus>()
+            .message
+            .contains("edits kept")
+        {
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 10);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(app.world().resource::<FemModelVersion>().value, 0);
+    let stack = app.world().resource::<UndoStack>();
+    assert_eq!((stack.undo.len(), stack.redo.len()), (1, 1));
+    shortcut(&mut app, KeyCode::KeyY);
+    assert_eq!(
+        app.world()
+            .resource::<AnalysisSetup>()
+            .boundary_conditions
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn exported_position_tracks_replay_branching_and_model_changes() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut app = edited_model();
+    let saved = |model: Res<FemModel>, setup: Res<AnalysisSetup>, mut stack: ResMut<UndoStack>| {
+        stack.mark_exported(&model, &setup);
+    };
+    let dirty = |model: Res<FemModel>, setup: Res<AnalysisSetup>, stack: Res<UndoStack>| {
+        stack.dirty(model.last_changed(), &setup)
+    };
+    app.world_mut().run_system_once(saved).unwrap();
+    assert!(!app.world_mut().run_system_once(dirty).unwrap());
+    shortcut(&mut app, KeyCode::KeyY);
+    assert!(app.world_mut().run_system_once(dirty).unwrap());
+    shortcut(&mut app, KeyCode::KeyZ);
+    assert!(!app.world_mut().run_system_once(dirty).unwrap());
+    shortcut(&mut app, KeyCode::KeyZ);
+    app.world_mut()
+        .resource_mut::<AnalysisSetup>()
+        .add_constraint(0, vec![NodeId(2)], 1, 3, 0.0);
+    app.update();
+    assert!(app.world_mut().run_system_once(dirty).unwrap());
+    app.world_mut().run_system_once(saved).unwrap();
+    app.world_mut().resource_mut::<FemModel>().parts.clear();
+    assert!(app.world_mut().run_system_once(dirty).unwrap());
+}
+
+#[test]
+fn cancelled_close_leaves_primary_window_open() {
+    use bevy::window::{ClosingWindow, PrimaryWindow, WindowCloseRequested};
+    let mut app = edited_model();
+    let window = app.world_mut().spawn(PrimaryWindow).id();
+    app.add_message::<WindowCloseRequested>()
+        .insert_resource(crate::unsaved::DiscardPrompt(|_| false))
+        .add_systems(
+            Last,
+            (
+                crate::unsaved::guard_close,
+                bevy::window::close_when_requested,
+            )
+                .chain(),
+        );
+    app.world_mut()
+        .write_message(WindowCloseRequested { window });
+    app.update();
+    assert!(app.world().get::<ClosingWindow>(window).is_none());
+    app.insert_resource(crate::unsaved::DiscardPrompt(|_| true));
+    app.world_mut()
+        .write_message(WindowCloseRequested { window });
+    app.update();
+    assert!(app.world().get::<ClosingWindow>(window).is_some());
+}

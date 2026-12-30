@@ -1075,68 +1075,65 @@ pub(crate) fn update_apply_constraint_label(
 /// draft; direct typing also updates the selected axis when the force has a
 /// single non-zero translational component.
 pub(crate) fn sync_quick_load_controls(
-    active_editor: Res<ActiveLoadEditor>,
+    mut active_editor: ResMut<ActiveLoadEditor>,
     kind: Res<SelectedDloadKind>,
     mut state: ResMut<BoundaryLoadEditorState>,
     mut selected_direction: ResMut<SelectedLoadDirection>,
     mut quick: ResMut<QuickLoadControlState>,
-    sliders: Query<&SliderState, With<SliderTrack>>,
+    mut sliders: Query<&mut SliderState, With<SliderTrack>>,
 ) {
     let load_slider = sliders
         .iter()
         .find(|slider| slider.id == SliderId::LoadMagnitude);
-    let dload_slider = sliders
-        .iter()
-        .find(|slider| slider.id == SliderId::DloadMagnitude);
     let load_value_changed = load_slider.is_some_and(|slider| {
         quick
             .load_value
             .replace(slider.value)
             .is_some_and(|previous| previous.to_bits() != slider.value.to_bits())
     });
-    let dload_value_changed = dload_slider.is_some_and(|slider| {
-        quick
-            .dload_value
-            .replace(slider.value)
-            .is_some_and(|previous| previous.to_bits() != slider.value.to_bits())
-    });
+    if *active_editor == ActiveLoadEditor::Nodal {
+        if load_value_changed {
+            if let Some((dof, sign)) = selected_direction.0 {
+                state.set_axis_force(dof, sign, load_slider.unwrap().value);
+            }
+        } else if state.is_changed() {
+            selected_direction.0 = state.single_axis_force().map(|(direction, _)| direction);
+        }
+    }
 
-    match *active_editor {
-        ActiveLoadEditor::Nodal => {
-            if load_value_changed {
-                if let Some((dof, sign)) = selected_direction.0 {
-                    state.set_axis_force(dof, sign, load_slider.unwrap().value);
-                }
-            } else if state.is_changed() {
-                selected_direction.0 = state.single_axis_force().map(|(direction, _)| direction);
+    // A drag can be the first interaction with the default pressure panel.
+    // Switching kinds must restore each draft without editing it via the slider.
+    if let Some(mut slider) = sliders.iter_mut().find(|s| s.id == SliderId::DloadMagnitude) {
+        let changed = quick.dload_value.is_some_and(|v| v != slider.value);
+        if changed {
+            active_editor.set_if_neq(ActiveLoadEditor::Distributed);
+            match *kind {
+                SelectedDloadKind::Pressure => state.pressure = slider.value,
+                SelectedDloadKind::Gravity => state.gravity_acceleration = slider.value,
+            }
+        } else {
+            let exact = match *kind {
+                SelectedDloadKind::Pressure => state.pressure,
+                SelectedDloadKind::Gravity => state.gravity_acceleration,
+            };
+            let displayed = exact.clamp(slider.min, slider.max);
+            if slider.value != displayed {
+                slider.value = displayed;
             }
         }
-        ActiveLoadEditor::Distributed => {
-            if dload_value_changed {
-                let slider = dload_slider.unwrap();
-                match *kind {
-                    SelectedDloadKind::Pressure => state.pressure = slider.value,
-                    SelectedDloadKind::Gravity => state.gravity_acceleration = slider.value,
-                }
-            }
-        }
-        ActiveLoadEditor::None => {}
+        quick.dload_value = Some(slider.value);
     }
 }
 
 pub(crate) fn update_dload_exact_field_visibility(
     kind: Res<SelectedDloadKind>,
-    mut groups: Query<(&DloadExactFieldGroup, &mut Visibility)>,
+    mut groups: Query<(&DloadExactFieldGroup, &mut Node)>,
 ) {
-    if !kind.is_changed() {
-        return;
-    }
-    for (group, mut visibility) in &mut groups {
-        *visibility = if group.0 == *kind {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+    for (group, mut node) in &mut groups {
+        let display = if group.0 == *kind { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
     }
 }
 
@@ -1167,6 +1164,35 @@ fn constraint_nodes_by_mesh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_slider_drag_edits_pressure_and_switching_kind_preserves_both_drafts() {
+        let mut app = App::new();
+        app.init_resource::<ActiveLoadEditor>()
+            .init_resource::<SelectedDloadKind>()
+            .init_resource::<SelectedLoadDirection>()
+            .init_resource::<BoundaryLoadEditorState>()
+            .init_resource::<QuickLoadControlState>()
+            .add_systems(Update, sync_quick_load_controls);
+        let id = app.world_mut().spawn((SliderTrack, SliderState {
+            id: SliderId::DloadMagnitude, min: 0., max: 100., value: 1., dragging: false,
+        })).id();
+        app.update();
+        app.world_mut().get_mut::<SliderState>(id).unwrap().value = 35.16;
+        app.update();
+        assert_eq!(app.world().resource::<BoundaryLoadEditorState>().pressure, 35.16);
+        *app.world_mut().resource_mut::<SelectedDloadKind>() = SelectedDloadKind::Gravity;
+        app.update();
+        assert_eq!(app.world().get::<SliderState>(id).unwrap().value, 1.);
+        app.world_mut().resource_mut::<BoundaryLoadEditorState>().gravity_acceleration = 150.;
+        app.update();
+        app.update();
+        assert_eq!(app.world().get::<SliderState>(id).unwrap().value, 100.);
+        *app.world_mut().resource_mut::<SelectedDloadKind>() = SelectedDloadKind::Pressure;
+        app.update();
+        assert_eq!(app.world().get::<SliderState>(id).unwrap().value, 35.16);
+        assert_eq!(app.world().resource::<BoundaryLoadEditorState>().gravity_acceleration, 150.);
+    }
 
     #[test]
     fn editing_surface_pressure_preserves_other_groups_and_step() {

@@ -1,7 +1,7 @@
 //! File output scheduling, separate from quantity menus and result playback.
 use crate::InteractionButton;
 use crate::{
-    layout::{SidebarPage, SidebarPageContent, UiInputCapture},
+    layout::{SidebarPage, UiInputCapture},
     measurement::editable_value,
     ui_font::button_text_scene,
 };
@@ -21,6 +21,8 @@ pub(crate) struct Label(OutputTarget);
 #[derive(Component, Clone, Copy)]
 #[require(UiInputCapture = UiInputCapture)]
 pub(crate) struct Interval(OutputTarget);
+#[derive(Component, Clone, Copy)]
+pub(crate) struct Schedule(OutputTarget);
 #[derive(Component)]
 pub(crate) struct Hint;
 
@@ -70,8 +72,10 @@ fn interval_row(target: OutputTarget) -> impl Scene {
             ]
             --
             @interval_label("Every")
+            ~{Schedule(target)}
             --
             ~{Interval(target)}
+            ~{Schedule(target)}
             ~{SelectAllOnFocus}
             Node {
                 flex_grow: 1.0,
@@ -89,6 +93,7 @@ fn interval_row(target: OutputTarget) -> impl Scene {
             BackgroundColor(Color::srgb(0.075, 0.09, 0.10))
             --
             @interval_label("steps")
+            ~{Schedule(target)}
         ]
     }
 }
@@ -103,7 +108,7 @@ fn toggle(
     page: Res<SidebarPage>,
     mut setup: ResMut<AnalysisSetup>,
 ) {
-    if !SidebarPageContent::analysis().contains(*page) {
+    if *page != SidebarPage::Solve {
         return;
     }
     if let Ok(button) = buttons.get(event.entity) {
@@ -126,6 +131,7 @@ pub(crate) fn update(
     mut focus: ResMut<InputFocus>,
     mut keyboard: ResMut<UiKeyboardState>,
     mut setup: ResMut<AnalysisSetup>,
+    mut schedules: Query<(&Schedule, &mut Node)>,
     mut inputs: Query<(
         Entity,
         &Interval,
@@ -137,11 +143,17 @@ pub(crate) fn update(
     mut hints: Query<&mut Text, (With<Hint>, Without<Label>)>,
 ) {
     let eigen = setup.solver.analysis_type == AnalysisType::Eigen;
+    for (target, mut node) in &mut schedules {
+        let display = if !eigen && setup.output.write(target.0).enabled { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+    }
     let mut error = false;
     for (entity, target, mut input, mut border, mut color) in &mut inputs {
         let control = *setup.output.write(target.0);
         // FrontISTR's eigen output loop does not consult WRITE FREQUENCY.
-        let active = SidebarPageContent::analysis().contains(*page) && control.enabled && !eigen;
+        let active = *page == SidebarPage::Solve && control.enabled && !eigen;
         color.0 = if active {
             Color::WHITE
         } else {

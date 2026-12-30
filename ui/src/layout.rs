@@ -59,6 +59,9 @@ pub(crate) struct UndoStack {
     pub undo: Vec<SetupDelta>,
     pub redo: Vec<SetupDelta>,
     previous: Option<fem_core::AnalysisSetup>,
+    // Position of the last successful export. MAX means evicted or branched away.
+    saved_depth: usize,
+    saved_model: Option<bevy::ecs::change_detection::Tick>,
 }
 
 impl UndoStack {
@@ -68,13 +71,35 @@ impl UndoStack {
         *self = Self::default();
     }
 
+    pub(crate) fn mark_exported(&mut self, model: &Res<fem_core::FemModel>, setup: &fem_core::AnalysisSetup) {
+        // An edit and Export may run before the ordinary end-of-frame capture.
+        if let Some(previous) = self.previous.as_mut() {
+            let delta = SetupDelta::capture(previous, setup);
+            self.push(delta);
+        }
+        self.saved_depth = self.undo.len();
+        self.saved_model = Some(model.last_changed());
+    }
+
+    pub(crate) fn dirty(&self, model: bevy::ecs::change_detection::Tick, setup: &fem_core::AnalysisSetup) -> bool {
+        self.saved_depth != self.undo.len()
+            || self.saved_model.is_some_and(|saved| saved != model)
+            || self.previous.as_ref().is_some_and(|baseline| baseline != setup)
+    }
+
     fn push(&mut self, delta: SetupDelta) {
         if delta.is_empty() {
             return;
         }
+        if self.saved_depth > self.undo.len() {
+            self.saved_depth = usize::MAX;
+        }
         self.undo.push(delta);
         if self.undo.len() > Self::MAX_DEPTH {
             self.undo.remove(0);
+            if self.saved_depth != usize::MAX {
+                self.saved_depth = self.saved_depth.checked_sub(1).unwrap_or(usize::MAX);
+            }
         }
         self.redo.clear();
     }
@@ -451,13 +476,13 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                 panel,
                 SidebarPageContent::page(SidebarPage::Model).hide_during_step_preview(),
                 "ModelSelectionPage",
-                |panel| {
+                |panel| crate::panel_context::Group::Sets.spawn(panel, |panel| {
                     // ── § Selection ─────────────────────────────────────────────
                     section(panel, "SELECTION", |sec| {
                         spawn_model_selection_ui(sec);
                     });
                     divider(panel);
-                },
+                }),
             ); // end ModelSelectionPage
 
             sidebar_page_group(
@@ -510,29 +535,33 @@ fn spawn_sidebar_content(panel: &mut ChildSpawnerCommands) {
                         spawn_materials_ui(sec);
 
                         sec.spawn_scene(bsn! {
-                            Text::new("Boundary conditions & loads:")
-                            TextFont { font_size: FontSize::Px(9.5) }
-                            TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
-                            Node {
-                                margin: UiRect::top(px(4.0)),
-                            }
-                        })
-                        .insert(SidebarPageContent::page(SidebarPage::Loads));
-                        sec.spawn_scene(bsn! {
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                row_gap: px(3.0),
-                                max_height: px(90.0),
-                                overflow: Overflow::scroll_y(),
-                            }
-                            ~{ScrollArea}
-                            Name::new("BoundaryLoadsListContainer")
-                        })
-                        .insert((
-                            ScrollPosition::default(),
-                            BoundaryLoadsListContainer,
-                            SidebarPageContent::page(SidebarPage::Loads),
-                        ));
+                            Node { flex_direction: FlexDirection::Column }
+                        }).insert(SidebarPageContent::page(SidebarPage::Loads))
+                          .with_children(|row| crate::panel_context::Group::Existing.spawn(row, |sec| {
+                                sec.spawn_scene(bsn! {
+                                    Text::new("Boundary conditions & loads:")
+                                    TextFont { font_size: FontSize::Px(9.5) }
+                                    TextColor(Color::srgba(0.44, 0.60, 0.72, 0.90))
+                                    Node {
+                                        margin: UiRect::top(px(4.0)),
+                                    }
+                                });
+                                sec.spawn_scene(bsn! {
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: px(3.0),
+                                        max_height: px(90.0),
+                                        overflow: Overflow::scroll_y(),
+                                    }
+                                    ~{ScrollArea}
+                                    Name::new("BoundaryLoadsListContainer")
+                                })
+                                .insert((
+                                    ScrollPosition::default(),
+                                    BoundaryLoadsListContainer,
+                                ));
+
+                          }));
 
                         // ── Solver settings ──────────────────────────────────────
                     });
@@ -1302,6 +1331,7 @@ pub(crate) fn undo_redo_system(
         undo,
         redo,
         previous,
+        ..
     } = &mut *stack;
     let Some(baseline) = previous else {
         return;
@@ -1320,6 +1350,7 @@ pub(crate) fn undo_redo_system(
 
 /// Group edits in the same update into one reversible operation.
 pub(crate) fn push_undo_before_setup_change(
+    model: Option<Res<fem_core::FemModel>>,
     setup: Res<fem_core::AnalysisSetup>,
     mut stack: ResMut<UndoStack>,
     mut in_progress: ResMut<UndoInProgress>,
@@ -1335,6 +1366,7 @@ pub(crate) fn push_undo_before_setup_change(
         }
     } else {
         stack.previous = Some((*setup).clone());
+        stack.saved_model = model.map(|m| m.last_changed());
     }
 }
 

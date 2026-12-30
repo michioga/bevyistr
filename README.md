@@ -6,7 +6,7 @@ A viewport-first pre/post processor for [FrontISTR](https://gitlab.com/FrontISTR
 
 `bevyistr` is read **Bevy Aistar** (ベビーアイスター).
 
-This source tree targets **0.8.0**. See the [release notes](docs/src/release-notes.md),
+This source tree targets **0.9.0**. See the [release notes](docs/src/release-notes.md),
 [crates.io packages](https://crates.io/crates/bevyistr), and
 [manual](https://michioga.github.io/bevyistr/).
 See the [verification results](docs/verification.md) and [maintainer procedures](docs/releasing.md).
@@ -20,7 +20,7 @@ bevyistr is under active development. It can currently assemble meshes, author a
 ## Install from crates.io
 
 ```sh
-cargo install bevyistr --version 0.8.0 --locked
+cargo install bevyistr --version 0.9.0 --locked
 bevyistr
 ```
 
@@ -40,7 +40,9 @@ Read the manual for the published version on GitHub Pages. Build the manual for 
 
 ## Current capabilities
 
-**0.8.0** adds a three-pane workspace. Use **Model → Setup → Solve → Results** on the left, select geometry in the center, and review targets and settings on the right. Open **Quick Guide** for a worked example.
+**0.9.0** adds cancellable project loading, resizable panes, and a prompt before replacing unsaved work. It expands support for thermal, dynamic, frequency response and restart analyses.
+
+Use **Model → Setup → Solve → Results** on the left, select geometry in the center, and review targets and settings on the right. Open **Quick Guide** for a worked example.
 
 - Select faces to set fixed constraints, pressure, or contact, assign material to the owning part, or save named surface groups. Check the part name and face IDs before applying changes.
 - Use the pre-analysis checklist to review material coverage, constraints, loads, and contacts. Follow validation messages to the relevant editor when Export or Run is blocked.

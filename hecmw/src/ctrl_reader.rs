@@ -152,9 +152,15 @@ pub fn resolve_paths(
     (mesh, cnt)
 }
 
+pub(crate) const UNUSED_PART_OUT: &str =
+    "Unused part_out on a direct mesh cannot be regenerated";
+
 fn parse_ctrl(text: &str) -> HecmwCtrlContent {
     let mut c = HecmwCtrlContent::default();
     let mut mesh_priority = 0;
+    let mut solver_mesh = None;
+    let mut partition_in = None;
+    let mut partition_out = None;
     let mut seen_result = false;
     let mut seen_visual = false;
     let mut seen_subdir = false;
@@ -258,9 +264,33 @@ fn parse_ctrl(text: &str) -> HecmwCtrlContent {
                 } else {
                     problem = Some("Invalid or duplicate RESTART binding (expected NAME, IO and relative header)");
                 }
-            } else if keyword.eq_ignore_ascii_case("!MESH") && !has_no_mesh_refinement(line)
-            {
-                problem = Some("This global control setting cannot be regenerated");
+            } else if keyword.eq_ignore_ascii_case("!MESH") {
+                let kind = parameter("TYPE").unwrap_or("");
+                let dist = kind.eq_ignore_ascii_case("HECMW-DIST");
+                let entire = kind.eq_ignore_ascii_case("HECMW-ENTIRE");
+                let entry = (i, line, filename, dist);
+                let supported = if name.eq_ignore_ascii_case("fstrMSH") {
+                    solver_mesh.replace(entry).is_none() && (entire || dist)
+                } else if name.eq_ignore_ascii_case("part_in") {
+                    partition_in.replace(entry).is_none() && entire
+                } else if name.eq_ignore_ascii_case("part_out") {
+                    partition_out.replace(entry).is_none() && dist
+                } else {
+                    false
+                };
+                if !supported || filename.is_none() || !has_no_mesh_refinement(line)
+                    || line.split(',').count() != 3 + usize::from(parameter("REFINE").is_some())
+                {
+                    problem = Some("Unsupported or duplicate MESH role, format or options");
+                }
+            } else if keyword.eq_ignore_ascii_case("!CONTROL") {
+                if !name.eq_ignore_ascii_case("fstrCNT") || line.split(',').count() != 2
+                    || filename.is_none() || c.cnt_path.is_some()
+                {
+                    problem = Some("Expected a single CONTROL with NAME=fstrCNT and a file");
+                }
+            } else {
+                problem = Some("This global control card cannot be regenerated");
             }
             if let Some(message) = problem {
                 c.import_issues.push(SetupImportIssue {
@@ -292,8 +322,8 @@ fn parse_ctrl(text: &str) -> HecmwCtrlContent {
                 && parameter("TYPE").is_some_and(|kind| kind.eq_ignore_ascii_case("HECMW-DIST"))
             {
                 Some("distributed")
-            } else if name.eq_ignore_ascii_case("fstrCNT")
-                || keyword.eq_ignore_ascii_case("!CONTROL")
+            } else if keyword.eq_ignore_ascii_case("!CONTROL")
+                && name.eq_ignore_ascii_case("fstrCNT") && c.cnt_path.is_none()
             {
                 Some("cnt")
             } else {
@@ -316,6 +346,25 @@ fn parse_ctrl(text: &str) -> HecmwCtrlContent {
         i += 1;
     }
 
+    // Partition aliases are valid only when they describe the solver mesh.
+    for (alias, output) in [(partition_in, false), (partition_out, true)] {
+        if let Some((i, line, path, _)) = alias
+            && !solver_mesh.is_some_and(|(_, _, solver_path, dist)| {
+                dist && (!output || solver_path == path)
+            })
+        {
+            c.import_issues.push(SetupImportIssue {
+                source: "hecmw_ctrl.dat".into(),
+                line: i + 1,
+                keyword: line.into(),
+                message: if output && solver_mesh.is_some_and(|(_, _, _, dist)| !dist) {
+                    UNUSED_PART_OUT
+                } else {
+                    "Partition entries must match a distributed fstrMSH mesh"
+                }.into(),
+            });
+        }
+    }
     for (alias, target, flag, message) in [
         (
             visualizer_mesh,
@@ -397,7 +446,7 @@ fn read_result_output(
 
 pub fn restart_binding(name: &str, io: &str, header: &str) -> Option<fem_core::RestartFile> {
     use fem_core::RestartIo::*;
-    if name.is_empty() || name.len() > 63 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || name.len() > 63 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
         || !super::ctrl_writer::is_relative_output_header(header) {
         return None;
     }
@@ -447,6 +496,27 @@ mod tests {
         ] {
             assert!(!parse_ctrl(&invalid).import_issues.is_empty());
         }
+    }
+
+    #[test]
+    fn extra_global_cards_cannot_redirect_the_control_file_or_disappear() {
+        let data = parse_ctrl(&format!("{SAMPLE}!RESTART, NAME=fstrCNT, IO=OUT\n state\n"));
+        assert_eq!(data.cnt_path.as_deref(), Some("hinge.cnt"));
+        assert_eq!(data.settings.restart_files[0].header, "state");
+        for card in [
+            "!MESH GROUP, NAME=g\n fstrMSH,second",
+            "!MESH, NAME=second, TYPE=HECMW-ENTIRE\n second.msh",
+            "!MESH, NAME=fstrMSH, TYPE=HECMW-ENTIRE\n other.msh",
+            "!CONTROL, NAME=fstrCNT\n other.cnt",
+            "!CONTROL, NAME=second\n other.cnt",
+            "!RESTART, NAME=1data, IO=IN\n state",
+            "!RESTART, NAME=-data, IO=OUT\n state",
+        ] {
+            let data = parse_ctrl(&format!("{SAMPLE}{card}"));
+            assert_eq!(data.cnt_path.as_deref(), Some("hinge.cnt"));
+            assert_eq!(data.import_issues[0].line, SAMPLE.lines().count() + 1, "{card}");
+        }
+        assert!(restart_binding("_state-1", "OUT", "file").is_some());
     }
 
     #[test]
@@ -507,6 +577,8 @@ mod tests {
             format!("{entire}{distributed}"),
             format!("{distributed}{entire}"),
         ] {
+            assert!(parse_ctrl(&text).import_issues.is_empty());
+            assert!(!parse_ctrl(&text.replacen("hinge_2", "other", 1)).import_issues.is_empty());
             assert_eq!(parse_ctrl(&text).mesh_path.as_deref(), Some("hinge.msh"));
         }
         assert!(parse_ctrl(distributed).mesh_path.is_none());

@@ -363,6 +363,7 @@ fn prepare(
 /// Only this system publishes a completed project. A cancelled worker never
 /// holds a reference to the live model or to the undo/redo stacks.
 pub(crate) fn mesh_load_system(
+    prompt: Option<Res<crate::unsaved::DiscardPrompt>>,
     mut model: ResMut<FemModel>,
     mut request: ResMut<MeshLoadRequest>,
     mut status: ResMut<MeshLoadStatus>,
@@ -393,6 +394,16 @@ pub(crate) fn mesh_load_system(
             node.display = display;
         }
     }
+
+    let cancelled = |adding: bool, history: Option<&UndoStack>, status: &mut MeshLoadStatus| {
+        if !adding && let (Some(prompt), Some(stack)) = (&prompt, history)
+            && stack.dirty(model.last_changed(), &setup) && !(prompt.0)("Replace")
+        {
+            status.message = "Load cancelled. Current edits kept.".into();
+            return true;
+        }
+        false
+    };
 
     let options = step_settings
         .as_deref()
@@ -444,6 +455,9 @@ pub(crate) fn mesh_load_system(
                 }
             };
             let import = finished.import;
+            if cancelled(import, history.as_deref(), &mut status) {
+                return;
+            }
             let with_mesh = project.is_some();
             if let Some(project) = project {
                 if !import && let Some(run) = run_state.as_deref_mut() {
@@ -539,6 +553,9 @@ pub(crate) fn mesh_load_system(
         if step.has_action()
             && let Some((source, mesh)) = step.apply_action(options)
         {
+            if cancelled(source.add_part, history.as_deref(), &mut status) {
+                return;
+            }
             let size = mesh.bounds().map(|(min, max)| max - min);
             if !source.add_part
                 && let Some(run) = run_state.as_deref_mut()
@@ -597,6 +614,9 @@ pub(crate) fn mesh_load_system(
     match ext.as_str() {
         "geo" => match gmsh::run_gmsh(&path, None) {
             Ok(mesh) => {
+                if cancelled(import, history.as_deref(), &mut status) {
+                    return;
+                }
                 if !import && let Some(run) = run_state.as_deref_mut() {
                     run.clear_export_target();
                 }
@@ -617,6 +637,9 @@ pub(crate) fn mesh_load_system(
         },
         "inp" => match hecmw::load_inp_file(&path) {
             Ok(mesh) => {
+                if cancelled(import, history.as_deref(), &mut status) {
+                    return;
+                }
                 if !import && let Some(run) = run_state.as_deref_mut() {
                     run.clear_export_target();
                 }

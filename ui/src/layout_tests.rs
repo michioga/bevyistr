@@ -600,6 +600,7 @@ fn face_editor_app() -> App {
             (
                 reveal_opened_editor,
                 crate::setup_checklist::update,
+                crate::panel_context::update,
                 crate::workflow::reveal,
                 crate::workflow::update.after(crate::setup_checklist::update),
                 crate::setup_checklist::reveal_settings,
@@ -1207,12 +1208,73 @@ fn selected_faces_open_existing_pressure_editor_and_apply_to_each_part() {
 }
 
 #[test]
+fn right_pane_tracks_targets_and_analysis_without_losing_drafts() {
+    use bevy::prelude::Node;
+    use fem_core::{AnalysisType, FaceId};
+    use crate::boundary_editor::BoundaryLoadEditorState;
+    let mut app = face_editor_app();
+    let visible = |app: &mut App, name: &str| {
+        let id = named_entity(app, name);
+        app.world().get::<Node>(id).unwrap().display != Display::None
+    };
+    let select = |app: &mut App, target| {
+        app.world_mut().resource_mut::<SelectionState>().targets = vec![FemEntityRef::new(0, target)];
+        app.update();
+    };
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Loads;
+    select(&mut app, FemEntityId::Node(NodeId(1)));
+    assert!(visible(&mut app, "ContextConstraints"));
+    assert!(visible(&mut app, "ContextNodal"));
+    assert!(visible(&mut app, "MakeNodeGroupButton"));
+    assert!(!visible(&mut app, "DloadPanel"));
+    assert!(!visible(&mut app, "SolveOutputSettings"));
+    app.world_mut().resource_mut::<BoundaryLoadEditorState>().pressure = 17.5;
+    select(&mut app, FemEntityId::Element(ElementId(1)));
+    assert!(!visible(&mut app, "ContextConstraints"));
+    assert!(!visible(&mut app, "ContextNodal"));
+    assert!(visible(&mut app, "DloadPanel"));
+    assert!(visible(&mut app, "MakeElementGroupButton"));
+    assert!(!visible(&mut app, "MakeNodeGroupButton"));
+    select(&mut app, FemEntityId::Face(FaceId(0)));
+    assert!(visible(&mut app, "ContextConstraints"));
+    assert!(!visible(&mut app, "ContextNodal"));
+    assert!(visible(&mut app, "OpenFacePressure"));
+    assert!(!visible(&mut app, "OpenFaceContact"));
+    let change = |app: &mut App, kind| {
+        app.world_mut().resource_mut::<AnalysisSetup>().solver.analysis_type = kind;
+        app.update();
+    };
+    change(&mut app, AnalysisType::Heat);
+    assert!(!visible(&mut app, "OpenFacePressure"));
+    assert!(!visible(&mut app, "OpenFaceFixedConstraint"));
+    assert!(visible(&mut app, "ContextHeat"));
+    assert!(!visible(&mut app, "ContextConstraints"));
+    assert!(!visible(&mut app, "DloadPanel"));
+    change(&mut app, AnalysisType::Frequency);
+    assert!(visible(&mut app, "ContextFrequency"));
+    assert!(visible(&mut app, "ContextConstraints"));
+    assert!(!visible(&mut app, "DloadPanel"));
+    change(&mut app, AnalysisType::Eigen);
+    assert!(visible(&mut app, "OpenFaceFixedConstraint"));
+    assert!(!visible(&mut app, "OpenFacePressure"));
+    assert!(!visible(&mut app, "ContextFrequency"));
+    change(&mut app, AnalysisType::NlStatic);
+    assert!(visible(&mut app, "OpenFaceContact"));
+    assert!(visible(&mut app, "DloadPanel"));
+    assert_eq!(app.world().resource::<BoundaryLoadEditorState>().pressure, 17.5);
+    *app.world_mut().resource_mut::<SidebarPage>() = SidebarPage::Solve;
+    app.update();
+    assert!(visible(&mut app, "SolveOutputSettings"));
+}
+
+#[test]
 fn selected_faces_open_contact_and_show_captured_face_ids() {
     use crate::contact_ui::ContactDraftStatusText;
     use bevy::prelude::{Text, With};
     use fem_core::FaceId;
 
     let mut app = face_editor_app();
+    app.world_mut().resource_mut::<AnalysisSetup>().solver.analysis_type = fem_core::AnalysisType::NlStatic;
     let targets = vec![
         FemEntityRef::new(1, FemEntityId::Face(FaceId(3))),
         FemEntityRef::new(1, FemEntityId::Face(FaceId(4))),

@@ -11,7 +11,7 @@
 バージョン更新時はルートCargo.tomlのworkspace.packageとworkspace.dependenciesを
 一緒に更新してください。タイトル・ヘッダー・Windowsファイル情報はCargoの番号を使います。
 
-依存先から公開します。0.6.0では全11クレートを同じ版番号で公開します。
+依存先から公開します。0.9.0では全11クレートを同じ版番号で公開します。
 
 1. bevyistr-fem-core
 2. bevyistr-interaction
@@ -47,6 +47,8 @@
 
 ## 検証
 
+0.9.0 の実解析は [動作確認記録](verification.md) の条件で行います。候補コミットでは -Full を -Package に替え、-Extended を併用すると、通常テスト、再開4件、追加の実解析15件、一括パッケージ検証の順に実行します。Cargo が内部依存の展開で停止した場合は、下記の補助検証結果と通常検証の失敗を区別して記録します。
+
 PowerShell（Windowsまたはpwshを導入したLinux）:
 
 ```powershell
@@ -74,12 +76,12 @@ Cargo設定は書き換えません。第三者の依存バージョン・チェ
 
 GitHub Actionsの**Release checks**はWindows / Ubuntuでこの補助検証を行います。
 `main`／`publish_crates_io`へのpush、`main`宛てPR、手動実行が入口です。
-`devel/0.6.0`の候補は手動実行します。差分が `docs/**` に限られるpushやPRも手動で検証します。
+`devel/0.9.0`の候補は手動実行します。差分が `docs/**` に限られるpushやPRも手動で検証します。
 `Dependency security` は `Cargo.toml` や `Cargo.lock` の変更で自動起動し、手動でも実行できます。
 
 ```powershell
-gh workflow run release-check.yml --ref devel/0.6.0 -F native_package=false
-gh workflow run security.yml --ref devel/0.6.0
+gh workflow run release-check.yml --ref devel/0.9.0 -F native_package=false
+gh workflow run security.yml --ref devel/0.9.0
 ```
 
 実行結果のソースSHAを候補と照合します。ローカルで配布アーカイブも監査する場合は、展開した各クレートの `Cargo.lock` に対して `cargo audit --deny unsound` を実行します。
@@ -104,7 +106,7 @@ Windows ExplorerのアイコンはOSキャッシュにより更新が遅れる�
 ## crates.ioの公開
 
 公開対象の候補で検証結果を確認します。0.6.0の実施結果は[公開記録](release-0.6.0.md)にあります。
-mainへの統合後、公開するコミットに注釈付きタグ `v0.6.0` を付け、`git rev-parse HEAD 'v0.6.0^{commit}'` で
+mainへの統合後、公開するコミットに注釈付きタグ `v0.9.0` を付け、`git rev-parse HEAD 'v0.9.0^{commit}'` で
 作業ツリーのHEADとタグが同じコミットを指していることを確認します。
 
 対象版のタグをチェックアウトしたクリーンな作業ツリーで、上の依存順に1クレートずつ進めます。
@@ -120,15 +122,15 @@ cargo +1.99.1 publish -p bevyistr-fem-core --locked
 全11クレートの公開後は、クリーンな環境でインストールと起動を確認します。
 
 ```powershell
-cargo install bevyistr --version 0.6.0 --locked
+cargo install bevyistr --version 0.9.0 --locked
 bevyistr
 ```
 
 ## GitHub Releaseとマニュアル
 
-1. [Windows MSI手順](windows-package.md#github-actions)に従って、`v0.6.0`のMSIと`SHA256SUMS.txt`をGitHub Releaseの下書きへ添付します。
+1. [Windows MSI手順](windows-package.md#github-actions)に従って、`v0.9.0`のMSIと`SHA256SUMS.txt`をGitHub Releaseの下書きへ添付します。
 2. タグ、MSIとEXEの版番号、`BUILD-INFO.json`のソースSHAとチェックサムを照合し、クレートの公開結果と合わせて確認してからReleaseを公開します。
-3. mainから **Documentation** を `publish=true` で実行し、Pagesの表紙とリリースノートに0.6.0が表示されることを確認します。 [Pagesの実行手順](README.md#github-pages)
+3. mainから **Documentation** を `publish=true` で実行し、Pagesの表紙とリリースノートに0.9.0が表示されることを確認します。 [Pagesの実行手順](README.md#github-pages)
 
 ## 過去の公開記録
 

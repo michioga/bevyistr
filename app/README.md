@@ -8,17 +8,19 @@ Select geometry in the viewport; confirm engineering data numerically. Includes
 mesh assembly, contact and boundary-condition setup, material assignment, solver
 execution, and RES / VTU / PVTU result visualization with animation and probes.
 
-Version **0.8.0** introduces a three-pane workspace with a pre-analysis
-checklist. Select faces to open setup tools, check the target part and face IDs,
-or save a named surface group. Preview a single result frame, cancel a series
-load, and check the active result and mesh filenames during playback.
+Version **0.9.0** adds resizable panes and selection-specific editors.
+Cancel MSH or CNT loading while keeping your current model. Export your work
+before replacing a project or closing the window. Configure transient heat
+transfer, thermal stress, dynamic contact and frequency response. Resume
+supported thermal and nonlinear structural analyses from restart files.
+
 See [crates.io](https://crates.io/crates/bevyistr) for package versions and
 [release notes](https://michioga.github.io/bevyistr/release-notes.html) for changes and limitations.
 
 ## Installation
 
 ```sh
-cargo install bevyistr --version 0.8.0 --locked
+cargo install bevyistr --version 0.9.0 --locked
 bevyistr
 ```
 

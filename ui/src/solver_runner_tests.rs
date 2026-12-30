@@ -448,17 +448,18 @@ fn project_launch_follows_solver_mesh_even_when_partition_controls_exist() {
     let control = dir.path().join("hecmw_ctrl.dat");
     std::fs::write(dir.path().join("mesh.msh"), "").unwrap();
     std::fs::write(dir.path().join("solver.cnt"), "").unwrap();
-    for (kind, count, mode) in [
-        ("HECMW-DIST", 4, SolverLaunchMode::Mpi),
-        ("HECMW-ENTIRE", 8, SolverLaunchMode::Direct),
-        ("hecmw-dist", 8, SolverLaunchMode::Mpi),
+    for (kind, count, mode, solver_path, expected_issues) in [
+        ("HECMW-DIST", 4, SolverLaunchMode::Mpi, "part", 0),
+        ("HECMW-ENTIRE", 8, SolverLaunchMode::Direct, "mesh.msh", 2),
+        ("hecmw-dist", 8, SolverLaunchMode::Mpi, "part", 0),
+        ("HECMW-DIST", 4, SolverLaunchMode::Mpi, "mesh.msh", 1),
     ] {
         std::fs::write(
             &control,
             format!(
                 "!MESH,NAME=part_in,TYPE=HECMW-ENTIRE\nmesh.msh\n\
                      !MESH,NAME=part_out,TYPE=HECMW-DIST\npart\n\
-                     !MESH,NAME=fstrMSH,TYPE={kind}\nmesh.msh\n\
+                     !MESH,NAME=fstrMSH,TYPE={kind}\n{solver_path}\n\
                      !CONTROL,NAME=fstrCNT\nsolver.cnt\n"
             ),
         )
@@ -477,7 +478,9 @@ fn project_launch_follows_solver_mesh_even_when_partition_controls_exist() {
             0,
             &mut run,
         );
-        assert!(pending.project_control.unwrap().issues.is_empty());
+        let issues = pending.project_control.unwrap().issues;
+        assert_eq!(issues.len(), expected_issues, "{issues:?}");
+        assert!(issues.iter().all(|issue| issue.keyword.starts_with("!MESH")));
         assert_eq!(run.launch_mode, mode);
         if mode == SolverLaunchMode::Mpi {
             assert_eq!(run.mpi_ranks, count);

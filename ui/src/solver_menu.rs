@@ -91,6 +91,8 @@ impl Kind {
                     }
             }
             Self::ContactAlgorithm => settings.analysis_type == AnalysisType::NlStatic,
+            Self::ContactElimination => settings.analysis_type == AnalysisType::NlStatic
+                || settings.nonlinear_newmark(),
             Self::FallbackMethod => settings.solver_method.supports_fallback(),
             _ => true,
         }

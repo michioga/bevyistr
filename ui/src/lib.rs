@@ -9,6 +9,7 @@ mod face_editor;
 mod preflight_ui;
 mod setup_checklist;
 mod workflow;
+mod panel_context;
 mod surface_group_editor;
 mod layout;
 mod workspace_panes;
@@ -59,6 +60,7 @@ mod popup_keyboard;
 mod popup_trigger;
 mod popup_select;
 mod app_settings;
+mod unsaved;
 mod run_output;
 mod run_results;
 mod solve_results_ui;
@@ -201,6 +203,7 @@ impl Plugin for UiPlugin {
                 slider::sync_slider_visuals.before(bevy::ui::UiSystems::Layout),
                 popup_select::reveal_focused_row.after(bevy::ui::UiSystems::Layout),
                 face_editor::reveal_opened_editor.after(bevy::ui::UiSystems::Layout),
+                panel_context::update.before(bevy::ui::UiSystems::Layout),
                 workflow::reveal.after(bevy::ui::UiSystems::Layout),
                 workflow::update.after(setup_checklist::update).after(preflight_ui::update).before(bevy::ui::UiSystems::Layout),
                 setup_checklist::update.before(bevy::ui::UiSystems::Layout),
@@ -316,6 +319,8 @@ impl Plugin for UiPlugin {
         app.init_resource::<SelectedDloadKind>();
         app.init_resource::<PlaybackState>();
         app.init_resource::<UndoStack>();
+        app.init_resource::<unsaved::DiscardPrompt>()
+            .add_systems(Last, unsaved::guard_close.before(bevy::window::close_when_requested));
         app.init_resource::<UndoInProgress>();
         app.add_systems(
             Startup,

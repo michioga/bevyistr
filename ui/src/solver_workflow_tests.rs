@@ -1979,12 +1979,19 @@ fn tutorial_project(case: &str, stem: &str, edit: bool) -> (App, Entity, PathBuf
         },
     );
     println!("Normal Run FrontISTR: {}", output.display());
-    let (app, button, _) = load_workflow_project(
+    let (mut app, button, _) = load_workflow_project(
         &input,
         &output,
         stem,
         installed_run(SolverLaunchMode::Direct),
     );
+    // The worker stages inputs after this helper returns. Keep the default
+    // output directory alive until the test has finished reading results.
+    #[derive(Resource)]
+    struct TutorialOutput {
+        _directory: tempfile::TempDir,
+    }
+    app.insert_resource(TutorialOutput { _directory: temp });
     (app, button, output)
 }
 
@@ -2717,7 +2724,9 @@ fn installed_thermal_stress_f361() {
     }
     std::fs::write(
         input.path().join("hecmw_ctrl.dat"),
-        include_str!("../../hecmw/tests/fixtures/thermal_stress/hecmw_ctrl.dat"),
+        "!MESH, NAME=fstrMSH, TYPE=HECMW-ENTIRE\n block.msh\n\
+         !CONTROL, NAME=fstrCNT\n block.cnt\n\
+         !RESULT, NAME=fstrRES, IO=OUT\n block.res\n",
     )
     .unwrap();
     check_thermal_stress(input.path(), false, true, None);

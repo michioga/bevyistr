@@ -1,6 +1,6 @@
 //! Draft-based multi-select popup for project output controls, not contours.
 use crate::InteractionButton;
-use crate::layout::{ChildSceneExt, SidebarPage, SidebarPageContent, UiInputCapture};
+use crate::layout::{ChildSceneExt, SidebarPage, UiInputCapture};
 use crate::ui_font::button_text_scene;
 use bevy::{
     input_focus::{
@@ -132,7 +132,7 @@ fn menu_event(
             }
         }
         MenuAction::Open(_) | MenuAction::Toggle => {
-            if !SidebarPageContent::analysis().contains(*page) {
+            if *page != SidebarPage::Solve {
                 return;
             }
             if let Some(e) = existing {
@@ -370,7 +370,7 @@ fn sync(
     parents: Query<&ChildOf>,
     menus: Query<(), With<OutputMenu>>,
 ) {
-    if !SidebarPageContent::analysis().contains(*page) && focus.get().is_some_and(|e| parents.iter_ancestors(e).any(|p| menus.contains(p))) {
+    if *page != SidebarPage::Solve && focus.get().is_some_and(|e| parents.iter_ancestors(e).any(|p| menus.contains(p))) {
         focus.clear();
     }
     for (entity, draft) in &drafts {
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn output_popups_open_and_apply_in_materials() {
+    fn output_popups_open_and_apply_in_solve() {
         for target in [OutputTarget::Res, OutputTarget::Vis] {
             assert_pointer_applies(target);
         }
@@ -479,7 +479,7 @@ mod tests {
         crate::widget_test_input::enable_menu_widgets(&mut app);
         app.init_resource::<AnalysisSetup>()
             .init_resource::<InputFocus>()
-            .insert_resource(SidebarPage::Materials)
+            .insert_resource(SidebarPage::Solve)
             .add_systems(Startup, |mut commands: Commands| {
                 commands.spawn(Node::default()).with_children(spawn);
             })

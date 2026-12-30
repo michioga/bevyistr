@@ -197,13 +197,13 @@ pub(crate) fn spawn_model_selection_ui(parent: &mut ChildSpawnerCommands) {
             selection_action_button(
                 row,
                 "Make Node Group",
-                MakeNodeGroupButton,
+                (MakeNodeGroupButton, crate::panel_context::Group::NodeSet),
                 "MakeNodeGroupButton",
             );
             selection_action_button(
                 row,
                 "Make Element Group",
-                MakeElementGroupButton,
+                (MakeElementGroupButton, crate::panel_context::Group::ElementSet),
                 "MakeElementGroupButton",
             );
         });
@@ -793,6 +793,7 @@ pub(crate) fn surface_selection_hint(
 
 /// Keeps the selection summary and face editors tied to the live selection.
 pub(crate) fn update_selection_info_text(
+    setup: Option<Res<fem_core::AnalysisSetup>>,
     selection: Res<SelectionState>,
     model: Option<Res<FemModel>>,
     mut summaries: Query<&mut Text, (With<SelectionInfoText>, Without<FaceEditorText>)>,
@@ -805,7 +806,8 @@ pub(crate) fn update_selection_info_text(
         ),
     >,
 ) {
-    let refresh = selection.is_changed()
+    let refresh = setup.as_ref().is_some_and(|s| s.is_changed())
+        || selection.is_changed()
         || model.as_ref().is_some_and(|model| model.is_changed())
         || summaries.iter_mut().any(|text| text.is_added());
     if refresh {
@@ -839,9 +841,16 @@ pub(crate) fn update_selection_info_text(
         for mut text in &mut summaries {
             text.set_if_neq(Text::new(label.clone()));
         }
+        let solver = setup.as_ref().map(|s| &s.solver);
+        let heat = solver.is_some_and(|s| s.analysis_type == fem_core::AnalysisType::Heat);
+        let loads = solver.is_none_or(|s| crate::panel_context::mechanical_loads(s.analysis_type));
+        let contact = solver.is_none_or(|s| s.analysis_type == fem_core::AnalysisType::NlStatic || s.nonlinear_newmark());
         for (editor, _, mut node, _) in &mut buttons {
             let available = match editor {
-                Some(FaceEditor::Contact | FaceEditor::Material) => part_count == 1,
+                Some(FaceEditor::Contact) => part_count == 1 && contact,
+                Some(FaceEditor::Material) => part_count == 1,
+                Some(FaceEditor::FixedConstraint) => part_count > 0 && !heat,
+                Some(FaceEditor::Pressure) => part_count > 0 && loads,
                 _ => part_count > 0,
             };
             node.display = if available { Display::Flex } else { Display::None };
@@ -850,7 +859,7 @@ pub(crate) fn update_selection_info_text(
             let value = match kind {
                 FaceEditorText::Targets => faces.as_deref(),
                 FaceEditorText::SinglePartHint if part_count > 1 => {
-                    Some("For contact or material assignment, select faces on one part at a time")
+                    Some(if contact { "For contact or material assignment, select faces on one part at a time" } else { "For material assignment, select faces on one part at a time" })
                 }
                 FaceEditorText::SinglePartHint => None,
             };

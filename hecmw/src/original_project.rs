@@ -80,7 +80,10 @@ impl OriginalProject {
         content: &HecmwCtrlContent,
         partition: Option<&fem_core::FrontistrPartitionSettings>,
     ) -> io::Result<Self> {
-        if let Some(issue) = content.import_issues.first() {
+        // This path copies the original control verbatim and never partitions a direct mesh.
+        if let Some(issue) = content.import_issues.iter().find(|i| {
+            i.message != crate::ctrl_reader::UNUSED_PART_OUT
+        }) {
             return Err(invalid(format!("{}: {}", issue.keyword, issue.message)));
         }
         let parent = ctrl.parent().unwrap_or(Path::new(""));

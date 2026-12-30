@@ -1,5 +1,5 @@
 use crate::InteractionButton;
-use crate::layout::{SidebarPage, SidebarPageContent};
+use crate::layout::{ChildSceneExt, SidebarPage, SidebarPageContent};
 use crate::project_io::{ExportButton, ExportStatusText, OpenSetupButton};
 use crate::solver_editor::spawn_solver_exact_editor;
 use crate::solver_runner::spawn_solver_execution_ui;
@@ -142,7 +142,12 @@ pub(crate) fn spawn_solve_ui(parent: &mut ChildSpawnerCommands) {
                 .insert(ChildOf(panel));
         });
 
-    crate::output_ui::spawn(parent);
+    parent.spawn_scene(bsn! {
+        Node { flex_direction: FlexDirection::Column, row_gap: px(5.) }
+        Name::new("SolveOutputSettings")
+    })
+    .insert(solve_page)
+    .with_children(crate::output_ui::spawn);
     spawn_solver_execution_ui(parent);
 
     parent
