@@ -1,6 +1,6 @@
 # リリース手順と公開記録（メンテナー向け）
 
-0.6.0の公開済み成果物と検証結果は[公開記録](release-0.6.0.md)で確認できます。
+0.9.0の対象コミットと検証結果は[公開チェックリスト](release-0.9.0.md)に記録します。
 タグとブランチの運用は[リリース管理方針](release-policy.md)、バイナリの作成と検証は[Windows MSI](windows-package.md)を参照してください。
 コミット、push、マージ、タグ作成、公開はメンテナーが行います。
 
@@ -105,7 +105,7 @@ Windows ExplorerのアイコンはOSキャッシュにより更新が遅れる�
 
 ## crates.ioの公開
 
-公開対象の候補で検証結果を確認します。0.6.0の実施結果は[公開記録](release-0.6.0.md)にあります。
+[候補の検証記録](release-0.9.0.md)と公開対象のコミットを照合し、差分があれば再検証します。
 mainへの統合後、公開するコミットに注釈付きタグ `v0.9.0` を付け、`git rev-parse HEAD 'v0.9.0^{commit}'` で
 作業ツリーのHEADとタグが同じコミットを指していることを確認します。
 
@@ -133,6 +133,10 @@ bevyistr
 3. mainから **Documentation** を `publish=true` で実行し、Pagesの表紙とリリースノートに0.9.0が表示されることを確認します。 [Pagesの実行手順](README.md#github-pages)
 
 ## 過去の公開記録
+
+- [0.8.0のリリースノート](../distribution/release-notes-0.8.0.md)
+- [0.7.0のリリースノート](../distribution/release-notes-0.7.0.md)
+- [0.6.0の公開記録](release-0.6.0.md)
 
 - 0.5.0の[リリースノート](../distribution/release-notes-0.5.0.md)と[当時のチェックリスト](release-0.5.0.md)。
 - 0.4.0の[リリースノート](../distribution/release-notes-0.4.0.md)と[当時のチェックリスト](release-0.4.0.md)。

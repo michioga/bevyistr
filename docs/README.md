@@ -9,7 +9,7 @@
 - `src/`: 公開する日本語マニュアル。実装済みの操作と、未実装・制限を区別します。
 - `theme/manual.css`: 画像・動画の表示調整。
 - `verification.md`: アプリの手動確認項目。確認記録は対象コミット・データ・環境を添えます。
-- [0.6.0開発計画](roadmap-0.6.0.md)と[公開チェックリスト](release-0.6.0.md)。
+- [0.9.0開発計画](roadmap-0.9.0.md)と[候補の検証記録・公開チェックリスト](release-0.9.0.md)。
 - [0.4.0開発計画](roadmap-0.4.0.md)は当時の記録です。
 - [roadmap-0.3.0.md](roadmap-0.3.0.md): 0.3.0開発当時の履歴。公開結果は[リリース記録](release-0.3.0.md)を参照します。
 - [performance.md](performance.md): 性能計測の範囲・再現コマンド・記録方法。
@@ -68,7 +68,7 @@ Documentation CIは原本とマニュアル用コピーの一致を検査しま�
 
 ## GitHub Pages
 
-公開URLは[bevyistrマニュアル](https://michioga.github.io/bevyistr/)です。このソースのマニュアルは0.6.0向けです。公開済みの対象版はサイトの表紙で確認できます。
+公開URLは[bevyistrマニュアル](https://michioga.github.io/bevyistr/)です。このソースのマニュアルは0.9.0向けです。公開済みの対象版はサイトの表紙で確認できます。
 
 `.github/workflows/docs.yml`は、ドキュメント変更のpush／pull requestでHTMLをビルドします。公開は次の手動手順に限定します。
 

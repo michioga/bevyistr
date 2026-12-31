@@ -1,6 +1,6 @@
 # リリース管理方針
 
-0.6.0の作業順と検証結果は[公開チェックリスト](release-0.6.0.md)、配布物の作成と検証は[Windows MSI](windows-package.md)で確認します。
+0.9.0の作業順と検証結果は[公開チェックリスト](release-0.9.0.md)、配布物の作成と検証は[Windows MSI](windows-package.md)で確認します。
 コミット、push、マージ、タグ作成、crates.io公開、GitHub Release公開はメンテナーが行います。
 
 ## タグとブランチの役割
@@ -35,7 +35,7 @@ crates.ioへの公開はメンテナーが依存順に実行する。
 
 ## Windowsバイナリ配布の設計
 
-0.6.0から、Windows x86_64は `bevyistr-vX.Y.Z-windows-x86_64.msi` と `SHA256SUMS.txt` を配布する。
+Windows x86_64向けには `bevyistr-vX.Y.Z-windows-x86_64.msi` と `SHA256SUMS.txt` を配布する。
 
 - 対象: `x86_64-pc-windows-msvc`。`cargo build --release --locked -p bevyistr --target ...`。
 - 同梱: `bevyistr.exe`、`materials.toml`、MIT LICENSE、簡潔な起動説明、必要な第三者ライセンス。

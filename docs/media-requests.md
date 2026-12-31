@@ -1,6 +1,6 @@
 # マニュアル用の撮影依頼
 
-0.6.0の操作説明用の素材候補と、受領済み素材の記録です。
+0.9.0の撮影候補と掲載画像の記録です。掲載済みのResults画像は0.9.0の実画面で撮り直しました。
 
 ## 出力先と保存間隔
 
@@ -56,29 +56,24 @@ Results素材の保存先はローカルの`D:\Work\bevyistr\docs\media-inbox\`�
 - 保存先: `D:\Work\bevyistr\docs\media-inbox\results-probe-history.png`
 - 公開用配置予定: `src/assets/images/results-probe-history.png`
 
-## 4. 複数プローブ比較（受領・掲載済み）
+## 4. 複数プローブ比較（掲載済み）
 
-- 2026-09-22受領：`media-inbox/results-probe-comparison.png`。
-- 公開用に変更せずコピー：`src/assets/images/results-probe-comparison.png`。
-- 掲載先：[複数対象の比較](src/results/probe.md)。Part 1のNode 103／949、NodalMISES、最終フレームの表示例。
-- 静止画で確認した範囲は2曲線・色付きID・値の対応です。再生追従やRemove操作の証明とは区別します。
+- [掲載画像](src/assets/images/results-probe-comparison.png) · [プローブと比較](src/results/probe.md)
+- `05_plastic_cylinder` の `necking.res.0.40` を全フレームで開き、NodalMISESを選びます。
+- Part 1のNode 190（水色）とNode 13（橙色）を比較し、Frame 5/5、Step 40で2曲線と凡例を確認します。
 
-## 5. 固有値解析のモード表示（受領・掲載済み）
+## 5. 固有値解析のモード表示（掲載済み）
 
-- 保存先: `D:\Work\bevyistr\docs\media-inbox\results-eigen-mode.png`
-- データ: `15_eigen_spring/spring_vis_psf.0001.pvtu`の系列。
-- 2026-09-23受領。変更せず`src/assets/images/results-eigen-mode.png`へコピーし、[連番とアニメーション](src/results/animation.md)に掲載しました。
-- 確認範囲: Frame 3/5、Mode 3、Eigenvalue 3.260034e7、モード列の説明、変位コンター、All frames、変形倍率4.50。
-- プローブは未固定です。HISTORY・CSV・連続操作の確認とは区別します。掲載画像の撮り直しは不要です。
+- [掲載画像](src/assets/images/results-eigen-mode.png) · [連番とアニメーション](src/results/animation.md)
+- `15_eigen_spring` の `spring.res.0.3` を全フレームで開き、Mode 3、固有値 `3.260034264e7` を確認します。
+- 変位コンターを **Shared scale**、**Deform scale** を4.5に設定します。
 
-## 6. 熱解析の温度・固定プローブ（受領・掲載済み）
+## 6. 熱解析の温度・固定プローブ（掲載済み）
 
-- 保存先: `D:\Work\bevyistr\docs\media-inbox\results-heat-probe.png`
-- データ: `16_heat_block/block_vis_psf.0001.pvtu`を直接開き、`TEMPERATURE`を選びます。
-- 2026-09-23受領。変更せず`src/assets/images/results-heat-probe.png`へコピーし、[プローブ](src/results/probe.md)に掲載しました。
-- 確認範囲: 温度コンター20〜100、PINNED Node 5845の100、Node 92の20との比較、Frame 1の2対象分の履歴、Deformation unavailable。
-- 同時に受領した`probe_part1_node_5845.csv`は1行で、固定対象の温度・時刻・通常ステップ種別を元VTKと照合済み。
-- 再生ボタンの無効化や比較解除の操作は静止画では未確認です。撮り直しは不要です。
+- [掲載画像](src/assets/images/results-heat-probe.png) · [プローブ](src/results/probe.md)
+- `16_heat_block/block_vis_psf.0001.pvtu` を直接開き、TEMPERATUREを選びます。
+- Node 76（20）とNode 23984（100）を比較し、後者を固定します。Frame 1/1で2点の履歴と **Deformation: unavailable** を確認します。
+- 旧画像と同時に受領した `probe_part1_node_5845.csv` は旧画像の節点を元VTKと照合した記録です。現行画像の固定節点とは異なります。
 
 ## 7. 流体8ピースのフィールド・プローブ（時刻0の素材記録）
 

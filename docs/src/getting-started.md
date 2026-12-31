@@ -10,7 +10,7 @@ LinuxではBevyが必要とするウィンドウ・音声関連の開発ライ�
 
 ## 公開版をインストールする
 
-次のコマンドで0.9.0をインストールします。
+crates.ioで0.9.0が公開されていることを確認してから、次のコマンドを実行します。
 
 ```text
 cargo install bevyistr --version 0.9.0 --locked
@@ -24,7 +24,13 @@ bevyistr
 
 ## WindowsでMSIを使う
 
-v0.6.0から、Windows x86_64の実行ファイルはMSIで配布します。GitHub Releaseで目的の版の `bevyistr-vX.Y.Z-windows-x86_64.msi` を入手してください。MSIを開き、日本語のウィザードでMITライセンスの全文を確認します。**使用許諾契約書に同意します**を選択して **インストール** を押すと、現在のユーザーの `%LOCALAPPDATA%\Programs\bevyistr` にインストールされます。デスクトップのショートカット、またはスタートメニューの **bevyistr** から起動できます。 [GitHub Release](https://github.com/michioga/bevyistr/releases)
+Windows x86_64では、GitHub Releaseの対象バージョンからMSIと `SHA256SUMS.txt` を入手します。0.9.0のファイル名は `bevyistr-v0.9.0-windows-x86_64.msi` です。PowerShellで次のコマンドを実行し、表示されたハッシュが一覧の同じファイル名の値と一致することを確認してください。
+
+~~~powershell
+Get-FileHash -Algorithm SHA256 .\bevyistr-v0.9.0-windows-x86_64.msi
+~~~
+
+MSIを開き、日本語のウィザードでMITライセンスの全文を確認します。**使用許諾契約書に同意します**を選択して **インストール** を押すと、現在のユーザーの `%LOCALAPPDATA%\Programs\bevyistr` にインストールされます。デスクトップのショートカット、またはスタートメニューの **bevyistr** から起動できます。 [GitHub Release](https://github.com/michioga/bevyistr/releases)
 
 v0.5.0のZIP版から移行する場合、編集済みの `materials.toml` があれば、`%APPDATA%\bevyistr\materials.toml` にコピーしてください。ユーザー設定は、そのまま `%APPDATA%\bevyistr\bevyistr.toml` から読み込まれます。設定先を `BEVYISTR_CONFIG` で指定している場合は、同じ環境で起動してください。
 
